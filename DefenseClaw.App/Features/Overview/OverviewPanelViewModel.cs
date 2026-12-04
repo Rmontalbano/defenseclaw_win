@@ -1854,7 +1854,7 @@ public sealed record CountTile
 /// One failing or warning line from <c>doctor_cache.json</c>, shown on the Overview doctor card.
 /// A record for the same reason as <see cref="AttentionRow"/>: an unchanged row keeps its visuals.
 /// </summary>
-public sealed record DoctorCheckRow
+public sealed partial record DoctorCheckRow
 {
     public required string Label { get; init; }
 
@@ -1916,7 +1916,7 @@ public sealed record DoctorCacheSnapshot(
 /// Parses <c>&lt;data dir&gt;\doctor_cache.json</c>, the file <c>defenseclaw doctor</c> rewrites
 /// atomically at the end of every run. Schema (from <c>cmd_doctor.py: _write_doctor_cache</c>,
 /// confirmed against the live file): <c>{"passed","failed","warned","skipped": int,
-/// "checks": [{"status": pass|fail|warn|skip, "label", "detail"}], "captured_at": "...Z"}</c>.
+/// "checks": [{"status": pass|fail|warn|skip, "label", "detail", "remediation"}], "captured_at": "...Z"}</c>.
 /// Tolerant by design: every field is optional, unknown fields and statuses are ignored, and only
 /// a document that is not a JSON object at all is an error.
 /// </summary>
@@ -1956,6 +1956,7 @@ internal static class DoctorCacheReader
                     Label = label,
                     Detail = ReadString(item, "detail"),
                     Status = status is "pass" or "fail" or "warn" or "skip" ? status : "skip",
+                    Remediation = DoctorRemediation.Read(item),
                 });
             }
         }

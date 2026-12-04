@@ -35,10 +35,12 @@ public static class RollbackConfigKeys
         return new Result(keys, note, "Rollback puts back the config.yaml saved when you upgraded. " + note);
     }
 
-    private const int MaxListed = 10;
+    private const int MaxListed = 3;
+    private const int NamedWhenMore = 2;
 
+    /// <summary>Up to 3 keys by name; with more, the first 2 and "and N more". The full list stays in <see cref="Result.Keys"/>.</summary>
     private static string Listed(IReadOnlyList<string> keys) =>
         keys.Count <= MaxListed
             ? string.Join(", ", keys)
-            : string.Join(", ", keys.Take(MaxListed)) + ", and " + (keys.Count - MaxListed).ToString(System.Globalization.CultureInfo.InvariantCulture) + " more";
+            : string.Join(", ", keys.Take(NamedWhenMore)) + ", and " + (keys.Count - NamedWhenMore).ToString(System.Globalization.CultureInfo.InvariantCulture) + " more";
 }

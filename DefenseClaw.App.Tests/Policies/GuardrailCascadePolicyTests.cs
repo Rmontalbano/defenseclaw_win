@@ -98,6 +98,19 @@ public sealed class GuardrailCascadePolicyTests : IDisposable
     }
 
     [Fact]
+    public async Task On_a_1_0_11_runtime_the_default_line_says_the_effects_lane_is_on()
+    {
+        // The owner's shape: per-user 1.0.11, one connector, no cascade in config.yaml.
+        var (vm, script) = await OpenAsync("1.0.11", Owner);
+
+        Assert.True(vm.ShowCascade);
+        Assert.Equal(
+            new[] { "Cascade: default (the rule pack decides; the effects lane is on; the secret-flow lane only measures, in shadow)" },
+            Lines(vm));
+        Assert.Empty(script.ExplainCalls);
+    }
+
+    [Fact]
     public async Task Refreshing_and_changing_scope_never_run_the_explain_command()
     {
         var (vm, script) = await OpenAsync("1.0.10", Owner);

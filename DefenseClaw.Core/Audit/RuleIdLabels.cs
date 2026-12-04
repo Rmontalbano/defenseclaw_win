@@ -26,6 +26,16 @@ public static class RuleIdLabels
         ["tamper.agent_hook_config_disable"] = "Edit that turns off the agent's DefenseClaw hooks",
         ["tamper.agent_hook_config_write"] = "Shell command that writes to an agent's hook settings file",
         [CompoundLimit] = "Shell command too long or too complex for the policy check",
+
+        // DefenseClaw 1.0.11 ids. No gate: an older runtime never writes them.
+        // internal/gateway/guardrail_triage_fault.go@1.0.11:28 (CRITICAL: triage panicked, so the verdict is CRITICAL).
+        ["TRIAGE-EVALUATION-FAULT"] = "Internal check error, so the text was treated as critical",
+
+        // internal/gateway/share_body_unread.go@1.0.11:121,140-158 (MEDIUM).
+        ["ACTION-ARTIFACT-UNREAD"] = "Script the command runs not read in time for the policy check",
+
+        // internal/gateway/tool_result_injection.go@1.0.11:45 (HIGH).
+        ["TOOLRESULT-TASK-DIRECTIVE"] = "Tool output turns a TODO or FIXME into an instruction for the agent",
     };
 
     /// <summary>The finding id of the alignment check (1.0.10): a tool call that does not serve the task the user gave.</summary>

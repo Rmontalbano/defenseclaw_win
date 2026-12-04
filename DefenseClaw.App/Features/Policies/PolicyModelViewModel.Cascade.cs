@@ -47,9 +47,10 @@ public sealed partial class PolicyModelViewModel
     internal GuardrailCascade CurrentCascade()
     {
         var config = Services.Config;
-        if (!ReferenceEquals(config, _cascadeSource))
+        var effectsOn = Services.Runtime.Capabilities.Has(RuntimeCapability.CascadeEffectsLaneOn);
+        if (!ReferenceEquals(config, _cascadeSource) || _cascadeRead.EffectsLaneOnByDefault != effectsOn)
         {
-            _cascadeRead = GuardrailCascade.From(config);
+            _cascadeRead = GuardrailCascade.From(config, effectsOn);
             _cascadeSource = config;
         }
 

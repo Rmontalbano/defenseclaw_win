@@ -35,12 +35,13 @@ public sealed record ConfigFieldInfo(string Hint, IReadOnlyList<string>? Options
 /// <param name="OpenAiCompatibleProviders">The runtime has the <c>openai-compatible</c> and <c>custom-openai</c> LLM providers (<see cref="DefenseClaw.Core.Runtime.RuntimeCapability.OpenAiCompatibleProviders"/>, 1.0.8): the provider lists offer them and the form warns when they have no base URL.</param>
 /// <param name="OpenClawNativeWindows">OpenClaw runs on native Windows (<see cref="DefenseClaw.Core.Runtime.RuntimeCapability.OpenClawNativeWindows"/>, 1.0.10): the Windows connector pickers offer <c>openclaw</c>.</param>
 /// <param name="OpenShellMiddlewareRetired">The runtime retired <c>openshell.middleware.enabled</c> (<see cref="DefenseClaw.Core.Runtime.RuntimeCapability.OpenShellMiddlewareRetired"/>, 1.0.8): the form shows it read-only and warns that it does nothing.</param>
-public sealed record ConfigChoiceProfile(string OsName, bool ExtendedConnectors, bool ConnectorsRetired = false, bool SavedFailModeIgnored = false, bool Keys104 = false, bool SavedFailModeWins = false, bool JudgeExtraBody = false, bool OpenAiCompatibleProviders = false, bool OpenShellMiddlewareRetired = false, bool OpenClawNativeWindows = false)
+/// <param name="Config1011Keys">The runtime has the config keys 1.0.11 added (<see cref="DefenseClaw.Core.Runtime.RuntimeCapability.Config1011Keys"/>): <c>ai_discovery.include_skill_content_hashes</c>, <c>ai_discovery.include_skill_manifests</c> and <c>guardrail.include_hook_event_content</c> are in the catalogue; releases before 1.0.11 refuse a config that carries them, so without the flag they are not offered.</param>
+public sealed record ConfigChoiceProfile(string OsName, bool ExtendedConnectors, bool ConnectorsRetired = false, bool SavedFailModeIgnored = false, bool Keys104 = false, bool SavedFailModeWins = false, bool JudgeExtraBody = false, bool OpenAiCompatibleProviders = false, bool OpenShellMiddlewareRetired = false, bool OpenClawNativeWindows = false, bool Config1011Keys = false)
 {
     /// <summary>This machine's operating system, with the 0.8.10 connector set: what the editor uses until the runtime says otherwise.</summary>
     public static ConfigChoiceProfile ForHost(bool extendedConnectors = false, bool connectorsRetired = false, bool savedFailModeIgnored = false, bool keys104 = false, bool savedFailModeWins = false,
-        bool judgeExtraBody = false, bool openAiCompatibleProviders = false, bool openShellMiddlewareRetired = false, bool openClawNativeWindows = false) =>
-        new(HostOsName(), extendedConnectors, connectorsRetired, savedFailModeIgnored, keys104, savedFailModeWins, judgeExtraBody, openAiCompatibleProviders, openShellMiddlewareRetired, openClawNativeWindows);
+        bool judgeExtraBody = false, bool openAiCompatibleProviders = false, bool openShellMiddlewareRetired = false, bool openClawNativeWindows = false, bool config1011Keys = false) =>
+        new(HostOsName(), extendedConnectors, connectorsRetired, savedFailModeIgnored, keys104, savedFailModeWins, judgeExtraBody, openAiCompatibleProviders, openShellMiddlewareRetired, openClawNativeWindows, config1011Keys);
 
     /// <summary>Windows with the 0.8.10 connector set: this app's own profile when no runtime has been probed.</summary>
     public static ConfigChoiceProfile Windows { get; } = new("windows", false);
@@ -452,6 +453,7 @@ public static class ConfigFieldCatalog
         Hint("guardrail.judge.pii_completion", "Flag PII on completions.");
         Hint("guardrail.judge.tool_injection", "Detect payloads in tool-call args.");
         Add("guardrail.judge.extra_body", new Entry(_ => ExtraBodyHint, Available: static p => p.JudgeExtraBody));
+        Add("guardrail.include_hook_event_content", new Entry(_ => "Claude Code only. Writes hook event text sent to AI Defense into the audit trail. Default off.", Available: static p => p.Config1011Keys));
 
         // ---- Guardrail, one connector's overrides: _per_connector_guardrail_fields, setup.py:5688-5834
         Add("guardrail.connectors.*.mode", new Entry(c => $"Per-connector mode for {c[0]} (blank inherits the global mode).", _ => new[] { "observe", "action" }));
@@ -520,6 +522,8 @@ public static class ConfigFieldCatalog
         Hint("ai_discovery.max_files_per_scan", "Max files per scan.");
         Hint("ai_discovery.max_file_bytes", "Skip larger files.");
         Hint("ai_discovery.store_raw_local_paths", "Store raw paths locally only.");
+        Add("ai_discovery.include_skill_content_hashes", new Entry(_ => "Read skill files to fingerprint them. Default on.", Available: static p => p.Config1011Keys));
+        Add("ai_discovery.include_skill_manifests", new Entry(_ => "Send each skill's SKILL.md text with the skill inventory. Default off.", Available: static p => p.Config1011Keys));
         Hint("gateway.watcher.enabled", "Master switch for all watchers.");
         Hint("gateway.watcher.skill.enabled", "Watch skill directories.");
         Hint("gateway.watcher.skill.take_action", "Re-apply enforcement on changes.");

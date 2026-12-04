@@ -6,13 +6,13 @@ namespace DefenseClaw.Core.Audit;
 /// <summary>What a hook did on its own while the gateway did not answer, as an audit row written from <c>logs\hook-failures.jsonl</c> says it.</summary>
 public enum HookFailureKind
 {
-    /// <summary>A pre-execution event: the hook refused the tool call itself, and the agent got that refusal (fail mode closed).</summary>
+    /// <summary>A pre-execution event: the hook refused the tool call itself, and the agent got that refusal (fail mode closed, or an unverified gateway port).</summary>
     CallRefused,
 
-    /// <summary>A post-execution event: the tool had already run, and the hook refused its result (fail mode closed).</summary>
+    /// <summary>A post-execution event: the tool had already run, and the hook refused its result (fail mode closed, or an unverified gateway port).</summary>
     ResultRefused,
 
-    /// <summary>Another named event (a prompt, a session start): the hook refused that event, not a tool call (fail mode closed).</summary>
+    /// <summary>Another named event (a prompt, a session start): the hook refused that event, not a tool call (fail mode closed, or an unverified gateway port).</summary>
     EventRefused,
 
     /// <summary>A line that names no event (a shell hook before 1.0.7): the hook refused something, and the row does not claim it as the call's verdict.</summary>
@@ -29,25 +29,39 @@ public enum HookFailureKind
 /// <param name="Dropped">True when the row ends <c>; see logs/hook-failures.dropped</c> (the hook could not finish its usual <c>hook-failures.jsonl</c> record); false for the usual <c>.jsonl</c> tail.</param>
 public sealed record HookFailureRefusal(HookFailureKind Kind, string Event, string Reason, bool Dropped = false)
 {
-    /// <summary>True when the hook refused something (fail mode closed); false for a call that ran unchecked.</summary>
+    /// <summary>True when the hook refused something; false for a call that ran unchecked.</summary>
     public bool IsRefusal => Kind != HookFailureKind.RanUnchecked;
+
+    /// <summary>
+    /// True for a refusal whose reason says the hook could not verify the listener on the gateway port: upstream refuses that in every fail mode, so the
+    /// gateway may be up and hook_fail_mode does not matter. Never true for a call that ran unchecked.
+    /// </summary>
+    public bool PortUnverified => IsRefusal && HookFailureRow.IsPortUnverifiedReason(Reason);
 
     /// <summary>The row's title in place of the action word: says it was the hook, not a policy.</summary>
     public string Headline => Kind switch
     {
-        HookFailureKind.CallRefused => "Hook blocked the call: the gateway did not answer",
-        HookFailureKind.ResultRefused => "Hook blocked the tool result: the gateway did not answer",
-        HookFailureKind.EventRefused => $"Hook blocked its {Event} event: the gateway did not answer",
-        HookFailureKind.UnnamedEventRefused => "Hook blocked a hook event: the gateway did not answer",
+        HookFailureKind.CallRefused => "Hook blocked the call" + Cause,
+        HookFailureKind.ResultRefused => "Hook blocked the tool result" + Cause,
+        HookFailureKind.EventRefused => $"Hook blocked its {Event} event" + Cause,
+        HookFailureKind.UnnamedEventRefused => "Hook blocked a hook event" + Cause,
         _ => "Ran unchecked during a gateway outage",
     };
+
+    private string Cause => PortUnverified ? ": gateway port not verified" : ": the gateway did not answer";
 
     /// <summary>Why, in plain words, for the detail pane.</summary>
     public string Explanation => Base + (Dropped
         ? " The usual record could not be written, so the call is logged in " + HookFailureRow.DroppedLog + "."
         : " Logged in " + HookFailureRow.FailuresLog + ".");
 
-    private string Base => Kind switch
+    private string Base => PortUnverified
+        ? (Kind == HookFailureKind.ResultRefused
+            ? "The tool had already run. The hook could not verify the listener on the gateway port, so it blocked the result in any fail mode. Check: defenseclaw-gateway status"
+            : "The hook could not verify the listener on the gateway port, so it blocked it in any fail mode. Check: defenseclaw-gateway status")
+        : BaseOutage;
+
+    private string BaseOutage => Kind switch
     {
         HookFailureKind.RanUnchecked =>
             "The gateway did not answer and this connector's hook_fail_mode is open, so the call ran without a gateway check. No policy saw it.",
@@ -102,6 +116,34 @@ public static class HookFailureRow
     private const string EventSuffix = " event itself (fail-closed), not a tool call: ";
     private const string UnnamedPrefix = "hook blocked a hook event itself (fail-closed;";
     private const int ReasonLimit = 300;
+
+    // The three reasons upstream logs, with fail_mode "closed" in every configured mode, when a per-user hook cannot verify the listener on the gateway
+    // port (hookexec.go:1330-1333, foreign_listener.go:23,30,121 and daemon/per_user_listener.go:37 at 1.0.11; unchanged since 1.0.10).
+    private static readonly string[] PortUnverifiedPrefixes =
+    {
+        "the listener on this account's gateway port did not answer, and DefenseClaw could not prove it is this account's own gateway",
+        "another account's process",
+        "Your DefenseClaw gateway is running as root.",
+    };
+
+    /// <summary>True when <paramref name="reason"/> (unquoted) starts with one of the three port-not-verified reasons.</summary>
+    internal static bool IsPortUnverifiedReason(string? reason)
+    {
+        if (string.IsNullOrEmpty(reason))
+        {
+            return false;
+        }
+
+        foreach (var prefix in PortUnverifiedPrefixes)
+        {
+            if (reason.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// The SQL condition, over <c>action</c> and <c>details</c> of <c>audit_events</c>, that is true for a refusal row: what a count of policy blocks leaves

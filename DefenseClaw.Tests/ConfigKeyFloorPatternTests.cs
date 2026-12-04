@@ -49,17 +49,19 @@ public class ConfigKeyFloorPatternTests
             concrete.StartsWith(r + "[", StringComparison.Ordinal));
 
     [Fact]
-    public void The_table_keeps_this_apps_six_rows_first_then_the_runtimes_61()
+    public void The_table_keeps_this_apps_six_rows_first_then_the_runtimes_86()
     {
         var floors = ConfigKeyFloors.Floors;
 
-        Assert.Equal(67, floors.Count);
+        Assert.Equal(92, floors.Count);
         Assert.Equal(
             ["decision_model", "decision_model.hook_connectors", "observability.local.max_store_mb", "guardrail.judge.max_parallel", "guardrail.protected_files", "guardrail.judge.extra_body"],
             floors.Take(6).Select(static f => f.Key));
         Assert.Equal("openshell.trusted_ca_bundle", floors[6].Key);
         Assert.Equal(new Version(1, 0, 3), floors[6].FirstRelease);
-        Assert.Equal("guardrail.profile_assignments[].match.substrate", floors[^1].Key);
+        Assert.Equal("guardrail.profile_assignments[].match.substrate", floors[66].Key);
+        Assert.Equal("openshell.vault", floors[67].Key);
+        Assert.Equal("guardrail.profiles.*.sandbox.git_push", floors[^1].Key);
         Assert.Equal(floors.Count, floors.Select(static f => f.Key).Distinct(StringComparer.Ordinal).Count());
     }
 

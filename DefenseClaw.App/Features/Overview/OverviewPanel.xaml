@@ -1614,6 +1614,12 @@
                                                                        Margin="0,2,0,0"
                                                                        Text="{Binding Detail}"
                                                                        Visibility="{Binding HasDetail, Converter={StaticResource BoolToVisibility}}" />
+                                                            <TextBox Style="{StaticResource DcMonoTextBox}"
+                                                                     Margin="0,4,0,0"
+                                                                     IsReadOnly="True"
+                                                                     TextWrapping="Wrap"
+                                                                     Text="{Binding RemediationText, Mode=OneWay}"
+                                                                     Visibility="{Binding HasRemediation, Converter={StaticResource BoolToVisibility}}" />
                                                         </StackPanel>
                                                     </Grid>
                                                 </Border>

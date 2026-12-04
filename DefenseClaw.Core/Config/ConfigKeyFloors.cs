@@ -96,6 +96,33 @@ public static class ConfigKeyFloors
         new("guardrail.profiles.*.sandbox.unattended_asks", Since(10)),
         new("guardrail.profiles.*.sandbox.url_rules", Since(10)),
         new("guardrail.profile_assignments[].match.substrate", Since(10)),
+
+        // cli/defenseclaw/upgrade_shim.py@1.0.11:95-172,190 (NEWER_CONFIG_KEYS, NEWER_CONFIG_SUBTREES): the 24 keys and 1 subtree it adds, in its order.
+        new("openshell.vault", Since(11)),
+        new("openshell.admin.git_push", Since(11)),
+        new("enterprise.openshell.allow_downgrade", Since(11)),
+        new("ai_discovery.include_skill_content_hashes", Since(11)),
+        new("ai_discovery.include_skill_manifests", Since(11)),
+        new("guardrail.include_hook_event_content", Since(11)),
+        new("notifications.substrate", Since(11)),
+        new("substrate.bundles.oci", Since(11)),
+        new("substrate.identity.kube_sign_in", Since(11)),
+        new("substrate.skills", Since(11)),
+        new("substrate.usage", Since(11)),
+        new("substrate.activity", Since(11)),
+        new("substrate.admin.git_push", Since(11)),
+        new("substrate.egress.no_swap_hosts", Since(11)),
+        new("substrate.extproc.rate_limits", Since(11)),
+        new("substrate.files", Since(11)),
+        new("substrate.git", Since(11)),
+        new("substrate.identity.revocation", Since(11)),
+        new("substrate.interactive", Since(11)),
+        new("substrate.launcher", Since(11)),
+        new("substrate.relay_cert_reissue", Since(11)),
+        new("substrate.relay_tls", Since(11)),
+        new("substrate.secret_templates", Since(11)),
+        new("substrate.self_service_secrets", Since(11)),
+        new("guardrail.profiles.*.sandbox.git_push", Since(11)),
     ];
 
     /// <summary>

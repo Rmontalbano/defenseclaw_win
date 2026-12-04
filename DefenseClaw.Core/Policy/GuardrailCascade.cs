@@ -37,6 +37,14 @@ public sealed class GuardrailCascade
         ("secret_flow", "shadow"),
     };
 
+    /// <summary>
+    /// The lanes and defaults from 1.0.11: the effects lane ships on and its verdicts count (cascade_lanes.go@1.0.11:36-40, DET111). Secret flow stays
+    /// shadow-only. Used only for a runtime with <c>RuntimeCapability.CascadeEffectsLaneOn</c>.
+    /// </summary>
+    private static readonly (string Name, string Default)[] LanesEffectsOn =
+        Lanes.Select(l => l.Name == "effects" ? (l.Name, "on") : l).ToArray();
+
+    private readonly (string Name, string Default)[] _defaults;
     private readonly Dictionary<string, string> _lanes;
     private readonly Dictionary<string, string> _connectorAlignment;
     private readonly bool _judgeEnabled;
@@ -57,8 +65,11 @@ public sealed class GuardrailCascade
         Dictionary<string, string> connectorAlignment,
         bool profilesSetAlignment,
         bool judgeEnabled,
-        HashSet<string> judgeConnectors)
+        HashSet<string> judgeConnectors,
+        bool effectsLaneOn)
     {
+        _defaults = effectsLaneOn ? LanesEffectsOn : Lanes;
+        EffectsLaneOnByDefault = effectsLaneOn;
         TopLevelSet = topLevelSet;
         ScopedSet = scopedSet;
         Unknown = unknown;
@@ -78,6 +89,9 @@ public sealed class GuardrailCascade
 
     /// <summary>A config that sets nothing: the 1.0.10 defaults.</summary>
     public static GuardrailCascade Default { get; } = From(ConfigYamlReader.Empty);
+
+    /// <summary>The runtime's effects lane is on when unset (1.0.11 and later); false reads the 1.0.10 defaults (effects in shadow).</summary>
+    public bool EffectsLaneOnByDefault { get; }
 
     /// <summary><c>guardrail.cascade</c> names at least one key.</summary>
     public bool TopLevelSet { get; }
@@ -123,7 +137,7 @@ public sealed class GuardrailCascade
             return mode;
         }
 
-        return Lanes.FirstOrDefault(l => string.Equals(l.Name, lane, StringComparison.Ordinal)).Default ?? string.Empty;
+        return _defaults.FirstOrDefault(l => string.Equals(l.Name, lane, StringComparison.Ordinal)).Default ?? string.Empty;
     }
 
     /// <summary>
@@ -241,6 +255,13 @@ public sealed class GuardrailCascade
             return "the effects and secret-flow lanes are off";
         }
 
+        if (effects == "on")
+        {
+            return flow == "off"
+                ? "the effects lane is on; the secret-flow lane is off"
+                : "the effects lane is on; the secret-flow lane only measures, in shadow";
+        }
+
         return flow == "off"
             ? "the effects lane only measures, in shadow; the secret-flow lane is off"
             : "the effects and secret-flow lanes only measure, in shadow";
@@ -288,7 +309,7 @@ public sealed class GuardrailCascade
             lines.Add("admin.locked: set");
         }
 
-        foreach (var (name, defaultMode) in Lanes)
+        foreach (var (name, defaultMode) in _defaults)
         {
             if (_lanes.TryGetValue(name, out var mode) && mode != defaultMode)
             {
@@ -300,12 +321,14 @@ public sealed class GuardrailCascade
     // ---- reading ----------------------------------------------------------------------------------------------------------------
 
     /// <summary>Reads the cascade out of a loaded config.yaml.</summary>
-    public static GuardrailCascade From(ConfigDocument? document) => From(ConfigYamlReader.From(document));
+    /// <param name="document">The parsed config.yaml.</param>
+    /// <param name="effectsLaneOn">The runtime has <c>RuntimeCapability.CascadeEffectsLaneOn</c> (1.0.11): an unset effects lane reads as on.</param>
+    public static GuardrailCascade From(ConfigDocument? document, bool effectsLaneOn = false) => From(ConfigYamlReader.From(document), effectsLaneOn);
 
     /// <summary>Reads the cascade out of config.yaml text; anything unreadable is the default.</summary>
-    public static GuardrailCascade Parse(string? yaml) => From(ConfigYamlReader.Parse(yaml));
+    public static GuardrailCascade Parse(string? yaml, bool effectsLaneOn = false) => From(ConfigYamlReader.Parse(yaml), effectsLaneOn);
 
-    public static GuardrailCascade From(ConfigYamlReader reader)
+    public static GuardrailCascade From(ConfigYamlReader reader, bool effectsLaneOn = false)
     {
         ArgumentNullException.ThrowIfNull(reader);
 
@@ -381,7 +404,8 @@ public sealed class GuardrailCascade
             connectorAlignment,
             profilesAlignment,
             reader.Bool("guardrail", "judge", "enabled") == true,
-            judgeConnectors);
+            judgeConnectors,
+            effectsLaneOn);
     }
 
     /// <summary>A scalar that is a single short lower-case word (letters, digits, <c>_</c>, <c>-</c>); null for anything else, so free text never reaches the screen.</summary>
