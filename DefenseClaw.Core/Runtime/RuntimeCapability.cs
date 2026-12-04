@@ -307,6 +307,26 @@ public enum RuntimeCapability
     /// <c>guardrail.cascade</c> sets what each guardrail layer does, with an opt-in alignment lane (1.0.10). A proven CRITICAL finding ends at least at alert, <c>ACTION-COMPOUND-LIMIT</c> is the shared over-limit finding and <c>ACTION-OPERAND-BOUND</c> is retired. Judged from the runtime's version (1.0.10 or later).
     /// </summary>
     GuardrailCascade,
+
+    /// <summary>
+    /// The effects lane of the guardrail cascade is on by default (1.0.11): its verdicts count. At 1.0.10 it only measured, in shadow. Judged from the runtime's version (1.0.11 or later).
+    /// </summary>
+    CascadeEffectsLaneOn,
+
+    /// <summary>
+    /// Routing works on native Windows with a classifier that runs in the gateway (1.0.11): <c>setup routing</c> refuses only the <c>vllm_sr</c> classifier there and names <c>routing setup --classifier rules</c>. Judged from the runtime's version (1.0.11 or later).
+    /// </summary>
+    RoutingInGatewayClassifier,
+
+    /// <summary>
+    /// After each AI Discovery scan the gateway writes inventory records to the audit trail (1.0.11): connectors, MCP servers, skills, plugins, agents and a diagnostic for a partial collection. Judged from the runtime's version (1.0.11 or later).
+    /// </summary>
+    DiscoveryInventoryRecords,
+
+    /// <summary>
+    /// The config keys of 1.0.11: <c>ai_discovery.include_skill_content_hashes</c>, <c>ai_discovery.include_skill_manifests</c> and <c>guardrail.include_hook_event_content</c>. Judged from the runtime's version (1.0.11 or later).
+    /// </summary>
+    Config1011Keys,
 }
 
 /// <summary>Names, the verified commit and the one sentence a hidden feature carries.</summary>
@@ -381,6 +401,10 @@ public static class RuntimeCapabilityCatalog
         RuntimeCapability.Tokenomics => "Tokenomics: usage and cost of model calls (1.0.10)",
         RuntimeCapability.DecisionModelProtocol => "Decision model protocol choice (1.0.10)",
         RuntimeCapability.GuardrailCascade => "Configurable guardrail cascade (1.0.10)",
+        RuntimeCapability.CascadeEffectsLaneOn => "The cascade's effects lane is on by default (1.0.11)",
+        RuntimeCapability.RoutingInGatewayClassifier => "Routing on Windows with a classifier in the gateway (1.0.11)",
+        RuntimeCapability.DiscoveryInventoryRecords => "Inventory records after each AI Discovery scan (1.0.11)",
+        RuntimeCapability.Config1011Keys => "Config keys of 1.0.11",
         _ => capability.ToString(),
     };
 
@@ -448,6 +472,10 @@ public static class RuntimeCapabilityCatalog
         RuntimeCapability.Tokenomics => "1.0.10 or later: the gateway can record usage and cost of each model call and serves it at /usage. Off until set.",
         RuntimeCapability.DecisionModelProtocol => "1.0.10 or later: 'setup decision-model' takes --protocol system-one or gemini-decisions. '--on-confident-block decide' is retired, accepted and ignored.",
         RuntimeCapability.GuardrailCascade => "1.0.10 or later: guardrail.cascade sets what each guardrail layer does, a proven CRITICAL finding ends at least at alert, and ACTION-COMPOUND-LIMIT is the shared over-limit finding",
+        RuntimeCapability.CascadeEffectsLaneOn => "1.0.11 or later: the effects lane of guardrail.cascade is on by default and its verdicts count. At 1.0.10 it only measured.",
+        RuntimeCapability.RoutingInGatewayClassifier => "1.0.11 or later: on Windows 'setup routing' refuses only the vllm_sr classifier and names 'routing setup --classifier rules'",
+        RuntimeCapability.DiscoveryInventoryRecords => "1.0.11 or later: each AI Discovery scan writes inventory records to the audit trail (connector, MCP, skill, plugin and agent inventory)",
+        RuntimeCapability.Config1011Keys => "1.0.11 or later: the schema has ai_discovery.include_skill_content_hashes, ai_discovery.include_skill_manifests and guardrail.include_hook_event_content",
         _ => string.Empty,
     };
 }

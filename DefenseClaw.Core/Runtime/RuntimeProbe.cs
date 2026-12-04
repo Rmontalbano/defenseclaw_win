@@ -87,6 +87,9 @@ public static class RuntimeProbe
     /// <summary>The 1.0.10 release: the guardrail cascade, model routing and tokenomics, and OpenClaw on native Windows.</summary>
     public static readonly Version Release1010 = new(1, 0, 10);
 
+    /// <summary>The 1.0.11 release: inventory records after each AI Discovery scan, the effects lane of the cascade on by default, and routing on native Windows with a classifier that runs in the gateway.</summary>
+    public static readonly Version Release1011 = new(1, 0, 11);
+
     /// <summary>The version that added <c>guardrail use-pack --repin --yes</c> (cmd_guardrail.py at tag 1.0.4; absent at 1.0.3).</summary>
     internal static readonly Version RepinVersion = new(1, 0, 4);
 
@@ -435,6 +438,15 @@ public static class RuntimeProbe
             present.Add(RuntimeCapability.Tokenomics);
             present.Add(RuntimeCapability.DecisionModelProtocol);
             present.Add(RuntimeCapability.GuardrailCascade);
+        }
+
+        // What 1.0.11 changed is gateway, config and audit behaviour that no help screen the probe reads shows: the version decides, on the same terms as above.
+        if (identity.ParsedVersion is { } release1011 && release1011 >= Release1011 && (root.Count > 0 || setup.Count > 0))
+        {
+            present.Add(RuntimeCapability.CascadeEffectsLaneOn);
+            present.Add(RuntimeCapability.RoutingInGatewayClassifier);
+            present.Add(RuntimeCapability.DiscoveryInventoryRecords);
+            present.Add(RuntimeCapability.Config1011Keys);
         }
 
         if (HasAll(setup, RegistryMarkers))
