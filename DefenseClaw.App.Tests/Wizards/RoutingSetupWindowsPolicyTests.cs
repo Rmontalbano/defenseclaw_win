@@ -146,6 +146,22 @@ public sealed class RoutingSetupWindowsPolicyTests
     }
 
     [Fact]
+    public void On_1_0_11_the_sentence_names_the_vllm_sr_refusal_and_the_rules_classifier_and_the_card_still_has_no_enable()
+    {
+        var steps = StepsFor(Runtime("1.0.11"));
+
+        Assert.DoesNotContain("--enable", Flags(steps));
+        Assert.Contains("--disable", Flags(steps));
+        Assert.Contains("--status", Flags(steps));
+        Assert.EndsWith(RoutingSetupWindowsPolicy.RuntimeSentenceInGatewayClassifier, steps[0].Subtitle, StringComparison.Ordinal);
+        Assert.Contains("vllm_sr", steps[0].Subtitle, StringComparison.Ordinal);
+        Assert.Contains("defenseclaw routing setup --classifier rules", steps[0].Subtitle, StringComparison.Ordinal);
+        Assert.DoesNotContain(RoutingSetupWindowsPolicy.RuntimeSentenceWithRouteOnly, steps[0].Subtitle, StringComparison.Ordinal);
+        Assert.DoesNotContain(RoutingSetupWindowsPolicy.RuntimeSentence, steps[0].Subtitle, StringComparison.Ordinal);
+        Assert.True(steps[0].Subtitle.Length <= 200);
+    }
+
+    [Fact]
     public void A_caller_that_does_not_know_the_runtime_and_an_unprobed_runtime_get_the_policy()
     {
         Assert.DoesNotContain("--enable", Flags(StepsFor(null)));

@@ -38,6 +38,9 @@ public sealed partial class ConfigEditorWindowViewModel
     /// <summary>1.0.10 restarts only nine routing keys (<see cref="RuntimeCapability.RoutingHotReload"/>); older runtimes restart for any routing key.</summary>
     internal bool RoutingHotReloads => _services.Runtime.Capabilities.Has(RuntimeCapability.RoutingHotReload);
 
+    /// <summary>1.0.11 applies <c>routing.enabled</c> on reload with an in-gateway classifier (<see cref="RuntimeCapability.RoutingInGatewayClassifier"/>).</summary>
+    internal bool RoutingEnabledInGateway => _services.Runtime.Capabilities.Has(RuntimeCapability.RoutingInGatewayClassifier);
+
     private bool HasConfig104Keys => _services.Runtime.Capabilities.Has(RuntimeCapability.Config104Keys);
 
     // ------------------------------------------------------------------ hot reload
@@ -48,7 +51,7 @@ public sealed partial class ConfigEditorWindowViewModel
     /// </summary>
     private void ApplyHotReloadOutcome(string before, string after)
     {
-        if (!GatewayHotReloads || !ConfigReloadRules.Classify(before, after, RoutingHotReloads).HotOnly)
+        if (!GatewayHotReloads || !ConfigReloadRules.Classify(before, after, RoutingHotReloads, RoutingEnabledInGateway).HotOnly)
         {
             return;
         }

@@ -215,9 +215,9 @@ public sealed class ShellMenuModelTests : IDisposable
     [Fact]
     public void A_sidebar_that_changes_changes_the_Go_menu_with_it()
     {
-        // The shipped catalog (CUST-383): Govern ends Tools, Policies, Sandboxes, and the Go menu shows it in that order.
+        // The shipped catalog (CUST-383, Routing CUST-464): Govern ends Tools, Policies, Routing, Sandboxes, and the Go menu shows it in that order.
         var shipped = Menu(Menus(), ShellMenuModel.GoKey);
-        Assert.Equal(new[] { "nav.skills", "nav.mcps", "nav.plugins", "nav.tools", "nav.policies", "nav.sandboxes" }, GroupIds(shipped, "Govern"));
+        Assert.Equal(new[] { "nav.skills", "nav.mcps", "nav.plugins", "nav.tools", "nav.policies", "nav.routing", "nav.sandboxes" }, GroupIds(shipped, "Govern"));
 
         // Another change to the catalog (Agents moved up into Monitor): the Go menu is built from the catalog, so it follows.
         var panels = Catalog.Panels.ToList();

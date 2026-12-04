@@ -39,6 +39,14 @@ public static class RoutingSetupWindowsPolicy
         "Route-only routing of hook connectors is separate and shown in the Model routing row on Overview.";
 
     /// <summary>
+    /// The 1.0.11 card's sentence (<see cref="RuntimeCapability.RoutingInGatewayClassifier"/>): <c>setup routing --enable</c> now refuses only the
+    /// <c>vllm_sr</c> classifier on native Windows and names <c>routing setup --classifier rules</c> (<c>_ROUTING_UNSUPPORTED_ON_WINDOWS</c>,
+    /// cmd_setup.py:22345,22467-22471@1.0.11). The card still offers no <c>--enable</c>: this app runs no command that turns routing on.
+    /// </summary>
+    public const string RuntimeSentenceInGatewayClassifier =
+        "On Windows the CLI refuses only the vllm_sr classifier. Routing works with a classifier in the gateway: defenseclaw routing setup --classifier rules";
+
+    /// <summary>
     /// True when the runtime refuses <c>--enable</c> on Windows (1.0.5 or later), or when <paramref name="capabilities"/> is not known (null, or a runtime that has
     /// not answered yet): the card then leans to the newer releases, where offering the switch would only lead to a refusal. The catalog reads the card again when
     /// a probe changes the answer (<see cref="WizardCatalog"/>, ObserveRuntimeAsync).
@@ -48,7 +56,9 @@ public static class RoutingSetupWindowsPolicy
 
     /// <summary>The sentence for <paramref name="capabilities"/>.</summary>
     public static string SentenceFor(RuntimeCapabilities? capabilities) =>
-        capabilities is not null && capabilities.Has(RuntimeCapability.RoutingCli) ? RuntimeSentenceWithRouteOnly : RuntimeSentence;
+        capabilities is not null && capabilities.Has(RuntimeCapability.RoutingInGatewayClassifier) ? RuntimeSentenceInGatewayClassifier
+        : capabilities is not null && capabilities.Has(RuntimeCapability.RoutingCli) ? RuntimeSentenceWithRouteOnly
+        : RuntimeSentence;
 
     /// <summary>True for the one field this policy removes: <c>--enable</c> on the routing card, on a runtime that refuses it.</summary>
     public static bool Suppresses(string target, string flag, RuntimeCapabilities? capabilities = null) =>

@@ -156,6 +156,8 @@ public sealed class PanelCatalog : INavigationViewPageProvider
                 typeof(ToolsPanel), s => new ToolsPanelViewModel(s)),
             new("policies", "Policies", "Govern", SymbolRegular.Gavel24,
                 typeof(PoliciesPanel), s => new PoliciesPanelViewModel(s)),
+            new("routing", "Routing", "Govern", SymbolRegular.ArrowRouting24,
+                typeof(RoutingPanel), s => new RoutingPanelViewModel(s), RuntimeCapability.RoutingCli),
 
             // The Mac's Sandboxes slot. The runtime's sandboxes are Linux and macOS only (RuntimeCapabilityCatalog.IsUsableHere), so this page
             // only says so: it is always on offer, to explain, and has nothing that runs (CUST-296, sandbox execution, is canceled).

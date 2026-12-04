@@ -38,6 +38,7 @@ public static class DcSections
         ("plugins", typeof(PluginsPanel), Govern, SymbolRegular.PuzzleCube24),
         ("tools", typeof(ToolsPanel), Govern, SymbolRegular.WrenchScrewdriver24),
         ("policies", typeof(PoliciesPanel), Govern, SymbolRegular.Gavel24),
+        ("routing", typeof(RoutingPanel), Govern, SymbolRegular.ArrowRouting24),
         ("sandboxes", typeof(SandboxesPanel), Govern, SymbolRegular.Cube24),
         ("inventory", typeof(InventoryPanel), Discover, SymbolRegular.BookDatabase24),
         ("ai-discovery", typeof(AiDiscoveryPanel), Discover, SymbolRegular.Bot24),

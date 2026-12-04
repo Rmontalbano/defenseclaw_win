@@ -167,14 +167,17 @@ public sealed class NavigationShellWindowTests : IDisposable
                 new[]
                 {
                     "# Monitor", "Overview", "Alerts", "Logs", "Audit", "Activity",
-                    "# Govern", "Skills", "MCPs", "Plugins", "Tools", "Policies", "Sandboxes",
+                    "# Govern", "Skills", "MCPs", "Plugins", "Tools", "Policies", "Routing", "Sandboxes",
                     "# Discover", "Inventory", "AI Discovery", "Runtime", "Registries", "Agents",
                     "# Configure", "Setup",
                 },
                 entries);
 
-            // The runtime has the planes and the ledger, so every entry is on show; Settings stays pinned in the footer.
-            Assert.All(window.RootNavigation.MenuItems.OfType<DcNavigationItem>(), entry => Assert.Equal(Visibility.Visible, entry.Visibility));
+            // The runtime has the planes and the ledger, so every entry is on show but Routing, which follows routing commands (1.0.10); Settings stays pinned in the footer.
+            var routingShown = _services.Runtime.Capabilities.Has(DefenseClaw.Core.Runtime.RuntimeCapability.RoutingCli) ? Visibility.Visible : Visibility.Collapsed;
+            Assert.All(
+                window.RootNavigation.MenuItems.OfType<DcNavigationItem>(),
+                entry => Assert.Equal(AutomationProperties.GetName(entry) == "Routing" ? routingShown : Visibility.Visible, entry.Visibility));
             Assert.Equal(new[] { "Settings" }, window.RootNavigation.FooterMenuItems.OfType<DcNavigationItem>().Select(AutomationProperties.GetName).ToArray());
         });
     }

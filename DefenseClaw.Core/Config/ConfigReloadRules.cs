@@ -158,7 +158,25 @@ public static class ConfigReloadRules
     /// <param name="before">What config.yaml held.</param>
     /// <param name="after">What it holds now.</param>
     /// <param name="routingHotReload">The runtime has <see cref="DefenseClaw.Core.Runtime.RuntimeCapability.RoutingHotReload"/> (see <see cref="NeedsRestart(IReadOnlyList{string}, bool)"/>).</param>
-    public static ConfigReloadVerdict Classify(string before, string after, bool routingHotReload)
+    public static ConfigReloadVerdict Classify(string before, string after, bool routingHotReload) =>
+        Classify(before, after, routingHotReload, routingEnabledInGateway: false);
+
+    /// <summary>The classifiers that run inside the gateway (<c>_IN_GATEWAY_ROUTING_CLASSIFIERS</c>, <c>cmd_config.py:790@1.0.11</c>).</summary>
+    public static IReadOnlyList<string> InGatewayClassifiers { get; } = ["rules", "systemone"];
+
+    /// <inheritdoc cref="Classify(string, string)"/>
+    /// <param name="before">What config.yaml held.</param>
+    /// <param name="after">What it holds now.</param>
+    /// <param name="routingHotReload">The runtime has <see cref="DefenseClaw.Core.Runtime.RuntimeCapability.RoutingHotReload"/> (see <see cref="NeedsRestart(IReadOnlyList{string}, bool)"/>).</param>
+    /// <param name="routingEnabledInGateway">
+    /// The runtime has <see cref="DefenseClaw.Core.Runtime.RuntimeCapability.RoutingInGatewayClassifier"/> (1.0.11). Then <c>routing.enabled</c> applies on
+    /// reload when config.yaml names a classifier that runs in the gateway (<see cref="InGatewayClassifiers"/>) both before and after the change: the gateway
+    /// builds its routing engine per config generation and holds back only the vLLM router's settings (<c>config_manager.go:2511-2513,2711-2737@1.0.11</c>), and
+    /// the 1.0.11 CLI says so (<c>cmd_config.py:793-809,1497-1505@1.0.11</c>). An unset classifier is <c>vllm_sr</c> (<c>cmd_routing.py:32</c>) and still restarts.
+    /// 1.0.10 is left as it was: its CLI still says to restart and its gateway does not refresh the <c>/health</c> routing block on reload (the refresh in
+    /// <c>sidecar.go:867-896</c> is new at 1.0.11), so the restart prompt, at worst needless, stays there.
+    /// </param>
+    public static ConfigReloadVerdict Classify(string before, string after, bool routingHotReload, bool routingEnabledInGateway)
     {
         ArgumentNullException.ThrowIfNull(before);
         ArgumentNullException.ThrowIfNull(after);
@@ -189,9 +207,19 @@ public static class ConfigReloadRules
 
         // A gateway set to restart on any reload shuts down whatever changed.
         var reloadRestarts = ModeIsRestart(oldKeys) || ModeIsRestart(newKeys);
-        var restart = changed.Where(path => reloadRestarts || NeedsRestart(path.Split(ConfigYamlFlatten.Separator), routingHotReload)).ToList();
+        var enabledHot = !reloadRestarts && routingHotReload && routingEnabledInGateway && InGatewayClassifier(oldKeys) && InGatewayClassifier(newKeys);
+        var restart = changed
+            .Where(path => reloadRestarts || NeedsRestart(path.Split(ConfigYamlFlatten.Separator), routingHotReload))
+            .Where(path => !enabledHot || !string.Equals(path, RoutingEnabledKey, StringComparison.Ordinal))
+            .ToList();
         return new ConfigReloadVerdict(true, changed, restart);
     }
+
+    private const string RoutingEnabledKey = "routing.enabled";
+
+    /// <summary>config.yaml names <c>routing.classifier</c> as one that runs in the gateway, plain or quoted; anything else, absent (<c>vllm_sr</c>) included, is not.</summary>
+    private static bool InGatewayClassifier(IReadOnlyDictionary<string, string> keys) =>
+        keys.TryGetValue("routing.classifier", out var value) && InGatewayClassifiers.Contains(ConfigYamlFlatten.Display(value).Trim(), StringComparer.Ordinal);
 
     private static bool ModeIsRestart(IReadOnlyDictionary<string, string> keys) =>
         keys.TryGetValue("gateway.config_reload.mode", out var mode) && string.Equals(ConfigYamlFlatten.Display(mode).Trim(), "restart", StringComparison.OrdinalIgnoreCase);

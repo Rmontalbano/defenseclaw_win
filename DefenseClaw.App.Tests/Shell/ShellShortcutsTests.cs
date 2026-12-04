@@ -13,7 +13,7 @@ public sealed class ShellShortcutsTests : IDisposable
     private static readonly string[] SidebarIds =
     {
         "overview", "alerts", "logs", "audit", "activity",
-        "skills", "mcps", "plugins", "tools", "policies", "sandboxes",
+        "skills", "mcps", "plugins", "tools", "policies", "routing", "sandboxes",
         "inventory", "ai-discovery", "ai-runtime", "registries", "agents",
         "setup",
     };
@@ -175,19 +175,19 @@ public sealed class ShellShortcutsTests : IDisposable
     // ------------------------------------------------------------------ the chords against the real sidebar
 
     [Fact]
-    public void All_seventeen_panels_are_in_the_sidebar_in_the_macs_order_and_the_chords_keep_their_pinned_order()
+    public void All_eighteen_panels_are_in_the_sidebar_in_the_macs_order_and_the_chords_keep_their_pinned_order()
     {
         var catalog = new PanelCatalog(_services);
 
         Assert.Equal(SidebarIds, catalog.SidebarOrder.Select(p => p.Id).ToArray());
 
-        // Seventeen in the sidebar, two past the fifteen number chords: Agents (CUST-355) and Sandboxes (CUST-383) are reached from the sidebar and the palette.
-        Assert.Equal(ShellShortcuts.NumberedPanels + 2, catalog.SidebarOrder.Count);
+        // Eighteen in the sidebar, three past the fifteen number chords: Agents (CUST-355), Sandboxes (CUST-383) and Routing (CUST-464) are reached from the sidebar and the palette.
+        Assert.Equal(ShellShortcuts.NumberedPanels + 3, catalog.SidebarOrder.Count);
 
         // The chord order is pinned (PanelCatalog.ChordIds), then the panels with no chord: moving Policies and adding Sandboxes moved no chord.
         Assert.Equal(ChordIds, PanelCatalog.ChordIds.ToArray());
-        Assert.Equal(ChordIds.Append("sandboxes").Append("agents").ToArray(), catalog.ChordOrder.Select(p => p.Id).ToArray());
-        Assert.Equal(new[] { "ai-runtime", "agents" }, catalog.Panels.Where(p => p.Requires is not null).Select(p => p.Id).ToArray());
+        Assert.Equal(ChordIds.Append("sandboxes").Append("routing").Append("agents").ToArray(), catalog.ChordOrder.Select(p => p.Id).ToArray());
+        Assert.Equal(new[] { "routing", "ai-runtime", "agents" }, catalog.Panels.Where(p => p.Requires is not null).Select(p => p.Id).ToArray());
         Assert.Null(catalog.ChordTextOf(catalog.ById("agents")!));
         Assert.Null(catalog.ChordTextOf(catalog.ById("sandboxes")!));
     }
@@ -224,7 +224,7 @@ public sealed class ShellShortcutsTests : IDisposable
         }
 
         // The panels without a chord stay without one, and no chord reaches them.
-        foreach (var id in new[] { "sandboxes", "agents", "settings" })
+        foreach (var id in new[] { "sandboxes", "routing", "agents", "settings" })
         {
             Assert.Null(catalog.ChordFor(catalog.ById(id)!));
         }
@@ -274,20 +274,20 @@ public sealed class ShellShortcutsTests : IDisposable
             new[]
             {
                 "Monitor", "Monitor", "Monitor", "Monitor", "Monitor",
-                "Govern", "Govern", "Govern", "Govern", "Govern", "Govern",
+                "Govern", "Govern", "Govern", "Govern", "Govern", "Govern", "Govern",
                 "Discover", "Discover", "Discover", "Discover", "Discover",
                 "Configure",
             },
             catalog.SidebarOrder.Select(p => p.Group).ToArray());
-        Assert.Equal(18, catalog.Panels.Select(p => p.Id).Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(19, catalog.Panels.Select(p => p.Id).Distinct(StringComparer.Ordinal).Count());
         Assert.Equal("overview", catalog.Default.Id);
 
         // The sidebar's labels are the Mac's (Runtime is the Mac's "Runtime" too), plus the Windows-only Agents.
         Assert.Equal(
-            new[] { "Overview", "Alerts", "Logs", "Audit", "Activity", "Skills", "MCPs", "Plugins", "Tools", "Policies", "Sandboxes", "Inventory", "AI Discovery", "Runtime", "Registries", "Agents", "Setup" },
+            new[] { "Overview", "Alerts", "Logs", "Audit", "Activity", "Skills", "MCPs", "Plugins", "Tools", "Policies", "Routing", "Sandboxes", "Inventory", "AI Discovery", "Runtime", "Registries", "Agents", "Setup" },
             catalog.SidebarOrder.Select(p => p.Title).ToArray());
 
-        // Settings is the eighteenth: pinned below the groups, in no group, and outside the numbered order (Ctrl+, reaches it).
+        // Settings is the nineteenth: pinned below the groups, in no group, and outside the numbered order (Ctrl+, reaches it).
         Assert.Equal(new[] { "settings" }, catalog.FooterPanels.Select(p => p.Id).ToArray());
         Assert.DoesNotContain(catalog.SidebarOrder, p => p.Id == "settings");
         Assert.Equal(PanelCatalog.FooterGroup, catalog.ById("settings")!.Group);
@@ -329,7 +329,7 @@ public sealed class ShellShortcutsTests : IDisposable
 
         // Every panel in sidebar order (the Mac's since CUST-383), then Settings with its own chord. Runtime and Agents (need a newer runtime) are listed,
         // disabled and without a chord; Sandboxes is enabled (its page explains) with no chord; every other panel keeps the chord it always had.
-        Assert.Equal(18, commands.Count);
+        Assert.Equal(19, commands.Count);
         Assert.Equal(
             SidebarIds.Select(id => "nav." + id).Append("nav.settings").ToArray(),
             commands.Select(c => c.Id).ToArray());
@@ -337,7 +337,7 @@ public sealed class ShellShortcutsTests : IDisposable
             new[]
             {
                 "Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5",
-                "Ctrl+6", "Ctrl+7", "Ctrl+8", "Ctrl+9", "Ctrl+Shift+4", null,
+                "Ctrl+6", "Ctrl+7", "Ctrl+8", "Ctrl+9", "Ctrl+Shift+4", null, null,
                 "Ctrl+0", "Ctrl+Shift+1", null, "Ctrl+Shift+2", null,
                 "Ctrl+Shift+3",
                 ShellShortcuts.SettingsText,
@@ -347,13 +347,13 @@ public sealed class ShellShortcutsTests : IDisposable
         {
             Assert.StartsWith("Go to ", c.Title, StringComparison.Ordinal);
             Assert.Equal(ShellCommandRegistry.PanelCategory, c.Category);
-            Assert.Equal(c.Id is not ("nav.ai-runtime" or "nav.agents"), c.IsEnabled);
+            Assert.Equal(c.Id is not ("nav.ai-runtime" or "nav.agents" or "nav.routing"), c.IsEnabled);
         });
         Assert.Equal("Govern · opens the Policies panel", commands.Single(c => c.Id == "nav.policies").Description);
 
-        commands[14].Run();
-        commands[10].Run();
-        commands[17].Run();
+        commands[15].Run();
+        commands[11].Run();
+        commands[18].Run();
         Assert.Equal(new[] { "registries", "sandboxes", "settings" }, navigated);
     }
 

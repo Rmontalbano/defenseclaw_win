@@ -34,6 +34,29 @@ public sealed record ModelUsageSummary(ModelUsageStatus Status, int Rows, long C
     public static ModelUsageSummary Off { get; } = new(ModelUsageStatus.StoreOff, 0, 0, 0, null, false);
 }
 
+/// <summary>One by-model row of <c>GET /usage</c>, for display.</summary>
+/// <param name="Key">The matched price entry (<c>provider/model</c>), or <c>other</c> for every model without a price (<c>api_usage.go</c>@1.0.11), bounded.</param>
+/// <param name="Calls">Calls in the window.</param>
+/// <param name="InputTokens">Input tokens.</param>
+/// <param name="OutputTokens">Output tokens.</param>
+/// <param name="CostUsd">The row's cost; null when the runtime omits it (no call had a known cost), never zero.</param>
+/// <param name="CostCalls">Calls that have a cost.</param>
+public sealed record ModelUsageRow(string Key, long Calls, long InputTokens, long OutputTokens, double? CostUsd, long CostCalls);
+
+/// <summary>The rows of <c>GET /usage?by=model&amp;since=24h</c>, as read for the Routing page.</summary>
+/// <param name="Status">How the read ended.</param>
+/// <param name="Rows">The rows read, in the order given.</param>
+/// <param name="MaybeMore">The gateway returned as many rows as asked for.</param>
+/// <param name="Scope">The report's <c>scope</c> (<c>own</c> or <c>all</c>); empty when absent.</param>
+public sealed record ModelUsageReport(ModelUsageStatus Status, IReadOnlyList<ModelUsageRow> Rows, bool MaybeMore, string Scope)
+{
+    /// <summary>The gateway could not be read.</summary>
+    public static ModelUsageReport Unreadable { get; } = new(ModelUsageStatus.Unreadable, [], false, string.Empty);
+
+    /// <summary>The gateway's usage store is off.</summary>
+    public static ModelUsageReport Off { get; } = new(ModelUsageStatus.StoreOff, [], false, string.Empty);
+}
+
 /// <summary>
 /// Reads the gateway's authenticated <c>GET /usage</c> (DefenseClaw 1.0.10 <c>handleUsage</c>, <c>internal/gateway/api_usage.go</c>; mounted behind the
 /// gateway's token check like every route but <c>GET /health</c>) into one <see cref="ModelUsageSummary"/>. Pure: no I/O of its own; the caller fetches the body
@@ -124,6 +147,77 @@ public static class ModelUsageReader
         }
 
         return new ModelUsageSummary(ModelUsageStatus.Recorded, rows, calls, priced, cost, rows >= RowLimit);
+    }
+
+    /// <summary>Turns the gateway client's answer into a report with rows. The document is not disposed here.</summary>
+    public static ModelUsageReport ReportFromGateway(GatewayResult<JsonDocument> result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+
+        return result.IsOk && result.Value is { } document ? ParseReport(document.RootElement) : ModelUsageReport.Unreadable;
+    }
+
+    /// <summary>Reads a body from text into a report (fixtures and tests); text that is not JSON is <see cref="ModelUsageStatus.Unreadable"/>.</summary>
+    public static ModelUsageReport ParseReportText(string json)
+    {
+        ArgumentNullException.ThrowIfNull(json);
+
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            return ParseReport(document.RootElement);
+        }
+        catch (JsonException)
+        {
+            return ModelUsageReport.Unreadable;
+        }
+    }
+
+    /// <summary>Reads the usage report in <paramref name="root"/> with its rows; the same status rules as <see cref="Parse"/>.</summary>
+    public static ModelUsageReport ParseReport(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("enabled", out var enabled) ||
+            enabled.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        {
+            return ModelUsageReport.Unreadable;
+        }
+
+        if (enabled.ValueKind == JsonValueKind.False)
+        {
+            return ModelUsageReport.Off;
+        }
+
+        var rows = new List<ModelUsageRow>();
+        var seen = 0;
+        if (root.TryGetProperty("rows", out var list) && list.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var row in list.EnumerateArray())
+            {
+                if (row.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                seen++;
+                var key = row.TryGetProperty("key", out var k) && k.ValueKind == JsonValueKind.String
+                    ? Models.RoutingHealth.Bound(k.GetString(), 64)
+                    : string.Empty;
+                if (key.Length == 0)
+                {
+                    continue;
+                }
+
+                double? cost = row.TryGetProperty("cost_usd", out var usd) && usd.ValueKind == JsonValueKind.Number &&
+                    usd.TryGetDouble(out var amount) && double.IsFinite(amount) && amount >= 0
+                    ? amount
+                    : null;
+                rows.Add(new ModelUsageRow(key, Count(row, "calls"), Count(row, "input_tokens"), Count(row, "output_tokens"), cost, Count(row, "cost_calls")));
+            }
+        }
+
+        var scope = root.TryGetProperty("scope", out var s) && s.ValueKind == JsonValueKind.String ? Models.RoutingHealth.Bound(s.GetString(), 64) : string.Empty;
+        return new ModelUsageReport(ModelUsageStatus.Recorded, rows, seen >= RowLimit, scope);
     }
 
     /// <summary>The summary in plain words: <c>no usage in the last 24 h</c>; <c>12 calls in the last 24 h, $0.04 (9 of 12 calls priced)</c>; no price table, no cost.</summary>

@@ -1,0 +1,231 @@
+<UserControl x:Class="DefenseClaw.App.Views.Panels.RoutingPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:ctl="clr-namespace:DefenseClaw.App.Views.Controls"
+             xmlns:vm="clr-namespace:DefenseClaw.App.ViewModels"
+             d:DataContext="{d:DesignInstance Type=vm:RoutingPanelViewModel}"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d">
+    <!--
+        The Routing panel: what model routing is doing, read-only. The status line first (routing off is a calm, neutral line), then one card for each
+        part the runtime reported: route-only connectors, models, rules, budgets, recent decisions, usage by model and prices. A card with no rows is
+        not drawn. The two commands shown (set up routing, turn on tokenomics) are copy-only text. On the shared Dc* design system, no local colours.
+    -->
+    <UserControl.Resources>
+        <!-- One line of a section: the text, an optional second line, and an optional badge. -->
+        <DataTemplate x:Key="RoutingRowTemplate" DataType="{x:Type vm:ModelRoutingRow}">
+            <Grid Margin="0,0,0,8"
+                  ToolTip="{Binding ToolTip}"
+                  AutomationProperties.Name="{Binding AutomationName}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Style="{StaticResource DcBody}" Text="{Binding Text}" />
+                    <TextBlock Style="{StaticResource DcCaption}"
+                               Text="{Binding Detail}"
+                               Visibility="{Binding HasDetail, Converter={StaticResource BoolToVisibility}}" />
+                </StackPanel>
+                <Border Grid.Column="1"
+                        Style="{StaticResource DcBadge}"
+                        Tag="{Binding MarkTone}"
+                        Margin="12,0,0,0"
+                        VerticalAlignment="Top"
+                        Visibility="{Binding HasMark, Converter={StaticResource BoolToVisibility}}">
+                    <TextBlock Style="{StaticResource DcBadgeText}" Text="{Binding Mark}" />
+                </Border>
+            </Grid>
+        </DataTemplate>
+
+        <!-- A command as text the operator can select and copy. Nothing here runs it. -->
+        <DataTemplate x:Key="RoutingHintTemplate" DataType="{x:Type vm:RoutingHint}">
+            <StackPanel Margin="0,10,0,0">
+                <TextBlock Style="{StaticResource DcCaption}" Text="{Binding Label}" />
+                <Grid Margin="0,4,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0" Style="{StaticResource DcCard}" Padding="10,6,10,6" VerticalAlignment="Center">
+                        <TextBox Style="{StaticResource DcMonoTextBox}"
+                                 TextWrapping="NoWrap"
+                                 HorizontalScrollBarVisibility="Auto"
+                                 Text="{Binding Command, Mode=OneWay}"
+                                 AutomationProperties.Name="Command to copy" />
+                    </Border>
+                    <ui:Button Grid.Column="1"
+                               Margin="8,0,0,0"
+                               Content="Copy"
+                               Icon="{ctl:DcSymbolIcon Copy24}"
+                               Command="{Binding DataContext.CopyTextCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                               CommandParameter="{Binding Command}"
+                               AutomationProperties.Name="Copy command"
+                               AutomationProperties.HelpText="Copies the command to the clipboard. It is not run." />
+                </Grid>
+            </StackPanel>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid Style="{StaticResource DcPage}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <ctl:DcPageToolbar x:Name="PageToolbar"
+                           Grid.Row="0"
+                           ctl:DcIcon.Symbol="ArrowRouting24"
+                           ctl:DcIcon.Section="Govern"
+                           Title="{Binding Title}"
+                           TitleToolTip="{Binding Description}">
+            <ctl:DcPageToolbar.Leading>
+                <ui:ProgressRing Width="18"
+                                 Height="18"
+                                 Margin="10,0,0,0"
+                                 IsIndeterminate="True"
+                                 AutomationProperties.Name="Reading routing"
+                                 Visibility="{Binding ShowSpinner, Converter={StaticResource BoolToVisibility}}" />
+            </ctl:DcPageToolbar.Leading>
+            <ctl:DcPageToolbar.Actions>
+                <StackPanel Style="{StaticResource DcToolbarActions}">
+                    <ui:Button Icon="{ctl:DcSymbolIcon ArrowClockwise24}"
+                               Command="{Binding RefreshCommand}"
+                               ToolTip="Refresh (F5)"
+                               AutomationProperties.Name="Refresh"
+                               AutomationProperties.AcceleratorKey="F5"
+                               AutomationProperties.HelpText="Reads routing again. F5." />
+                </StackPanel>
+            </ctl:DcPageToolbar.Actions>
+        </ctl:DcPageToolbar>
+
+        <ScrollViewer Grid.Row="1" Style="{StaticResource DcPageScroll}">
+            <StackPanel>
+                <!-- The status line: neutral unless the runtime reports a problem. -->
+                <Border Style="{StaticResource DcToneTile}"
+                        Tag="{Binding StatusTone}"
+                        Margin="{StaticResource DcCardGap}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource DcBody}"
+                                   FontWeight="SemiBold"
+                                   Text="{Binding StatusText}"
+                                   AutomationProperties.LiveSetting="Polite" />
+                        <TextBlock Style="{StaticResource DcCaption}"
+                                   Margin="0,2,0,0"
+                                   Text="{Binding StatusDetail}"
+                                   Visibility="{Binding HasStatusDetail, Converter={StaticResource BoolToVisibility}}" />
+                        <ItemsControl ItemsSource="{Binding Warnings}"
+                                      ItemTemplate="{StaticResource RoutingRowTemplate}"
+                                      Focusable="False"
+                                      Margin="0,8,0,0"
+                                      AutomationProperties.Name="Routing warnings"
+                                      Visibility="{Binding HasWarnings, Converter={StaticResource BoolToVisibility}}" />
+                        <ContentControl Content="{Binding SetupHint}"
+                                        ContentTemplate="{StaticResource RoutingHintTemplate}"
+                                        Focusable="False" />
+                        <TextBlock Style="{StaticResource DcCaption}"
+                                   Margin="0,6,0,0"
+                                   Text="{Binding CopyNote}"
+                                   Visibility="{Binding HasCopyNote, Converter={StaticResource BoolToVisibility}}"
+                                   AutomationProperties.LiveSetting="Polite" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource DcCard}"
+                        Margin="{StaticResource DcCardGap}"
+                        Visibility="{Binding HasRouteOnly, Converter={StaticResource BoolToVisibility}}">
+                    <StackPanel>
+                        <ctl:DcCardHeader Symbol="PlugConnected24" Section="Govern" Content="Route-only connectors" />
+                        <ItemsControl ItemsSource="{Binding RouteOnlyRows}"
+                                      ItemTemplate="{StaticResource RoutingRowTemplate}"
+                                      Focusable="False"
+                                      AutomationProperties.Name="Route-only connectors" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource DcCard}"
+                        Margin="{StaticResource DcCardGap}"
+                        Visibility="{Binding HasModels, Converter={StaticResource BoolToVisibility}}">
+                    <StackPanel>
+                        <ctl:DcCardHeader Symbol="Bot24" Section="Govern" Content="Models" />
+                        <ItemsControl ItemsSource="{Binding ModelRows}"
+                                      ItemTemplate="{StaticResource RoutingRowTemplate}"
+                                      Focusable="False"
+                                      AutomationProperties.Name="Models" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource DcCard}"
+                        Margin="{StaticResource DcCardGap}"
+                        Visibility="{Binding HasRules, Converter={StaticResource BoolToVisibility}}">
+                    <StackPanel>
+                        <ctl:DcCardHeader Symbol="Gavel24" Section="Govern" Content="Rules" />
+                        <ItemsControl ItemsSource="{Binding RuleRows}"
+                                      ItemTemplate="{StaticResource RoutingRowTemplate}"
+                                      Focusable="False"
+                                      AutomationProperties.Name="Rules" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource DcCard}"
+                        Margin="{StaticResource DcCardGap}"
+                        Visibility="{Binding HasBudgets, Converter={StaticResource BoolToVisibility}}">
+                    <StackPanel>
+                        <ctl:DcCardHeader Symbol="Money24" Section="Govern" Content="Budgets" />
+                        <ItemsControl ItemsSource="{Binding BudgetRows}"
+                                      ItemTemplate="{StaticResource RoutingRowTemplate}"
+                                      Focusable="False"
+                                      AutomationProperties.Name="Budgets" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource DcCard}"
+                        Margin="{StaticResource DcCardGap}"
+                        Visibility="{Binding HasDecisions, Converter={StaticResource BoolToVisibility}}">
+                    <StackPanel>
+                        <ctl:DcCardHeader Symbol="History24" Section="Govern" Content="Recent decisions" />
+                        <ItemsControl ItemsSource="{Binding DecisionRows}"
+                                      ItemTemplate="{StaticResource RoutingRowTemplate}"
+                                      Focusable="False"
+                                      AutomationProperties.Name="Recent decisions" />
+                    </StackPanel>
+                </Border>
+
+                <!-- The usage line is always there on a runtime that records usage; its rows only when the gateway sent some. -->
+                <Border Style="{StaticResource DcCard}"
+                        Margin="{StaticResource DcCardGap}"
+                        Visibility="{Binding ShowUsageLine, Converter={StaticResource BoolToVisibility}}">
+                    <StackPanel>
+                        <ctl:DcCardHeader Symbol="DataBarVertical24" Section="Govern" Content="Usage by model" />
+                        <TextBlock Style="{StaticResource DcTextSecondary}"
+                                   Text="{Binding UsageText}"
+                                   AutomationProperties.LiveSetting="Polite" />
+                        <ContentControl Content="{Binding UsageHint}"
+                                        ContentTemplate="{StaticResource RoutingHintTemplate}"
+                                        Focusable="False" />
+                        <ItemsControl ItemsSource="{Binding UsageRows}"
+                                      ItemTemplate="{StaticResource RoutingRowTemplate}"
+                                      Focusable="False"
+                                      Margin="0,10,0,0"
+                                      AutomationProperties.Name="Usage by model"
+                                      Visibility="{Binding HasUsageRows, Converter={StaticResource BoolToVisibility}}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource DcCard}"
+                        Margin="{StaticResource DcCardGap}"
+                        Visibility="{Binding HasPrices, Converter={StaticResource BoolToVisibility}}">
+                    <StackPanel>
+                        <ctl:DcCardHeader Symbol="Tag24" Section="Govern" Content="Prices" />
+                        <ItemsControl ItemsSource="{Binding PriceRows}"
+                                      ItemTemplate="{StaticResource RoutingRowTemplate}"
+                                      Focusable="False"
+                                      AutomationProperties.Name="Prices" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

@@ -150,7 +150,8 @@ internal static class RestartQueueRules
     /// such a key. A text that cannot be compared keeps the answer above. False (0.8.10, a runtime that has not answered): every changed value queues one, as before.
     /// </param>
     /// <param name="routingHotReloads">The runtime has <see cref="DefenseClaw.Core.Runtime.RuntimeCapability.RoutingHotReload"/> (1.0.10): only nine routing keys restart (<see cref="DefenseClaw.Core.Config.ConfigReloadRules.RoutingRestartKeys"/>). False keeps all of <c>routing</c> a restart.</param>
-    public static string? ConfigSaveReason(string before, string after, string what = ConfigSavedText, bool gatewayHotReloads = false, bool routingHotReloads = false)
+    /// <param name="routingEnabledInGateway">The runtime has <see cref="DefenseClaw.Core.Runtime.RuntimeCapability.RoutingInGatewayClassifier"/> (1.0.11): <c>routing.enabled</c> is hot with an in-gateway classifier (<see cref="DefenseClaw.Core.Config.ConfigReloadRules.Classify(string, string, bool, bool)"/>).</param>
+    public static string? ConfigSaveReason(string before, string after, string what = ConfigSavedText, bool gatewayHotReloads = false, bool routingHotReloads = false, bool routingEnabledInGateway = false)
     {
         ArgumentNullException.ThrowIfNull(before);
         ArgumentNullException.ThrowIfNull(after);
@@ -164,7 +165,7 @@ internal static class RestartQueueRules
 
         if (gatewayHotReloads)
         {
-            var verdict = DefenseClaw.Core.Config.ConfigReloadRules.Classify(before, after, routingHotReloads);
+            var verdict = DefenseClaw.Core.Config.ConfigReloadRules.Classify(before, after, routingHotReloads, routingEnabledInGateway);
             if (verdict.Parsed)
             {
                 if (verdict.RestartPaths.Count == 0)
