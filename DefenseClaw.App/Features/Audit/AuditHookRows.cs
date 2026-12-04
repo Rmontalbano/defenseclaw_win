@@ -49,7 +49,7 @@ internal static partial class AuditHookRows
 
         // The 1.0.10 guardrail rows (a shadow measurement, an inspection timeout, the cascade's degraded row) are labelled on every runtime: a runtime that
         // never writes them never shows the label, so no gate is needed, and the early return for an ungated runtime must not skip them.
-        var extra = GuardrailRowNotes.For(source.Action, source.Target, source.Details);
+        var extra = GuardrailRowNotes.For(source.Action, source.Target, source.Details).Concat(InventoryAuditRow.Notes(source.Action)).ToList();
         if (extra.Count == 0)
         {
             return rows;

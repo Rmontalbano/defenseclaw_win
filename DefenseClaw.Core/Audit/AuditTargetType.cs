@@ -47,6 +47,12 @@ public static class AuditTargetType
             return string.Empty;
         }
 
+        // The 1.0.11 inventory records (mcp_inventory, skill_inventory, ...) are a type of their own, not the governed thing their name contains.
+        if (InventoryAuditRow.IsInventory(action))
+        {
+            return InventoryAuditRow.TypeName;
+        }
+
         foreach (var (type, words) in Rules)
         {
             foreach (var word in words)
@@ -84,7 +90,10 @@ public static class AuditTargetType
     {
         var sql = new StringBuilder("(CASE WHEN LOWER(TRIM(").Append(actionColumn).Append(")) IN (")
             .Append(string.Join(", ", InspectTimeoutRow.Actions.Select(static name => "'" + name + "'")))
-            .Append(") THEN ''");
+            .Append(") THEN ''")
+            .Append(" WHEN LOWER(TRIM(").Append(actionColumn).Append(")) IN (")
+            .Append(string.Join(", ", InventoryAuditRow.Actions.Select(static name => "'" + name + "'")))
+            .Append(") THEN '").Append(InventoryAuditRow.TypeName).Append('\'');
         foreach (var (type, words) in Rules)
         {
             _ = sql.Append(" WHEN ");

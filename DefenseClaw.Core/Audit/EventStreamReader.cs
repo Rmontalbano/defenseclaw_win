@@ -227,10 +227,10 @@ public sealed class EventStreamReader
     private readonly string _connectionString;
     private readonly int _limit;
     private readonly AuditChangeProbe? _probe;
-    private readonly SnapshotMemo<(EventStreamKind Kind, bool IncludeTelemetry), EventStreamResult> _results;
+    private readonly SnapshotMemo<(EventStreamKind Kind, bool IncludeTelemetry, bool HideDiagnostics), EventStreamResult> _results;
 
     /// <summary>The rows of each stream's last read by id: what a later read of the same stream does not project again.</summary>
-    private readonly Dictionary<(EventStreamKind Kind, bool IncludeTelemetry), Dictionary<string, StreamEvent>> _known = new();
+    private readonly Dictionary<(EventStreamKind Kind, bool IncludeTelemetry, bool HideDiagnostics), Dictionary<string, StreamEvent>> _known = new();
 
     private readonly object _knownGate = new();
     private long _reads;
@@ -249,7 +249,7 @@ public sealed class EventStreamReader
         _limit = limit;
         _connectionString = AuditReader.BuildReadOnlyConnectionString(databasePath);
         _probe = probe;
-        _results = new SnapshotMemo<(EventStreamKind, bool), EventStreamResult>(capacity: 3, time: timeProvider);
+        _results = new SnapshotMemo<(EventStreamKind, bool, bool), EventStreamResult>(capacity: 3, time: timeProvider);
     }
 
     public string DatabasePath { get; }
@@ -271,11 +271,24 @@ public sealed class EventStreamReader
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     /// <exception cref="TimeoutException">The statement did not finish in <paramref name="timeout"/> and was interrupted.</exception>
     /// <exception cref="SqliteException">The database is locked past the busy timeout, corrupt, or unreadable.</exception>
-    public async Task<EventStreamResult> ReadAsync(
+    public Task<EventStreamResult> ReadAsync(
         EventStreamKind kind,
         bool includeTelemetry = false,
         TimeSpan? timeout = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ReadAsync(kind, includeTelemetry, hideInventoryDiagnostics: false, timeout, cancellationToken);
+
+    /// <summary>
+    /// As <see cref="ReadAsync(EventStreamKind, bool, TimeSpan?, CancellationToken)"/>; <paramref name="hideInventoryDiagnostics"/> leaves the 1.0.11 inventory
+    /// diagnostics (<see cref="InventoryAuditRow.DiagnosticAction"/>) out of the Events stream in the statement, so they do not use up the row limit. Verdicts never
+    /// reads their bucket and ignores it.
+    /// </summary>
+    public async Task<EventStreamResult> ReadAsync(
+        EventStreamKind kind,
+        bool includeTelemetry,
+        bool hideInventoryDiagnostics,
+        TimeSpan? timeout,
+        CancellationToken cancellationToken)
     {
         _ = Interlocked.Increment(ref _reads);
 
@@ -293,7 +306,7 @@ public sealed class EventStreamReader
 
         try
         {
-            return await ReaderOffload.Run(() => ReadCoreAsync(kind, includeTelemetry, linked.Token), linked.Token).ConfigureAwait(false);
+            return await ReaderOffload.Run(() => ReadCoreAsync(kind, includeTelemetry, hideInventoryDiagnostics, linked.Token), linked.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && linked.IsCancellationRequested)
         {
@@ -302,7 +315,7 @@ public sealed class EventStreamReader
         }
     }
 
-    private async Task<EventStreamResult> ReadCoreAsync(EventStreamKind kind, bool includeTelemetry, CancellationToken cancellationToken)
+    private async Task<EventStreamResult> ReadCoreAsync(EventStreamKind kind, bool includeTelemetry, bool hideDiagnostics, CancellationToken cancellationToken)
     {
         var clock = Stopwatch.StartNew();
 
@@ -312,7 +325,7 @@ public sealed class EventStreamReader
         }
 
         // The stamp before anything is read (see SnapshotMemo). Telemetry only changes the Events stream; Verdicts ignores it, so it shares one answer.
-        var key = (kind, kind == EventStreamKind.Events && includeTelemetry);
+        var key = (kind, kind == EventStreamKind.Events && includeTelemetry, kind == EventStreamKind.Events && hideDiagnostics);
         var stamp = _probe?.Sample() ?? AuditStamp.Unknown;
         if (_results.TryGet(key, stamp, out var remembered))
         {
@@ -337,7 +350,7 @@ public sealed class EventStreamReader
 
         await using var command = connection.CreateCommand();
         // nosemgrep: csharp-sqli -- allow-list: BuildSql emits literal columns (or NULL when the table lacks one), const limits and the fixed bucket lists; $limit is bound
-        command.CommandText = BuildSql(columns, kind, includeTelemetry);
+        command.CommandText = BuildSql(columns, kind, includeTelemetry, hideDiagnostics);
         command.Parameters.AddWithValue("$limit", _limit);
 
         // An audit row never changes once written, so a row this stream has already projected is the same row now: it is handed back as it
@@ -396,7 +409,7 @@ public sealed class EventStreamReader
         return Remember(key, stamp, new EventStreamResult(EventStreamStatus.Ok, rows, clock.Elapsed));
     }
 
-    private EventStreamResult Remember((EventStreamKind Kind, bool IncludeTelemetry) key, AuditStamp stamp, EventStreamResult result)
+    private EventStreamResult Remember((EventStreamKind Kind, bool IncludeTelemetry, bool HideDiagnostics) key, AuditStamp stamp, EventStreamResult result)
     {
         _results.Store(key, stamp, result);
         return result;
@@ -469,9 +482,13 @@ public sealed class EventStreamReader
     /// no database or its schema cannot serve the streams. The Core suite pins the plan: on a few synthetic rows a bad plan is invisible, on the live one it is seconds.
     /// </summary>
     public Task<IReadOnlyList<string>> ExplainAsync(EventStreamKind kind, bool includeTelemetry = false, CancellationToken cancellationToken = default) =>
-        ReaderOffload.Run(() => ExplainCoreAsync(kind, includeTelemetry, cancellationToken), cancellationToken);
+        ExplainAsync(kind, includeTelemetry, hideInventoryDiagnostics: false, cancellationToken);
 
-    private async Task<IReadOnlyList<string>> ExplainCoreAsync(EventStreamKind kind, bool includeTelemetry, CancellationToken cancellationToken)
+    /// <summary>The plan of the statement <see cref="ReadAsync(EventStreamKind, bool, bool, TimeSpan?, CancellationToken)"/> runs.</summary>
+    public Task<IReadOnlyList<string>> ExplainAsync(EventStreamKind kind, bool includeTelemetry, bool hideInventoryDiagnostics, CancellationToken cancellationToken) =>
+        ReaderOffload.Run(() => ExplainCoreAsync(kind, includeTelemetry, hideInventoryDiagnostics, cancellationToken), cancellationToken);
+
+    private async Task<IReadOnlyList<string>> ExplainCoreAsync(EventStreamKind kind, bool includeTelemetry, bool hideDiagnostics, CancellationToken cancellationToken)
     {
         if (!File.Exists(DatabasePath))
         {
@@ -490,7 +507,7 @@ public sealed class EventStreamReader
 
         await using var command = connection.CreateCommand();
         // nosemgrep: csharp-sqli -- allow-list: the EXPLAIN prefix and BuildSql, as annotated above; $limit is bound
-        command.CommandText = "EXPLAIN QUERY PLAN " + BuildSql(columns, kind, includeTelemetry);
+        command.CommandText = "EXPLAIN QUERY PLAN " + BuildSql(columns, kind, includeTelemetry, hideDiagnostics);
         command.Parameters.AddWithValue("$limit", _limit);
 
         var lines = new List<string>();
@@ -526,7 +543,7 @@ public sealed class EventStreamReader
     /// The statement (see the type documentation for why it is shaped this way). Optional columns follow the database: a missing one is a
     /// NULL in its place; <c>signal = 'logs'</c> (the Mac's filter, which keeps metric and trace rows out) applies only where the column exists.
     /// </summary>
-    private static string BuildSql(HashSet<string> columns, EventStreamKind kind, bool includeTelemetry)
+    private static string BuildSql(HashSet<string> columns, EventStreamKind kind, bool includeTelemetry, bool hideDiagnostics = false)
     {
         string Optional(string name, string expression) => columns.Contains(name) ? expression : "NULL";
 
@@ -548,6 +565,12 @@ public sealed class EventStreamReader
         if (kind == EventStreamKind.Events)
         {
             var telemetry = includeTelemetry ? string.Empty : $" AND e.bucket <> '{TelemetryBucket}'";
+            if (hideDiagnostics)
+            {
+                // A residual on the same index walk: the 1.0.11 inventory diagnostics (most of a busy table) never use up the row limit.
+                telemetry += " AND " + InventoryAuditRow.SqlExclusion("e.action", allInventory: false);
+            }
+
             return
                 $"""
                 SELECT {Columns} FROM (
@@ -656,6 +679,7 @@ public sealed class EventStreamReader
             // A 1.0.10 shadow measurement row is never actionable (owner decision), even with a payload too large to read; a scan timeout always is. Both read the row's
             // own action, target and details, not the joined text.
             var actionable = !ShadowMeasurementRow.IsShadowMeasurement(rowAction, rowTarget, details)
+                && !InventoryAuditRow.IsInventory(rowAction)
                 && (omitted
                     || ActionableRule.IsActionable(severityText, string.Join(' ', decision, rowAction, target, eventName, bucket, source, connector, summary), rowAction, rowTarget, details));
 

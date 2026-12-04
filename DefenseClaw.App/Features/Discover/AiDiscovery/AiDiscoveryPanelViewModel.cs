@@ -21,7 +21,11 @@ namespace DefenseClaw.App.ViewModels;
 /// type, a basename, a match quality and a path hash — so this is the honest ceiling of
 /// "evidence" the app can show.
 /// </summary>
-public sealed record DiscoveryEvidenceItem(string Type, string? Basename, double? Quality, string? MatchKind);
+public sealed record DiscoveryEvidenceItem(string Type, string? Basename, double? Quality, string? MatchKind)
+{
+    /// <summary>What a runtime 1.0.11 says about a skill (<c>skill_entry</c> evidence); null when it sent none.</summary>
+    public DiscoverySkillFacts? Skill { get; init; }
+}
 
 /// <summary>
 /// One raw detection: a single detector's single hit for one product. The positional members are what the panel always showed; the
@@ -880,6 +884,9 @@ public sealed partial class AiDiscoveryPanelViewModel : PanelViewModelBase, IAcc
         }
     }
 
+    /// <summary>How many <c>ai.discovery</c> audit events (inventory records left out) the scan history is read from.</summary>
+    internal const int ScanHistoryWindow = 200;
+
     private async Task LoadScanHistoryAsync(CancellationToken cancellationToken)
     {
         ScanHistory.Clear();
@@ -891,12 +898,15 @@ public sealed partial class AiDiscoveryPanelViewModel : PanelViewModelBase, IAcc
                 return;
             }
 
-            // The bucket holds a completion event per scan (about one a minute, with the totals) and one event per component
-            // found or lost, which carry no totals: a window of 100 events is read, and the scans among them are the history.
+            // The bucket holds a completion event per scan (with the totals) and one event per component found or lost, which carry no totals.
+            // From 1.0.11 it also holds the inventory records (InventoryAuditRow): a summary with the same event name and keys after every scan, and
+            // one row per component, about 80 rows a scan on a busy machine. They are no scans, so the query leaves them out and they cannot push
+            // the real scans out of the window; the window of 200 events then holds the recent scans.
             var events = await Services.Audit.ListAsync(
-                new AuditQuery { Bucket = AuditBucket, Limit = 100 }, cancellationToken).ConfigureAwait(true);
+                new AuditQuery { Bucket = AuditBucket, ExcludeInventory = true, Limit = ScanHistoryWindow }, cancellationToken).ConfigureAwait(true);
 
             foreach (var scan in events
+                .Where(static evt => !InventoryAuditRow.IsInventory(evt.Action))
                 .Select(static evt => new DiscoveryScanEvent(
                     evt.Timestamp,
                     evt.StructuredString("defenseclaw.ai.discovery.source"),

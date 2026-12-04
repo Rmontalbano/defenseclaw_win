@@ -84,6 +84,12 @@ public static class ActionableRule
             return false;
         }
 
+        // A 1.0.11 inventory record (InventoryAuditRow) is a snapshot of what discovery found, never a finding or a decision, whatever its severity.
+        if (InventoryAuditRow.IsInventory(audit.Action))
+        {
+            return false;
+        }
+
         // An inspection that timed out on the scan is a real miss; one the caller canceled keeps the rule below.
         if (InspectTimeoutRow.Parse(audit.Action, audit.Details) is { IsScanTimeout: true })
         {
@@ -113,7 +119,7 @@ public static class ActionableRule
     /// </summary>
     public static bool IsActionable(string? severity, string? text, string? action, string? target, string? details)
     {
-        if (ShadowMeasurementRow.IsShadowMeasurement(action, target, details))
+        if (ShadowMeasurementRow.IsShadowMeasurement(action, target, details) || InventoryAuditRow.IsInventory(action))
         {
             return false;
         }

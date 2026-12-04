@@ -1154,6 +1154,7 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
 
         var token = cts.Token;
         var includeTelemetry = IncludeTelemetry;
+        var hideInventoryDiagnostics = !ShowInventoryDiagnostics;
         var wasLoaded = state.Loaded;
         IsLoading = !state.Loaded;
         if (IsLoading)
@@ -1165,7 +1166,7 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
         string? failure = null;
         try
         {
-            result = await StreamReader.ReadAsync(state.Kind, includeTelemetry, Services.ReaderTimeouts.EventStream, token);
+            result = await StreamReader.ReadAsync(state.Kind, includeTelemetry, hideInventoryDiagnostics, Services.ReaderTimeouts.EventStream, token);
         }
         catch (OperationCanceledException)
         {
@@ -1179,7 +1180,7 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
         }
 
         // Moved on while the read ran (another stream, another read, or off the screen): this answer is stale.
-        if (token.IsCancellationRequested || !ReferenceEquals(state, ActiveStructuredState) || includeTelemetry != IncludeTelemetry || !IsActive)
+        if (token.IsCancellationRequested || !ReferenceEquals(state, ActiveStructuredState) || includeTelemetry != IncludeTelemetry || hideInventoryDiagnostics == ShowInventoryDiagnostics || !IsActive)
         {
             return;
         }

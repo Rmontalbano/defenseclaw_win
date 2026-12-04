@@ -28,15 +28,17 @@ internal static partial class LogHookRows
     {
         // The 1.0.10 guardrail rows (a shadow measurement, an inspection timeout, the cascade's degraded row) are labelled on every runtime, before the gate's early
         // return: a runtime that never writes them never shows the label, so no gate is needed.
-        var kind = GuardrailRowNotes.For(e.RowAction, e.RowTarget, e.RowDetails);
+        var kind = GuardrailRowNotes.For(e.RowAction, e.RowTarget, e.RowDetails).Concat(InventoryAuditRow.Notes(e.RowAction)).ToList();
+        var inventoryLabel = InventoryAuditRow.LabelOf(e.RowAction);
+        var baseMessage = inventoryLabel is null ? e.Message : inventoryLabel + ": " + e.Message;
         if (!gate.Any)
         {
             return kind.Count == 0
-                ? Labels.None(e.Message)
-                : new Labels(e.Message, false, kind.Select(static note => new LogField(note.Key, note.Value)).ToList(), false);
+                ? Labels.None(baseMessage)
+                : new Labels(baseMessage, false, kind.Select(static note => new LogField(note.Key, note.Value)).ToList(), false);
         }
 
-        var message = e.Message;
+        var message = baseMessage;
         var fields = new List<LogField>();
         var isCowork = false;
         var skipFallback = false;

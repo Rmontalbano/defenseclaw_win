@@ -6,6 +6,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DefenseClaw.App.Services;
 using DefenseClaw.Core.Audit;
+using DefenseClaw.Core.Logs;
 using Microsoft.Data.Sqlite;
 
 namespace DefenseClaw.App.ViewModels;
@@ -745,6 +746,8 @@ public sealed partial class AuditPanelViewModel : PanelViewModelBase, IAcceptsNa
             : SelectedConnector.CoworkOnly ? WindowStart(ConnectorOption.CoworkOnlyMaxWindow) : null,
         Limit = PageSize,
         After = after,
+        HideInventoryDiagnostics = !ShowInventoryDiagnostics,
+        ExcludeInventory = IsActionableApplied,
     }.WithSearch(ActiveSearch);
 
     /// <summary>
@@ -938,7 +941,7 @@ public sealed record AuditDetailField(string Name, string Value)
 /// the detail pane showing this row, so building a page of 100 rows never parses a payload nobody
 /// opens.
 /// </summary>
-public sealed class AuditRow
+public sealed partial class AuditRow
 {
     private static readonly JsonSerializerOptions PrettyOptions = new() { WriteIndented = true };
 
@@ -959,7 +962,7 @@ public sealed class AuditRow
         ArgumentNullException.ThrowIfNull(source);
         _hookRefusal = AuditHookRows.Refusal(source, gate);
         _cowork = AuditHookRows.Cowork(source, gate);
-        _rowHeadline = GuardrailRowNotes.Headline(source.Action, source.Target, source.Details);
+        _rowHeadline = GuardrailRowNotes.Headline(source.Action, source.Target, source.Details) ?? InventoryAuditRow.LabelOf(source.Action);
 
         Id = source.Id;
         Timestamp = source.Timestamp;
@@ -988,7 +991,7 @@ public sealed class AuditRow
         Connector = source.Connector ?? "platform";
         IsPlatform = source.Connector is null;
         EventName = source.EventName ?? string.Empty;
-        Details = source.Details ?? string.Empty;
+        Details = Masked(source.Details);
         Oversized = source.Oversized;
         Target = source.Target ?? string.Empty;
         Actor = source.Actor ?? string.Empty;
@@ -1011,7 +1014,7 @@ public sealed class AuditRow
         var rawStructured = source.StructuredJsonRaw;
         var structuredOversized = source.Oversized.FirstOrDefault(static o => string.Equals(o.Column, "structured_json", StringComparison.Ordinal));
         _structuredJson = new Lazy<string>(
-            () => structuredOversized is null ? PrettyJson(rawStructured) : structuredOversized.Placeholder(CodeBoxColumns),
+            () => structuredOversized is null ? Masked(PrettyJson(rawStructured)) : structuredOversized.Placeholder(CodeBoxColumns),
             LazyThreadSafetyMode.ExecutionAndPublication);
         Fields = BuildFields(source);
     }
@@ -1208,7 +1211,7 @@ public sealed class AuditRow
         Add("binary_version", source.BinaryVersion);
         Add(
             "details",
-            source.Details ?? (source.Oversized.FirstOrDefault(static o => string.Equals(o.Column, "details", StringComparison.Ordinal)) is { } over
+            source.Details is { } shownDetails ? Masked(shownDetails) : (source.Oversized.FirstOrDefault(static o => string.Equals(o.Column, "details", StringComparison.Ordinal)) is { } over
                 ? UnavailableText(over)
                 : null));
 
@@ -1222,6 +1225,35 @@ public sealed class AuditRow
             }
         }
     }
+
+    /// <summary>
+    /// The text with credentials masked as the Logs panel masks them, and no shorter than it was (the limit is the text's own length). The runtime's own
+    /// <c>&lt;redacted len= sha=&gt;</c> placeholders are already masked and are kept as they are, so the inspector can still read their length and digest.
+    /// </summary>
+    private static string Masked(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return string.Empty;
+        }
+
+        // Each stretch between two placeholders is masked on its own, so a placeholder is never read as the value of the name before it.
+        var shown = new System.Text.StringBuilder(text.Length);
+        var at = 0;
+        foreach (System.Text.RegularExpressions.Match match in RuntimePlaceholder().Matches(text))
+        {
+            shown.Append(MaskedStretch(text[at..match.Index])).Append(match.Value);
+            at = match.Index + match.Length;
+        }
+
+        return shown.Append(MaskedStretch(text[at..])).ToString();
+
+        static string MaskedStretch(string stretch) =>
+            stretch.Length == 0 ? stretch : DisplayRedaction.Text(stretch, Math.Max(stretch.Length, DisplayRedaction.DefaultLimit));
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"<redacted(?: [^<>\s]+=[^<>\s]*)*>", System.Text.RegularExpressions.RegexOptions.CultureInvariant, 250)]
+    private static partial System.Text.RegularExpressions.Regex RuntimePlaceholder();
 
     private static string PrettyJson(string? raw)
     {

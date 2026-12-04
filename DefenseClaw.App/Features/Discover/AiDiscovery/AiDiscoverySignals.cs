@@ -362,7 +362,10 @@ internal static class DiscoverySignalParser
                     Text(item, "type") ?? "unknown",
                     Text(item, "basename"),
                     Number(item, "quality"),
-                    Text(item, "match_kind")));
+                    Text(item, "match_kind"))
+                {
+                    Skill = DiscoverySkillFacts.FromEvidence(item),
+                });
             }
         }
 
@@ -407,7 +410,10 @@ internal static class DiscoverySignalParser
                             Text(item, "type") ?? "unknown",
                             Text(item, "basename"),
                             Number(item, "quality"),
-                            Text(item, "match_kind")));
+                            Text(item, "match_kind"))
+                        {
+                            Skill = DiscoverySkillFacts.FromEvidence(item),
+                        });
                     }
                 }
             }

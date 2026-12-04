@@ -55,12 +55,20 @@ public sealed class AuditHeadReader
     /// <summary>How long a read may run when its caller names no limit; the app passes <see cref="ReaderTimeouts"/>' badge-class limit.</summary>
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(10);
 
-    // Two scalar sub-selects. The first is SQLite's MIN/MAX shortcut on the rowid (a descent to the last leaf); the second stops
-    // after $limit rows, so its cost does not depend on how far behind the marker is. $limit 0 makes the count free (a head-only read).
-    private const string Sql =
-        """
+    /// <summary>
+    /// The most rows past the marker the count looks at. The 1.0.11 inventory records (<see cref="InventoryAuditRow"/>, about 950 an hour on a busy machine) are
+    /// not counted, so the walk past them is bounded too: a day of them and more. A marker further behind than this counts only the rows within it.
+    /// </summary>
+    public const int InventoryWalkLimit = 25_000;
+
+    // Two scalar sub-selects. The first is SQLite's MIN/MAX shortcut on the rowid (a descent to the last leaf); the second walks the rowid range
+    // past the marker in order, at most InventoryWalkLimit rows, and stops after $limit rows that are not inventory records. $limit 0 makes the
+    // count free (a head-only read).
+    private static readonly string Sql =
+        $"""
         SELECT (SELECT MAX(rowid) FROM audit_events),
-               (SELECT COUNT(*) FROM (SELECT 1 FROM audit_events WHERE rowid > $marker LIMIT $limit))
+               (SELECT COUNT(*) FROM (SELECT 1 FROM (SELECT action FROM audit_events WHERE rowid > $marker ORDER BY rowid LIMIT {InventoryWalkLimit.ToString(CultureInfo.InvariantCulture)}) w
+                  WHERE {InventoryAuditRow.SqlExclusion("w.action", allInventory: true)} LIMIT $limit))
         """;
 
     private readonly string _connectionString;

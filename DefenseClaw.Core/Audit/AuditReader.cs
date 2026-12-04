@@ -1179,6 +1179,8 @@ public sealed class AuditReader
             || !string.IsNullOrWhiteSpace(query.SearchText)
             || !string.IsNullOrWhiteSpace(query.RunId)
             || query.CoworkOnly
+            || query.ExcludeInventory
+            || query.HideInventoryDiagnostics
             || query.ActionAnyOf is { Count: > 0 }
             || query.FieldFilters is { Count: > 0 }
             || BucketsOf(query).Count > 0)
@@ -1365,6 +1367,12 @@ public sealed class AuditReader
             // Claude Cowork rows: a constant predicate over the alias e; no value is bound. When the connector is already filtered to claudecode (the panel's
             // choice), only the surface part is added, so the connector term above stays the one the planner is steered by.
             clauses.Add(string.Equals(query.Connector?.Trim(), CoworkRow.Connector, StringComparison.OrdinalIgnoreCase) ? CoworkRow.SqlSurfacePredicate : CoworkRow.SqlPredicate);
+        }
+
+        if (query.ExcludeInventory || query.HideInventoryDiagnostics)
+        {
+            // The 1.0.11 inventory rows, left out in the query so they never use up a page (a fixed text built from constants; nothing is bound).
+            clauses.Add(InventoryAuditRow.SqlExclusion("e.action", allInventory: query.ExcludeInventory));
         }
 
         if (!string.IsNullOrWhiteSpace(query.ActionContains))

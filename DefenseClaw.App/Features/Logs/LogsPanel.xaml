@@ -185,6 +185,14 @@
                           AutomationProperties.Name="Include telemetry"
                           AutomationProperties.HelpText="Events only. Also shows telemetry.ingest events, which are hidden by default." />
 
+                <CheckBox Margin="0,0,12,8"
+                          MinWidth="0"
+                          Content="{Binding InventoryDiagnosticsLabel}"
+                          IsChecked="{Binding ShowInventoryDiagnostics, Mode=TwoWay}"
+                          Visibility="{Binding IsEventsSource, Converter={StaticResource BoolToVisibility}}"
+                          ToolTip="Show incomplete inventory snapshots the gateway keeps in local audit. Hidden by default."
+                          AutomationProperties.Name="Inventory diagnostics" />
+
                 <!-- Events only: the TUI's actionable-by-default view (CUST-262). It pauses while a search or another filter asks for something specific; the chip counts what it leaves out. -->
                 <ui:ToggleSwitch Content="Actionable only"
                                  IsChecked="{Binding ActionableOnly, Mode=TwoWay}"

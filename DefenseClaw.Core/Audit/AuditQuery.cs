@@ -58,6 +58,15 @@ public sealed record AuditQuery
     /// </summary>
     public IReadOnlyList<AuditFieldFilter>? FieldFilters { get; init; }
 
+    /// <summary>
+    /// Leave out the 1.0.11 inventory diagnostics (<see cref="InventoryAuditRow.DiagnosticAction"/>) in the query itself, so they do not use up a page or a
+    /// window. Off by default: a caller that does not ask reads every row, as before.
+    /// </summary>
+    public bool HideInventoryDiagnostics { get; init; }
+
+    /// <summary>Leave out every inventory record (<see cref="InventoryAuditRow.Actions"/>) in the query itself. Wins over <see cref="HideInventoryDiagnostics"/>.</summary>
+    public bool ExcludeInventory { get; init; }
+
     /// <summary>Inclusive lower bound.</summary>
     public DateTimeOffset? From { get; init; }
 
@@ -109,6 +118,11 @@ public sealed record AuditQuery
         if (CoworkOnly)
         {
             key.Append("cowork").Append(Field);
+        }
+
+        if (ExcludeInventory || HideInventoryDiagnostics)
+        {
+            key.Append(ExcludeInventory ? "no-inventory" : "no-inventory-diagnostics").Append(Field);
         }
 
         AppendList(key, ActionAnyOf);

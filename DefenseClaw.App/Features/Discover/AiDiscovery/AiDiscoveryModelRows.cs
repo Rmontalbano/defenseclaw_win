@@ -129,6 +129,11 @@ public sealed record DiscoverySignalLine(string Title, string StateText, string 
             lines.Add(runtime);
         }
 
+        if (signal.Evidence.Select(static e => e.Skill).FirstOrDefault(static k => k is not null) is { } skill)
+        {
+            lines.AddRange(skill.Rows().Select(static row => row.ToString()));
+        }
+
         var activity = DiscoveryFormat.Activity(signal.LastActiveAt, signal.LastSeen, now);
         if (activity.Length > 0)
         {
