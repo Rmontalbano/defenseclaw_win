@@ -910,6 +910,8 @@ public sealed partial class AiDiscoveryPanelViewModel : PanelViewModelBase, IAcc
                     // An earlier runtime writes no inventory records: its query and window of 100 stay as they were.
                     ExcludeInventory = hasInventoryRecords,
                     Limit = hasInventoryRecords ? ScanHistoryWindow : 100,
+                    // A native v8 row (runtime 1.0.4 on) keeps the scan keys in payload_json and leaves structured_json empty; an older row has them in structured_json.
+                    IncludePayload = true,
                 },
                 cancellationToken).ConfigureAwait(true);
 
@@ -917,14 +919,14 @@ public sealed partial class AiDiscoveryPanelViewModel : PanelViewModelBase, IAcc
                 .Where(static evt => !InventoryAuditRow.IsInventory(evt.Action))
                 .Select(static evt => new DiscoveryScanEvent(
                     evt.Timestamp,
-                    evt.StructuredString("defenseclaw.ai.discovery.source"),
+                    evt.FieldString("defenseclaw.ai.discovery.source"),
                     GetLong(evt, "defenseclaw.ai.discovery.signals_total"),
                     GetLong(evt, "defenseclaw.ai.discovery.active_signals"),
                     GetLong(evt, "defenseclaw.ai.discovery.new_signals"),
                     GetLong(evt, "defenseclaw.ai.discovery.changed_signals"),
                     GetLong(evt, "defenseclaw.ai.discovery.gone_signals"),
                     GetLong(evt, "defenseclaw.ai.discovery.duration_ms"),
-                    evt.StructuredString("defenseclaw.ai.discovery.result"))
+                    evt.FieldString("defenseclaw.ai.discovery.result"))
                 {
                     FilesScanned = GetLong(evt, "defenseclaw.ai.discovery.files_scanned"),
                 })
@@ -1111,7 +1113,7 @@ public sealed partial class AiDiscoveryPanelViewModel : PanelViewModelBase, IAcc
             .ThenBy(c => c.Product, StringComparer.OrdinalIgnoreCase);
 
     private static long? GetLong(AuditEvent evt, string key) =>
-        evt.StructuredJson.TryGetValue(key, out var value) &&
+        evt.TryGetField(key, out var value) &&
         value.ValueKind == JsonValueKind.Number &&
         value.TryGetInt64(out var parsed)
             ? parsed

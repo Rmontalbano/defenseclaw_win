@@ -68,6 +68,8 @@ public sealed class AuditEvent
     private readonly object _parseGate = new();
     private IReadOnlyDictionary<string, JsonElement>? _structured;
     private bool _parsed;
+    private IReadOnlyDictionary<string, JsonElement>? _payload;
+    private bool _payloadParsed;
 
     public required string Id { get; init; }
 
@@ -169,6 +171,55 @@ public sealed class AuditEvent
         StructuredJson.TryGetValue(key, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString()
             : null;
+
+    /// <summary>
+    /// Raw <c>payload_json</c> column. Only a query with <see cref="AuditQuery.IncludePayload"/> loads it; null otherwise, when the row or the table has
+    /// none, and when it was too large to load (then listed in <see cref="Oversized"/>).
+    /// </summary>
+    public string? PayloadJsonRaw { get; init; }
+
+    /// <summary>
+    /// Lazily parsed <c>payload_json</c>, apart from <see cref="StructuredJson"/>. Empty for a <c>legacy.audit.*</c> compatibility row, whose payload is
+    /// the compatibility body rather than the fields (upstream <c>StructuredJSONReadSQL</c> reads such a row's <c>structured_json</c> only).
+    /// </summary>
+    public IReadOnlyDictionary<string, JsonElement> PayloadJson
+    {
+        get
+        {
+            if (_payloadParsed)
+            {
+                return _payload!;
+            }
+
+            lock (_parseGate)
+            {
+                if (!_payloadParsed)
+                {
+                    _payload = EventName?.StartsWith(LegacyCompatibilityPrefix, StringComparison.Ordinal) == true
+                        ? ParseStructured(null)
+                        : ParseStructured(PayloadJsonRaw);
+                    _payloadParsed = true;
+                }
+            }
+
+            return _payload!;
+        }
+    }
+
+    /// <summary>
+    /// A structured field: from <c>structured_json</c> when that has it, else from <c>payload_json</c> (see <see cref="PayloadJson"/>), where a native v8 row
+    /// keeps its fields and leaves <c>structured_json</c> empty.
+    /// </summary>
+    public bool TryGetField(string key, out JsonElement value) =>
+        StructuredJson.TryGetValue(key, out value) || PayloadJson.TryGetValue(key, out value);
+
+    /// <summary><see cref="StructuredString"/> that also reads <c>payload_json</c> (see <see cref="TryGetField"/>).</summary>
+    public string? FieldString(string key) =>
+        TryGetField(key, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    private const string LegacyCompatibilityPrefix = "legacy.audit.";
 
     private static IReadOnlyDictionary<string, JsonElement> ParseStructured(string? raw)
     {

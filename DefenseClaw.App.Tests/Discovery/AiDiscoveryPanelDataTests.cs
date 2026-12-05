@@ -388,6 +388,23 @@ public sealed class AiDiscoveryPanelDataTests
     }
 
     [Fact]
+    public void A_scan_event_with_its_keys_in_structured_json_and_no_payload_json_still_counts()
+    {
+        // Rows from before runtime 1.0.4 keep the keys in structured_json; payload_json is NULL.
+        var old = Scan(1, "process", active: 222, added: 0, changed: 0, gone: 3, files: 0) with { InStructuredJson = true };
+        using var scene = DiscoveryScene.Open(State0810, DiscoveryScene.DiscoveryOn, temp => DiscoveryScene.WriteAudit(temp.File("audit.db"), old));
+
+        scene.OnUi(() =>
+        {
+            var vm = scene.ViewModel;
+
+            Assert.Single(vm.ScanHistory);
+            Assert.Equal(new[] { "222 active", "3 gone" }, vm.HeaderChips.Select(c => c.Text).ToArray());
+            Assert.StartsWith("The audit trail's last scan: process scan,", vm.HeaderNote, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
     public void The_gateways_own_summary_is_preferred_to_the_audit_trail_and_the_audit_trail_comes_back_when_it_is_gone()
     {
         using var scene = DiscoveryScene.Open(State0810, DiscoveryScene.DiscoveryOn, temp => DiscoveryScene.WriteAudit(

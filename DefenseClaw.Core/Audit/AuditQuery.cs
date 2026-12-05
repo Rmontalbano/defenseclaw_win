@@ -100,6 +100,13 @@ public sealed record AuditQuery
     /// </summary>
     public long? PayloadLimitBytes { get; init; }
 
+    /// <summary>
+    /// Also load <c>payload_json</c> (up to <see cref="AuditReader.PayloadJsonLimitBytes"/>) into <see cref="AuditEvent.PayloadJsonRaw"/>, where the table
+    /// has the column. A native v8 row (runtime 1.0.4 and later) keeps its fields there and leaves <c>structured_json</c> empty. Off by default: a caller
+    /// that does not ask runs the statement it always ran.
+    /// </summary>
+    public bool IncludePayload { get; init; }
+
     public int EffectiveLimit => Math.Clamp(Limit, 1, MaxLimit);
 
     /// <summary>
@@ -153,6 +160,10 @@ public sealed record AuditQuery
             key.Append(Field).Append(EffectiveLimit.ToString(CultureInfo.InvariantCulture))
                .Append(Field).Append(After?.ToToken())
                .Append(Field).Append(Ascending ? '1' : '0');
+            if (IncludePayload)
+            {
+                key.Append(Field).Append("payload");
+            }
         }
 
         return key.ToString();

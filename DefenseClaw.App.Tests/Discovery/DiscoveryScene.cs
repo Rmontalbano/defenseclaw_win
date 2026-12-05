@@ -162,8 +162,12 @@ internal sealed class DiscoveryScene : IDisposable
 
     // ---- audit.db ---------------------------------------------------------------------------------------------
 
-    /// <summary>One <c>ai.discovery</c> bucket event: when, its event name, and the structured attributes it carries.</summary>
-    public sealed record AuditSpec(DateTimeOffset At, string EventName, string StructuredJson);
+    /// <summary>
+    /// One <c>ai.discovery</c> bucket event: when, its event name, and the attributes it carries. By default the row is shaped as runtime 1.0.4 and later write it
+    /// (a native v8 row: the keys are top-level keys of <c>payload_json</c>, <c>structured_json</c> is NULL, the source column is <c>system</c> and the
+    /// details are the event name); <paramref name="InStructuredJson"/> writes the older shape instead (the keys in <c>structured_json</c>, <c>payload_json</c> NULL).
+    /// </summary>
+    public sealed record AuditSpec(DateTimeOffset At, string EventName, string StructuredJson, bool InStructuredJson = false);
 
     /// <summary>Creates <paramref name="path"/> from the real audit DDL and fills it with <c>ai.discovery</c> events.</summary>
     public static void WriteAudit(string path, params AuditSpec[] events)
@@ -177,12 +181,15 @@ internal sealed class DiscoveryScene : IDisposable
             {
                 using var insert = connection.CreateCommand();
                 insert.CommandText = """
-                    INSERT INTO audit_events (id, timestamp, action, target, actor, details, severity, structured_json, bucket, event_name)
-                    VALUES ($id, $timestamp, 'ai_discovery', '', 'sidecar', 'synthetic', 'INFO', $structured, 'ai.discovery', $name)
+                    INSERT INTO audit_events (id, timestamp, action, target, actor, details, severity, structured_json, payload_json, bucket, event_name, source)
+                    VALUES ($id, $timestamp, 'ai_discovery', '', 'sidecar', $details, 'INFO', $structured, $payload, 'ai.discovery', $name, $source)
                     """;
                 _ = insert.Parameters.AddWithValue("$id", "ai-" + (index++).ToString("D4", CultureInfo.InvariantCulture));
                 _ = insert.Parameters.AddWithValue("$timestamp", spec.At.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffffff", CultureInfo.InvariantCulture) + "Z");
-                _ = insert.Parameters.AddWithValue("$structured", spec.StructuredJson);
+                _ = insert.Parameters.AddWithValue("$structured", spec.InStructuredJson ? spec.StructuredJson : (object)DBNull.Value);
+                _ = insert.Parameters.AddWithValue("$payload", spec.InStructuredJson ? (object)DBNull.Value : spec.StructuredJson);
+                _ = insert.Parameters.AddWithValue("$details", spec.InStructuredJson ? "synthetic" : spec.EventName);
+                _ = insert.Parameters.AddWithValue("$source", spec.InStructuredJson ? (object)DBNull.Value : "system");
                 _ = insert.Parameters.AddWithValue("$name", spec.EventName);
                 _ = insert.ExecuteNonQuery();
             }

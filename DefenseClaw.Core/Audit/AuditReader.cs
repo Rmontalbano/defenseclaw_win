@@ -248,6 +248,21 @@ public sealed class AuditReader
     /// <summary>The rowid, selected last so no other ordinal moves (<see cref="AuditCursor.RowId"/>).</summary>
     private const int RowIdOrdinal = 23;
 
+    // Only in a page read with AuditQuery.IncludePayload over a table that has the column: payload_json within PayloadJsonLimitBytes, and its size when over.
+    private const int PayloadJsonOrdinal = 24;
+    private const int PayloadJsonOverOrdinal = 25;
+
+    /// <summary>
+    /// The most bytes of <c>payload_json</c> loaded for one row of a query that asks for it (<see cref="AuditQuery.IncludePayload"/>). A scan summary is about a
+    /// kilobyte; a bigger value is left in the database and listed in <see cref="AuditEvent.Oversized"/>.
+    /// </summary>
+    public const long PayloadJsonLimitBytes = 64 * 1024;
+
+    /// <summary>The two select-list entries <see cref="AuditQuery.IncludePayload"/> adds after <see cref="SelectList"/>.</summary>
+    private static readonly string PayloadJsonColumns =
+        ", " + PayloadCap.Within("e.payload_json", PayloadJsonLimitBytes) + " AS payload_json, "
+        + PayloadCap.SizeWhenOver("e.payload_json", PayloadJsonLimitBytes) + " AS payload_json_over";
+
     /// <summary>
     /// The select list every row read shares: the twenty columns <see cref="Map"/> reads, with <c>details</c> and <c>structured_json</c>
     /// within <paramref name="payloadLimit"/> bytes (NULL past it: see <c>PayloadCap</c>), then the sort key
@@ -467,10 +482,11 @@ public sealed class AuditReader
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         using var interrupt = ReaderOffload.InterruptOnCancel(connection, cancellationToken);
         var hints = await DetectHintsAsync(connection, query, AuditQueryShape.Page, cancellationToken).ConfigureAwait(false);
+        var withPayload = query.IncludePayload && await HasPayloadJsonAsync(connection, cancellationToken).ConfigureAwait(false);
 
         await using var command = connection.CreateCommand();
         // nosemgrep: csharp-sqli -- allow-list: BuildPageSql emits fixed text, const columns, ASC/DESC and $-placeholders; every value is a bound parameter
-        command.CommandText = BuildPageSql(command, query, hints, payloadLimit);
+        command.CommandText = BuildPageSql(command, query, hints, payloadLimit, withPayload);
 
         var events = new List<AuditEvent>(limit);
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
@@ -506,7 +522,7 @@ public sealed class AuditReader
         long total = 0;
         foreach (var evt in events)
         {
-            total += (evt.Details?.Length ?? 0) + (evt.StructuredJsonRaw?.Length ?? 0);
+            total += (evt.Details?.Length ?? 0) + (evt.StructuredJsonRaw?.Length ?? 0) + (evt.PayloadJsonRaw?.Length ?? 0);
             if (total > MemoMaxChars)
             {
                 break;
@@ -912,6 +928,8 @@ public sealed class AuditReader
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         using var interrupt = ReaderOffload.InterruptOnCancel(connection, cancellationToken);
         var hints = await DetectHintsAsync(connection, query, shape, cancellationToken).ConfigureAwait(false);
+        var withPayload = shape == AuditQueryShape.Page && query.IncludePayload
+            && await HasPayloadJsonAsync(connection, cancellationToken).ConfigureAwait(false);
 
         // Mirrors QueryCoreAsync / CountCoreAsync / CountBySeverityCoreAsync: the statement a shape would run first.
         // (The exact UPPER fallback that follows a failed reconcile is the statement of a different data set, so it is
@@ -921,7 +939,7 @@ public sealed class AuditReader
         var total = subtracts ? query with { HideInventoryDiagnostics = false } : query;
         var sql = shape switch
         {
-            AuditQueryShape.Page => BuildPageSql(command, query, hints, query.PayloadLimitBytes ?? _payloadLimit),
+            AuditQueryShape.Page => BuildPageSql(command, query, hints, query.PayloadLimitBytes ?? _payloadLimit, withPayload),
             AuditQueryShape.Count when UsesSpellingCounts(total, hints, shape) => BuildSpellingCountSql(command, total, hints),
             AuditQueryShape.Count => BuildCountSql(command, total, hints),
             AuditQueryShape.CountBySeverity when UsesSpellingCounts(query, hints, shape) => BuildSpellingCountSql(command, query, hints),
@@ -1262,11 +1280,15 @@ public sealed class AuditReader
     /// <c>sort_nanos</c> alias (the COALESCE) and does sort.
     /// </para>
     /// </summary>
-    private static string BuildPageSql(SqliteCommand command, AuditQuery query, PlanHints hints, long payloadLimit)
+    private static string BuildPageSql(SqliteCommand command, AuditQuery query, PlanHints hints, long payloadLimit, bool withPayload = false)
     {
-        var sql = new StringBuilder()
-            .Append("SELECT ").AppendLine(SelectList(payloadLimit, SortKey))
-            .AppendLine("FROM audit_events e");
+        var sql = new StringBuilder().Append("SELECT ").Append(SelectList(payloadLimit, SortKey));
+        if (withPayload)
+        {
+            sql.Append(PayloadJsonColumns);
+        }
+
+        sql.AppendLine().AppendLine("FROM audit_events e");
 
         AppendWhere(sql, command, query, hints, AuditQueryShape.Page);
 
@@ -1713,6 +1735,8 @@ public sealed class AuditReader
     {
         var rawTimestamp = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
         var nanos = reader.IsDBNull(SortNanosOrdinal) ? 0L : reader.GetInt64(SortNanosOrdinal);
+        var withPayload = reader.FieldCount > PayloadJsonOverOrdinal;
+        var oversized = PayloadCap.Read(reader, payloadLimit, ("details", DetailsOverOrdinal), ("structured_json", StructuredOverOrdinal));
 
         return new AuditEvent
         {
@@ -1743,8 +1767,20 @@ public sealed class AuditReader
             Source = Nullable(reader, 17),
             Signal = Nullable(reader, 18),
             BinaryVersion = Nullable(reader, 19),
-            Oversized = PayloadCap.Read(reader, payloadLimit, ("details", DetailsOverOrdinal), ("structured_json", StructuredOverOrdinal)),
+            PayloadJsonRaw = withPayload ? Nullable(reader, PayloadJsonOrdinal) : null,
+            Oversized = withPayload && !reader.IsDBNull(PayloadJsonOverOrdinal)
+                ? [.. oversized, new OversizedValue("payload_json", reader.GetInt64(PayloadJsonOverOrdinal), PayloadJsonLimitBytes)]
+                : oversized,
         };
+    }
+
+    /// <summary>Whether <c>audit_events</c> has a <c>payload_json</c> column (a schema before the v8 tables has none): one pragma, no row read.</summary>
+    private static async Task<bool> HasPayloadJsonAsync(SqliteConnection connection, CancellationToken cancellationToken)
+    {
+        await using var probe = connection.CreateCommand();
+        probe.CommandText = "SELECT COUNT(*) FROM pragma_table_info('audit_events') WHERE name = 'payload_json'";
+        var result = await probe.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        return result is not (null or DBNull) && Convert.ToInt64(result, CultureInfo.InvariantCulture) > 0;
     }
 
     private static string? Nullable(SqliteDataReader reader, int ordinal) =>
