@@ -13,7 +13,7 @@ workflow uses that section as the release's Highlights and fails when it is empt
   the same panels, setup flows, policy and inventory views, and runtime views, with every state-changing action reviewed and
   shown in the Activity panel before it runs.
 - Support for DefenseClaw 1.0: the app detects which runtime is installed and only offers the features that runtime has.
-  It covers the 1.0 releases 1.0.0 to 1.0.10; a feature added by a later release is offered only when the installed runtime has it.
+  It covers the 1.0 releases 1.0.0 to 1.0.11; a feature added by a later release is offered only when the installed runtime has it.
 - DefenseClaw 1.0.7: the Decision model card (`setup decision-model`, including which connectors it answers alone); an Overview row
   when the audit store is over its size cap; a "not enforced" row for a connector the gateway did not start, with reviewed Remove and
   Restart; hook refusals during a gateway outage labelled in Logs and Audit; JUDGE-UNAVAILABLE-ESCALATED labelled wherever its rule id appears; the per-user
@@ -70,6 +70,17 @@ workflow uses that section as the release's Highlights and fails when it is empt
   (at most ten named, then a count; see [docs/UPDATING.md](docs/UPDATING.md)). When routing is on with Claude Code or Codex route-only and the older release has no route-only, the review says the installer
   puts their model settings back and those agents need a restart, and the result shows the installer's warning if it could not. When install.ps1 1.0.10 stops because Python packages still differ
   from their wheels after a fresh download, the card says nothing was changed and names the uv cache folder to delete before upgrading again. Both installer messages are recognised when the console wrapped them.
+- DefenseClaw 1.0.11, routing: a read-only Routing page in Govern, after Policies, on runtimes 1.0.10 and later: status, route-only connectors, models, rules, budgets,
+  recent decisions, usage by model and prices. When routing is off it says so and shows the setup command as copy-only text. A read that gives no answer in 30 s shows
+  "Routing status could not be read." in neutral text. Setup > Routing on 1.0.11 says that only the vllm_sr classifier is refused on Windows and names
+  `defenseclaw routing setup --classifier rules`. On 1.0.11, changing only `routing.enabled` no longer asks for a gateway restart when the classifier is rules or systemone.
+- DefenseClaw 1.0.11, inventory records: Audit and Logs label them as their own type and keep them out of "Actionable only" and the unread counts. Inventory diagnostics
+  are hidden by default behind an "Inventory diagnostics" switch (shown on 1.0.11 only); a search or filter that names `local_inventory_diagnostic` shows them while it is off.
+  The Overview 24-hour severity tiles and total leave them out. An unread count whose look-ahead ends inside inventory records shows the full badge, not too few. On 1.0.10 and
+  older the Audit, Logs, unread and Overview statements are unchanged. AI Discovery: a skill's detail shows its scope, home-relative location, version, author, plugin and content-hash status.
+- DefenseClaw 1.0.11, policy and config: the Policies cascade line says the effects lane is on by default (1.0.10 reads as before, also for an explicit `lanes.effects`).
+  Rollback advice knows the 25 config keys added at 1.0.11 and the note names at most 3 keys; the config editor has hints for the three 1.0.11 keys. The Overview doctor card
+  shows the doctor's next step under warn and fail checks as copy-only text. Plain labels for `TRIAGE-EVALUATION-FAULT`, `ACTION-ARTIFACT-UNREAD` and `TOOLRESULT-TASK-DIRECTIVE`.
 - In-app upgrade to DefenseClaw 1.0, with an install-state panel showing what was changed and how to roll back.
 - Runtime monitoring: gateway, audit and alert status kept current, with start-gateway buttons where the gateway is down.
 - Administrator mode: an optional, separately confirmed helper (`DefenseClaw.GatewayAdmin.exe`) that starts, stops and restarts
@@ -100,6 +111,10 @@ workflow uses that section as the release's Highlights and fails when it is empt
   `setup routing` (which only print the state) no longer say they restart the gateway, on every runtime that has the command; `setup tokenomics` (1.0.10) is shown as not restarting it.
 - Hook refusals the runtime logs to `hook-failures.dropped` (1.0.7 and later) are no longer counted as policy blocks in the Overview blocks count and the hourly activity, on every runtime.
 - A rollback to a release before 1.0.3 or 1.0.6 now also names the settings added in those releases, as the runtime's own upgrade table does.
+- AI Discovery scan history lists only real scans again; 1.0.11 inventory records no longer appear as scans or push them out.
+- A hook block caused by an unverified gateway port now says so, instead of blaming a closed fail mode.
+- Audit masks credentials as Logs does in the event detail, the inspector fields, the target and run columns and the copied line. Export still writes the stored values.
+- The rollback note for settings an older release refuses is shorter (199 characters for one setting) and keeps where today's file is and how to bring it back.
 
 ### Security
 - Hardening of the gateway connection (only the local gateway, owner-checked), of file and process handling, and of the

@@ -4,11 +4,10 @@ This page records what the app was checked against and what changed for it. It w
 `95159fd`; it requires a compatible runtime**. That commit is unreleased source that reports its own version as 1.0.0; nothing here is a
 statement about a release, and the 0.8.10 behaviour is unchanged (the 0.8.10 fixtures and suites are untouched and still pass).
 
-## Releases 1.0.0 to 1.0.10
+## Releases 1.0.0 to 1.0.11
 
-The app also covers the published releases 1.0.0 to 1.0.10. What a release added is gated by a capability judged from the version the runtime reports
-(`DefenseClaw.Core/Runtime/RuntimeCapability.cs`, `RuntimeProbe.cs`): a runtime that reports an older version, or none, gets what it got before. The 1.0.7 to
-1.0.10 behaviour was read from the release source at those tags and is tested with synthetic fixtures; no release was run by the tests.
+The app also covers the published releases 1.0.0 to 1.0.11. What a release added is gated by a capability judged from the version the runtime reports
+(`DefenseClaw.Core/Runtime/RuntimeCapability.cs`, `RuntimeProbe.cs`): a runtime that reports an older version, or none, gets what it got before. The 1.0.7 to$11.0.11 behaviour was read from the release source at those tags and is tested with synthetic fixtures; no release was run by the tests.
 
 - 1.0.7: `DecisionModelCascade`, `AuditStoreCapWarning`, `AgentNotInstalledSkip`, `HookFailureBlockRows`, `JudgeEscalation`, `PerUserCliLauncher`,
   `SecretRefGatewayTokenSkipped` (the gateway skips a gateway token that is a secret reference; below 1.0.7 the app uses that text as the token, as the gateway
@@ -51,6 +50,24 @@ The app also covers the published releases 1.0.0 to 1.0.10. What a release added
     over-limit finding and `ACTION-OPERAND-BOUND` is retired. Read by the Alerts, Logs and Audit rule labels (`HookRowGate.Cascade` in `Features/Alerts/AlertsPanelViewModel.HookRows.cs`, used by
     `Features/Logs/LogHookRows.cs` and `Features/Audit/AuditHookRows.cs`: the `ALIGNMENT-DRIFT` label and the 1.0.10 wording of `ACTION-COMPOUND-LIMIT`), `Features/Policies/PolicyModelViewModel.Cascade.cs`
     (the Cascade block) and `Features/Overview/OverviewPanelViewModel.Cascade.cs` (the Cascade row and the invalid-cascade warnings).
+- 1.0.11 (`RuntimeProbe.Release1011`; four capabilities, all judged from the version the runtime reports):
+  - `CascadeEffectsLaneOn`: the cascade's effects lane is on by default and its verdicts count. Read by `Core/Policy/GuardrailCascade.cs` through
+    `Features/Policies/PolicyModelViewModel.Cascade.cs`: an unset effects lane reads as on and the default Cascade line says so; on 1.0.10 every line is unchanged.
+  - `RoutingInGatewayClassifier`: on native Windows `setup routing --enable` refuses only the `vllm_sr` classifier and names `routing setup --classifier rules`. Read by
+    `Services/Wizards/RoutingSetupWindowsPolicy.cs` (the Setup > Routing sentence) and `Core/Config/ConfigReloadRules.cs` with `Services/RestartQueueRules.cs` and the config editor
+    (changing only `routing.enabled` needs no restart with the `rules` or `systemone` classifier).
+  - `DiscoveryInventoryRecords`: each AI Discovery scan writes inventory records to the audit trail (five `*_inventory` actions and `local_inventory_diagnostic`,
+    `Core/Audit/InventoryAuditRow.cs`). Only with it do Audit, Logs, the unread counts (`Core/Audit/AuditHeadReader.cs`), AI Discovery scan history and the Overview
+    severity tiles add the inventory exclusions to their statements, and only then is the "Inventory diagnostics" switch shown; below 1.0.11 the statements are those of 1.0.10.
+    The labels themselves need no gate: an older runtime writes no such row.
+  - `Config1011Keys`: `ai_discovery.include_skill_content_hashes`, `ai_discovery.include_skill_manifests` and `guardrail.include_hook_event_content`, with hints in
+    the config editor (`Features/Setup/ConfigEditor/ConfigFieldCatalog.cs`).
+  - The Routing page (`Features/Routing/*`) needs only `RoutingCli` (1.0.10 and later); it replaces "no routing panel" above. It is read-only (`routing status --json`,
+    `routing pricing show --json`, each given up after 30 s, and `GET /usage` when tokenomics and its local store are on) and offers no command that changes routing.
+- 1.0.11, no gate needed, because an older runtime does not write the row or field: the rule ids `TRIAGE-EVALUATION-FAULT`, `ACTION-ARTIFACT-UNREAD` and
+  `TOOLRESULT-TASK-DIRECTIVE` (`Core/Audit/RuleIdLabels.cs`), the port-not-verified hook refusal reasons (`Core/Audit/HookFailureRow.cs`), the doctor's `remediation`
+  (`Features/Overview/DoctorCheckRow.Remediation.cs`) and the skill facts in AI Discovery (`Features/Discover/AiDiscovery/AiDiscoverySkillFacts.cs`). The 25 config keys
+  added at 1.0.11 (`Core/Config/ConfigKeyFloors.cs`) follow the version you roll back to.
 - 1.0.10, no gate needed, because an older runtime does not write the row or line (each is shown without a capability check): the shadow measurement rows (action `guardrail-inspection`,
   details `lane=effects-shadow` or target `secret-flow:shadow`; `Core/Audit/ShadowMeasurementRow.cs`, left out of "Actionable only" in `Core/Audit/ActionableRule.cs`), the inspection timeout rows
   (`inspect-*-timeout`, `Core/Audit/InspectTimeoutRow.cs`; a `scan_timeout` is actionable), the cascade's `guardrail-degraded` row (`Core/Audit/CascadeAuditRow.cs`), all three labelled through
