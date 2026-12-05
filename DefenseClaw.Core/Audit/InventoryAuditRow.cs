@@ -58,6 +58,22 @@ public static class InventoryAuditRow
     public static bool IsDiagnostic(string? action) =>
         action is not null && string.Equals(action.Trim(), DiagnosticAction, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// True when an action filter or search value names the diagnostics: a part of <see cref="DiagnosticAction"/> (ignoring case) that no other inventory action
+    /// has, so <c>local_inventory_diagnostic</c> or <c>diagnostic</c> do and <c>inventory</c> does not. Such a filter shows them even while they are hidden.
+    /// </summary>
+    public static bool NamesDiagnostic(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        var trimmed = value.Trim();
+        return DiagnosticAction.Contains(trimmed, StringComparison.OrdinalIgnoreCase)
+            && !Labels.Any(l => !IsDiagnostic(l.Action) && l.Action.Contains(trimmed, StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>The plain label of an inventory action; null for any other action.</summary>
     public static string? LabelOf(string? action)
     {

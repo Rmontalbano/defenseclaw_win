@@ -64,6 +64,16 @@ public sealed record AuditQuery
     /// </summary>
     public bool HideInventoryDiagnostics { get; init; }
 
+    /// <summary>
+    /// True when an action filter here names the diagnostics (<see cref="InventoryAuditRow.NamesDiagnostic"/>): <c>action:local_inventory_diagnostic</c> in the
+    /// search box, <see cref="ActionContains"/> or a preset term. Such an explicit filter wins over <see cref="HideInventoryDiagnostics"/>, never over
+    /// <see cref="ExcludeInventory"/>.
+    /// </summary>
+    internal bool NamesInventoryDiagnostics =>
+        InventoryAuditRow.NamesDiagnostic(ActionContains)
+        || (ActionAnyOf?.Any(InventoryAuditRow.NamesDiagnostic) ?? false)
+        || (FieldFilters?.Any(static f => f.Field == AuditField.Action && InventoryAuditRow.NamesDiagnostic(f.Value)) ?? false);
+
     /// <summary>Leave out every inventory record (<see cref="InventoryAuditRow.Actions"/>) in the query itself. Wins over <see cref="HideInventoryDiagnostics"/>.</summary>
     public bool ExcludeInventory { get; init; }
 

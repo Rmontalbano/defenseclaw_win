@@ -56,7 +56,7 @@ internal sealed class DiscoveryScene : IDisposable
     /// Writes the files (<paramref name="stateFixture"/> as <c>ai_discovery_state.json</c>, when given; whatever <paramref name="seed"/> adds),
     /// builds the services over them and runs the view-model's disk phase.
     /// </summary>
-    public static DiscoveryScene Open(string? stateFixture, string? configYaml = null, Action<TempDirectory>? seed = null)
+    public static DiscoveryScene Open(string? stateFixture, string? configYaml = null, Action<TempDirectory>? seed = null, string? runtimeVersion = null)
     {
         var temp = new TempDirectory();
         if (stateFixture is not null)
@@ -65,7 +65,9 @@ internal sealed class DiscoveryScene : IDisposable
         }
 
         seed?.Invoke(temp);
-        var services = TestServices.Create(temp, configYaml);
+        var services = runtimeVersion is null
+            ? TestServices.Create(temp, configYaml)
+            : DefenseClaw.App.Tests.Audit.InventoryRuntime.Services(temp, runtimeVersion, configYaml);
 
         AiDiscoveryPanelViewModel? viewModel = null;
         Task? load = null;

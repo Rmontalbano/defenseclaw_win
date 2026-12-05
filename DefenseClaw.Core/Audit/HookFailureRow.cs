@@ -57,8 +57,8 @@ public sealed record HookFailureRefusal(HookFailureKind Kind, string Event, stri
 
     private string Base => PortUnverified
         ? (Kind == HookFailureKind.ResultRefused
-            ? "The tool had already run. The hook could not verify the listener on the gateway port, so it blocked the result in any fail mode. Check: defenseclaw-gateway status"
-            : "The hook could not verify the listener on the gateway port, so it blocked it in any fail mode. Check: defenseclaw-gateway status")
+            ? "The tool ran. The hook could not verify the gateway port and blocked the result in any fail mode. Check: defenseclaw-gateway status"
+            : "The hook could not verify the gateway port and blocked it in any fail mode. Check: defenseclaw-gateway status")
         : BaseOutage;
 
     private string BaseOutage => Kind switch

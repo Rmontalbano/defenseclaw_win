@@ -105,6 +105,7 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
     [NotifyPropertyChangedFor(nameof(IsStructuredSource))]
     [NotifyPropertyChangedFor(nameof(IsVerdictsSource))]
     [NotifyPropertyChangedFor(nameof(IsEventsSource))]
+    [NotifyPropertyChangedFor(nameof(ShowsInventoryDiagnosticsSwitch))]
     [NotifyCanExecuteChangedFor(nameof(ClearCommand))]
     private string _activeSource = GatewaySource;
 
@@ -440,7 +441,7 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
     /// coalescing AuditPanel uses on its filter boxes - so this fires once per pause in typing, not once per keystroke, before it re-projects
     /// the whole <see cref="MaxBufferedLines"/> buffer.
     /// </summary>
-    partial void OnFilterTextChanged(string value) => AfterSourceOrFilterChanged();
+    partial void OnFilterTextChanged(string value) => AfterFilterTextChanged(value);
 
     partial void OnAutoScrollChanged(bool value)
     {
@@ -1154,7 +1155,7 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
 
         var token = cts.Token;
         var includeTelemetry = IncludeTelemetry;
-        var hideInventoryDiagnostics = !ShowInventoryDiagnostics;
+        var hideInventoryDiagnostics = HidesInventoryDiagnostics;
         var wasLoaded = state.Loaded;
         IsLoading = !state.Loaded;
         if (IsLoading)
@@ -1180,7 +1181,7 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
         }
 
         // Moved on while the read ran (another stream, another read, or off the screen): this answer is stale.
-        if (token.IsCancellationRequested || !ReferenceEquals(state, ActiveStructuredState) || includeTelemetry != IncludeTelemetry || hideInventoryDiagnostics == ShowInventoryDiagnostics || !IsActive)
+        if (token.IsCancellationRequested || !ReferenceEquals(state, ActiveStructuredState) || includeTelemetry != IncludeTelemetry || hideInventoryDiagnostics != HidesInventoryDiagnostics || !IsActive)
         {
             return;
         }

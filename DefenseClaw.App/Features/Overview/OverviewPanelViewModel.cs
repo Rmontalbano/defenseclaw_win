@@ -1318,12 +1318,13 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
             return;
         }
 
-        var window = new AuditQuery { From = DateTimeOffset.UtcNow - CountWindow };
+        // The 1.0.11 inventory diagnostics (about 860 MEDIUM a day) are not events anyone acts on: kept out of the tiles and the total (CUST-464).
+        var window = new AuditQuery { From = DateTimeOffset.UtcNow - CountWindow, HideInventoryDiagnostics = Services.Runtime.Capabilities.Has(RuntimeCapability.DiscoveryInventoryRecords) };
 
         try
         {
             var counts = await Services.Audit.CountBySeverityAsync(window, cancellationToken);
-            var total = await Services.Audit.CountAsync(window, cancellationToken);
+            var total = counts.Values.Sum();
 
             var tiles = new List<CountTile>();
             foreach (var severity in AuditSeverityExtensions.Ladder.Reverse())

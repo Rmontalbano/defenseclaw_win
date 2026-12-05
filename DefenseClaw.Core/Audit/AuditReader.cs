@@ -654,6 +654,11 @@ public sealed class AuditReader
                 Add(counts, AuditSeverityExtensions.Parse(spelling), count);
             }
 
+            if (query.HideInventoryDiagnostics)
+            {
+                await SubtractDiagnosticsAsync(connection, query, hints, counts, cancellationToken).ConfigureAwait(false);
+            }
+
             return counts;
         }
 
@@ -700,6 +705,14 @@ public sealed class AuditReader
 
     private async Task<int> CountFreshAsync(AuditQuery query, CancellationToken cancellationToken)
     {
+        if (SubtractsDiagnostics(query))
+        {
+            // The Audit panel's default total on 1.0.11: the count without the hide (an index count) less the diagnostics in the same window and levels
+            // (an action seek), instead of fetching every row of the window or the table for its action.
+            var all = await CountFreshAsync(query with { HideInventoryDiagnostics = false }, cancellationToken).ConfigureAwait(false);
+            return Math.Max(0, all - await CountDiagnosticsAsync(query, cancellationToken).ConfigureAwait(false));
+        }
+
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         using var interrupt = ReaderOffload.InterruptOnCancel(connection, cancellationToken);
@@ -763,6 +776,115 @@ public sealed class AuditReader
     }
 
     /// <summary>
+    /// Takes the inventory diagnostics (<see cref="InventoryAuditRow.DiagnosticAction"/>) in the window out of tiles counted by
+    /// <see cref="BuildSpellingCountSql"/>, so <see cref="AuditQuery.HideInventoryDiagnostics"/> keeps the covering counts instead of
+    /// fetching every row of the window for its action. A level left with no row is no group, as in the exact statement.
+    /// </summary>
+    private static async Task SubtractDiagnosticsAsync(
+        SqliteConnection connection,
+        AuditQuery query,
+        PlanHints hints,
+        Dictionary<AuditSeverity, int> counts,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        // nosemgrep: csharp-sqli -- allow-list: BuildDiagnosticSeverityCountSql is fixed text plus the window fragment; every value is a bound parameter
+        command.CommandText = BuildDiagnosticSeverityCountSql(command, query, hints);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var severity = AuditSeverityExtensions.Parse(reader.IsDBNull(0) ? null : reader.GetString(0));
+            if (counts.TryGetValue(severity, out var existing))
+            {
+                var left = existing - reader.GetInt32(1);
+                if (left > 0)
+                {
+                    counts[severity] = left;
+                }
+                else
+                {
+                    _ = counts.Remove(severity);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// True when a total with <see cref="AuditQuery.HideInventoryDiagnostics"/> is answered as the total without it less the diagnostics: the hide is the only
+    /// filter besides the window and a minimum level (the Audit panel's default view), so both halves stay on an index.
+    /// </summary>
+    private static bool SubtractsDiagnostics(AuditQuery query) =>
+        query.HideInventoryDiagnostics
+        && !query.ExcludeInventory
+        && !query.NamesInventoryDiagnostics
+        && !query.CoworkOnly
+        && string.IsNullOrWhiteSpace(query.Connector)
+        && string.IsNullOrWhiteSpace(query.ActionContains)
+        && string.IsNullOrWhiteSpace(query.SearchText)
+        && string.IsNullOrWhiteSpace(query.RunId)
+        && query.ActionAnyOf is not { Count: > 0 }
+        && query.FieldFilters is not { Count: > 0 }
+        && BucketsOf(query).Count == 0;
+
+    /// <summary>The inventory diagnostics in the query's window at or above its minimum level (<see cref="BuildDiagnosticSeverityCountSql"/>).</summary>
+    private async Task<int> CountDiagnosticsAsync(AuditQuery query, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        using var interrupt = ReaderOffload.InterruptOnCancel(connection, cancellationToken);
+        var mode = await DetectKeyModeAsync(connection, cancellationToken).ConfigureAwait(false);
+
+        await using var command = connection.CreateCommand();
+        // nosemgrep: csharp-sqli -- allow-list: BuildDiagnosticSeverityCountSql is fixed text plus the window fragment; every value is a bound parameter
+        command.CommandText = BuildDiagnosticSeverityCountSql(command, query, new PlanHints(mode, false, false, null, false, false));
+
+        var minimum = query.MinimumSeverity is { } level && level != AuditSeverity.Unknown ? level : (AuditSeverity?)null;
+        var total = 0;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var spelling = reader.IsDBNull(0) ? null : reader.GetString(0);
+            if (minimum is null || (spelling is not null && QualifyingSpellings(new[] { spelling }, minimum.Value).Count > 0))
+            {
+                total += reader.GetInt32(1);
+            }
+        }
+
+        return total;
+    }
+
+    /// <summary>
+    /// The inventory diagnostics in the window, per stored severity: <c>(spelling, n)</c>. The action is sought on
+    /// <c>idx_audit_action_timestamp</c> (<c>action=? AND timestamp&gt;?</c>), bounded below by the text of the second the window
+    /// starts in (<c>$textFrom0</c>, as in <see cref="BuildSpellingCountSql"/>), and each found row is checked against the exact window.
+    /// The window's retention term carries a <c>+</c> so the planner does not trade the action seek for a walk of the whole window: on an older
+    /// runtime there are no diagnostics, and the seek finds nothing at once.
+    /// A row whose text sorts before the window's second cannot be in the window, so nothing real is ever taken off a tile.
+    /// </summary>
+    private static string BuildDiagnosticSeverityCountSql(SqliteCommand command, AuditQuery query, PlanHints hints)
+    {
+        command.Parameters.AddWithValue("$diagnostic", InventoryAuditRow.DiagnosticAction);
+        var clauses = new List<string> { "e.action = $diagnostic" };
+
+        if (query.From is { } from)
+        {
+            command.Parameters.AddWithValue("$diagnosticFrom", from.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture));
+            clauses.Add("e.timestamp >= $diagnosticFrom");
+        }
+
+        var window = new List<string>();
+        AppendWindow(window, command, query with { MinimumSeverity = null }, hints.Mode);
+        foreach (var clause in window)
+        {
+            // Unary "+" on the retention column: the same value, no longer an index candidate (see the connector filter).
+            clauses.Add(clause.Replace(RetentionColumn, "+" + RetentionColumn, StringComparison.Ordinal));
+        }
+
+        return "SELECT +e.severity, COUNT(*) FROM audit_events e WHERE " + string.Join(" AND ", clauses) + " GROUP BY +e.severity";
+    }
+
+    /// <summary>
     /// The <c>EXPLAIN QUERY PLAN</c> detail lines for the exact SQL the matching reader method
     /// would run for <paramref name="query"/> — same builder, same parameters, same key mode, and
     /// the same connector and bucket strategy (the cardinality probes run for real, so a connector or
@@ -795,11 +917,13 @@ public sealed class AuditReader
         // (The exact UPPER fallback that follows a failed reconcile is the statement of a different data set, so it is
         // not described here.)
         await using var command = connection.CreateCommand();
+        var subtracts = shape == AuditQueryShape.Count && SubtractsDiagnostics(query);
+        var total = subtracts ? query with { HideInventoryDiagnostics = false } : query;
         var sql = shape switch
         {
             AuditQueryShape.Page => BuildPageSql(command, query, hints, query.PayloadLimitBytes ?? _payloadLimit),
-            AuditQueryShape.Count when UsesSpellingCounts(query, hints, shape) => BuildSpellingCountSql(command, query, hints),
-            AuditQueryShape.Count => BuildCountSql(command, query, hints),
+            AuditQueryShape.Count when UsesSpellingCounts(total, hints, shape) => BuildSpellingCountSql(command, total, hints),
+            AuditQueryShape.Count => BuildCountSql(command, total, hints),
             AuditQueryShape.CountBySeverity when UsesSpellingCounts(query, hints, shape) => BuildSpellingCountSql(command, query, hints),
             AuditQueryShape.CountBySeverity => BuildSeverityCountSql(command, query, hints),
             _ => throw new ArgumentOutOfRangeException(nameof(shape), shape, "Unknown query shape."),
@@ -809,10 +933,24 @@ public sealed class AuditReader
 
         // Columns: id, parent, notused, detail.
         var lines = new List<string>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
-            lines.Add(reader.GetString(3));
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                lines.Add(reader.GetString(3));
+            }
+        }
+
+        if (subtracts || (shape == AuditQueryShape.CountBySeverity && query.HideInventoryDiagnostics && UsesSpellingCounts(query, hints, shape)))
+        {
+            // The second statement of those tiles: the diagnostics taken off them (SubtractDiagnosticsAsync).
+            await using var diagnostics = connection.CreateCommand();
+            diagnostics.CommandText = "EXPLAIN QUERY PLAN " + BuildDiagnosticSeverityCountSql(diagnostics, query, hints);
+            await using var reader = await diagnostics.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                lines.Add("diagnostics: " + reader.GetString(3));
+            }
         }
 
         return lines;
@@ -1180,7 +1318,7 @@ public sealed class AuditReader
             || !string.IsNullOrWhiteSpace(query.RunId)
             || query.CoworkOnly
             || query.ExcludeInventory
-            || query.HideInventoryDiagnostics
+            || (query.HideInventoryDiagnostics && shape != AuditQueryShape.CountBySeverity)
             || query.ActionAnyOf is { Count: > 0 }
             || query.FieldFilters is { Count: > 0 }
             || BucketsOf(query).Count > 0)
@@ -1369,9 +1507,10 @@ public sealed class AuditReader
             clauses.Add(string.Equals(query.Connector?.Trim(), CoworkRow.Connector, StringComparison.OrdinalIgnoreCase) ? CoworkRow.SqlSurfacePredicate : CoworkRow.SqlPredicate);
         }
 
-        if (query.ExcludeInventory || query.HideInventoryDiagnostics)
+        if (query.ExcludeInventory || (query.HideInventoryDiagnostics && !query.NamesInventoryDiagnostics))
         {
             // The 1.0.11 inventory rows, left out in the query so they never use up a page (a fixed text built from constants; nothing is bound).
+            // An action filter that names the diagnostics shows them while they are hidden: the operator asked for them by name.
             clauses.Add(InventoryAuditRow.SqlExclusion("e.action", allInventory: query.ExcludeInventory));
         }
 

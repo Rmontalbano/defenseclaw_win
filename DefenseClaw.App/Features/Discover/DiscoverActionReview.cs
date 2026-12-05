@@ -60,7 +60,8 @@ internal static class DiscoverCli
     public static Task<CliInvocation> RunReadOnlyAsync(
         AppServices services,
         IReadOnlyList<string> argv,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CliRunOptions? options = null)
     {
         if (CommandTiers.Classify(argv) != CommandTier.ReadOnly)
         {
@@ -69,7 +70,8 @@ internal static class DiscoverCli
         }
 
         // Read-only calls here are all --json reads the panels parse, so keep their full output. A panel starts them on its own: background.
-        return services.Cli.RunAsync(argv, cancellationToken: cancellationToken, options: CliRunOptions.BackgroundRead);
+        // A caller may bound the run more tightly (options with its own Timeout, built on BackgroundRead).
+        return services.Cli.RunAsync(argv, cancellationToken: cancellationToken, options: options ?? CliRunOptions.BackgroundRead);
     }
 
     public static string Stdout(CliInvocation invocation) =>

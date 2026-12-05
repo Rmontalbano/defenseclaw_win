@@ -270,6 +270,7 @@
 
                 <ui:ToggleSwitch Content="{Binding InventoryDiagnosticsLabel}"
                                  IsChecked="{Binding ShowInventoryDiagnostics, Mode=TwoWay}"
+                                 Visibility="{Binding ShowsInventoryDiagnosticsSwitch, Converter={StaticResource BoolToVisibility}}"
                                  ToolTip="Show incomplete inventory snapshots the gateway keeps in local audit. Hidden by default."
                                  AutomationProperties.Name="Inventory diagnostics" />
 
@@ -466,7 +467,7 @@
                             <DataGridTextColumn Width="0.8*" MinWidth="60" Header="Run"
                                                 SortMemberPath="RunId"
                                                 ElementStyle="{StaticResource DcCellTextMono}"
-                                                Binding="{Binding RunId}" />
+                                                Binding="{Binding RunIdText}" />
                             <DataGridTextColumn Width="2*" MinWidth="90" Header="Details"
                                                 SortMemberPath="DetailsText"
                                                 ElementStyle="{StaticResource DcCellTextQuiet}"

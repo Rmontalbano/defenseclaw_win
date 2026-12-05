@@ -126,7 +126,7 @@ public sealed class AiDiscoveryScanHistoryInventoryTests
     }
 
     private static DiscoveryScene Open(IReadOnlyList<Spec> rows) =>
-        DiscoveryScene.Open(State, DiscoveryScene.DiscoveryOn, temp => WriteAudit(temp.File("audit.db"), rows));
+        DiscoveryScene.Open(State, DiscoveryScene.DiscoveryOn, temp => WriteAudit(temp.File("audit.db"), rows), DefenseClaw.App.Tests.Audit.InventoryRuntime.WithRecords);
 
     private static DateTimeOffset Newest()
     {

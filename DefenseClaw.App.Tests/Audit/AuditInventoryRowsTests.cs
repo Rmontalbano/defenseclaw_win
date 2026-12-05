@@ -103,7 +103,7 @@ public sealed class AuditInventoryRowsTests
             var clock = new ManualClock();
             var path = _temp.File("audit.db");
             InventoryRowWriter.Create(path, clock.GetUtcNow(), scans, diagnostics, inventory);
-            _services = TestServices.Create(_temp);
+            _services = InventoryRuntime.Services(_temp, InventoryRuntime.WithRecords);
             Panel = new AuditPanelViewModel(_services) { TimeSource = clock, LiveTimerEnabled = false };
             if (show is { } shown)
             {
@@ -202,10 +202,12 @@ public sealed class AuditInventoryRowsTests
     }
 
     [Fact]
-    public async Task A_search_for_the_diagnostic_action_finds_nothing_until_the_switch_is_on()
+    public async Task A_filter_that_names_the_diagnostic_action_finds_them_with_the_switch_off_or_on()
     {
+        // Integration (CUST-464): an explicit action filter that names the diagnostics wins over the hide, in the query.
         var hidden = await RowsAsync(2, diagnostics: true, inventory: false, show: false, actionable: true, actionFilter: InventoryAuditRow.DiagnosticAction);
-        Assert.Empty(hidden);
+        Assert.NotEmpty(hidden);
+        Assert.All(hidden, r => Assert.Equal(InventoryAuditRow.DiagnosticAction, r.Action));
 
         var shown = await RowsAsync(2, diagnostics: true, inventory: false, show: true, actionable: true, actionFilter: InventoryAuditRow.DiagnosticAction);
         Assert.NotEmpty(shown);

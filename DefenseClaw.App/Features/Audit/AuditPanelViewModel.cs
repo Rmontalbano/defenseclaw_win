@@ -746,8 +746,8 @@ public sealed partial class AuditPanelViewModel : PanelViewModelBase, IAcceptsNa
             : SelectedConnector.CoworkOnly ? WindowStart(ConnectorOption.CoworkOnlyMaxWindow) : null,
         Limit = PageSize,
         After = after,
-        HideInventoryDiagnostics = !ShowInventoryDiagnostics,
-        ExcludeInventory = IsActionableApplied,
+        HideInventoryDiagnostics = HasInventoryRecords && !ShowInventoryDiagnostics,
+        ExcludeInventory = HasInventoryRecords && IsActionableApplied,
     }.WithSearch(ActiveSearch);
 
     /// <summary>
@@ -994,16 +994,17 @@ public sealed partial class AuditRow
         Details = Masked(source.Details);
         Oversized = source.Oversized;
         Target = source.Target ?? string.Empty;
-        Actor = source.Actor ?? string.Empty;
-        ToolName = source.ToolName ?? string.Empty;
-        AgentName = source.AgentName ?? string.Empty;
-        Source = source.Source ?? string.Empty;
-        Signal = source.Signal ?? string.Empty;
-        SessionId = source.SessionId ?? string.Empty;
+        // Target and RunId stay as read: the same-target / same-run searches and queries match on them. Their shown and copied forms are masked.
+        Actor = Masked(source.Actor);
+        ToolName = Masked(source.ToolName);
+        AgentName = Masked(source.AgentName);
+        Source = Masked(source.Source);
+        Signal = Masked(source.Signal);
+        SessionId = Masked(source.SessionId);
         RunId = source.RunId ?? string.Empty;
-        RequestId = source.RequestId ?? string.Empty;
-        TraceId = source.TraceId ?? string.Empty;
-        BinaryVersion = source.BinaryVersion ?? string.Empty;
+        RequestId = Masked(source.RequestId);
+        TraceId = Masked(source.TraceId);
+        BinaryVersion = Masked(source.BinaryVersion);
         RawTimestamp = source.RawTimestamp;
         TimestampNanos = source.TimestampNanos > 0
             ? source.TimestampNanos
@@ -1069,7 +1070,10 @@ public sealed partial class AuditRow
     /// The Target cell. A hook call's row says only the phase (<c>preToolUse</c>), so the cell says who made the call too: <c>claudecode · preToolUse</c>
     /// (the connector from the details, else the row's own). Every other row shows its target.
     /// </summary>
-    public string TargetText => _targetText ??= IsHook ? StructuredDetailParser.HookTarget(HookPhase, Details, IsPlatform ? null : Connector) : Target;
+    public string TargetText => _targetText ??= Masked(IsHook ? StructuredDetailParser.HookTarget(HookPhase, Details, IsPlatform ? null : Connector) : Target);
+
+    /// <summary>The Run column's cell: <see cref="RunId"/> masked for display (the raw value is kept for the same-run filter).</summary>
+    public string RunIdText => _runIdText ??= Masked(RunId);
 
     /// <summary>True for a Claude Cowork call on a runtime that knows Cowork: its target reads <c>claudecode · cowork:PreToolUse</c>.</summary>
     public bool IsCowork => _cowork is not null;
@@ -1089,6 +1093,7 @@ public sealed partial class AuditRow
         ?? (IsHook ? StructuredDetailParser.HookTitle(HookPhase, Details, IsPlatform ? null : Connector) : null) ?? Action;
 
     private string? _targetText;
+    private string? _runIdText;
     private string? _detailsText;
     private string? _title;
 
@@ -1173,7 +1178,7 @@ public sealed partial class AuditRow
     public int SeverityRank { get; }
 
     /// <summary>One line for the clipboard: "Sep 30 11:35 hook_decision target [HIGH] details".</summary>
-    public string CopyLine => $"{TimestampText} {Action} {Target} [{Severity}] {Summary}".Replace("  ", " ", StringComparison.Ordinal).Trim();
+    public string CopyLine => Masked($"{TimestampText} {Action} {Target} [{Severity}] {Summary}").Replace("  ", " ", StringComparison.Ordinal).Trim();
 
     /// <summary>
     /// What a screen reader announces for the row (UI Automation falls back to
@@ -1211,7 +1216,7 @@ public sealed partial class AuditRow
         Add("binary_version", source.BinaryVersion);
         Add(
             "details",
-            source.Details is { } shownDetails ? Masked(shownDetails) : (source.Oversized.FirstOrDefault(static o => string.Equals(o.Column, "details", StringComparison.Ordinal)) is { } over
+            source.Details is { } shownDetails ? shownDetails : (source.Oversized.FirstOrDefault(static o => string.Equals(o.Column, "details", StringComparison.Ordinal)) is { } over
                 ? UnavailableText(over)
                 : null));
 
@@ -1221,7 +1226,7 @@ public sealed partial class AuditRow
         {
             if (!string.IsNullOrWhiteSpace(value))
             {
-                fields.Add(new AuditDetailField(name, value));
+                fields.Add(new AuditDetailField(name, Masked(value)));
             }
         }
     }
@@ -1238,21 +1243,29 @@ public sealed partial class AuditRow
         }
 
         // Each stretch between two placeholders is masked on its own, so a placeholder is never read as the value of the name before it.
-        var shown = new System.Text.StringBuilder(text.Length);
-        var at = 0;
-        foreach (System.Text.RegularExpressions.Match match in RuntimePlaceholder().Matches(text))
+        try
         {
-            shown.Append(MaskedStretch(text[at..match.Index])).Append(match.Value);
-            at = match.Index + match.Length;
-        }
+            var shown = new System.Text.StringBuilder(text.Length);
+            var at = 0;
+            foreach (System.Text.RegularExpressions.Match match in RuntimePlaceholder().Matches(text))
+            {
+                shown.Append(MaskedStretch(text[at..match.Index])).Append(match.Value);
+                at = match.Index + match.Length;
+            }
 
-        return shown.Append(MaskedStretch(text[at..])).ToString();
+            return shown.Append(MaskedStretch(text[at..])).ToString();
+        }
+        catch (System.Text.RegularExpressions.RegexMatchTimeoutException)
+        {
+            // Text that stalls the placeholder scan is masked as a whole, placeholders and all: showing none of it is the safe answer.
+            return MaskedStretch(text);
+        }
 
         static string MaskedStretch(string stretch) =>
             stretch.Length == 0 ? stretch : DisplayRedaction.Text(stretch, Math.Max(stretch.Length, DisplayRedaction.DefaultLimit));
     }
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"<redacted(?: [^<>\s]+=[^<>\s]*)*>", System.Text.RegularExpressions.RegexOptions.CultureInvariant, 250)]
+    [System.Text.RegularExpressions.GeneratedRegex(@"<redacted(?: [^<>\s=]+=[^<>\s]*)*>", System.Text.RegularExpressions.RegexOptions.CultureInvariant, 250)]
     private static partial System.Text.RegularExpressions.Regex RuntimePlaceholder();
 
     private static string PrettyJson(string? raw)

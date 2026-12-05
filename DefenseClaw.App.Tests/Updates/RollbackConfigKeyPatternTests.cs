@@ -17,7 +17,7 @@ public sealed class RollbackConfigKeyPatternTests
 
         Assert.NotNull(result);
         Assert.Equal(["guardrail.cascade", "routing.context"], result.Keys);
-        Assert.Contains("DefenseClaw 1.0.9 does not accept guardrail.cascade, routing.context, so those settings", result.Note, StringComparison.Ordinal);
+        Assert.Contains("DefenseClaw 1.0.9 does not accept guardrail.cascade, routing.context, so the config.yaml it gets back", result.Note, StringComparison.Ordinal);
         Assert.StartsWith("Rollback puts back the config.yaml saved when you upgraded.", result.Warning, StringComparison.Ordinal);
         Assert.EndsWith(result.Note, result.Warning, StringComparison.Ordinal);
     }
@@ -58,8 +58,8 @@ public sealed class RollbackConfigKeyPatternTests
 
         Assert.NotNull(result);
         Assert.Equal(
-            "DefenseClaw 1.0.7 does not accept guardrail.judge.extra_body, so those settings are not in the config.yaml it gets back. " +
-            "Today's config.yaml is kept in previous\\data. Run 'defenseclaw rollback' again to bring it back.",
+            "DefenseClaw 1.0.7 does not accept guardrail.judge.extra_body, so the config.yaml it gets back leaves them out. " +
+            "Today's file is kept in previous\\data. Run 'defenseclaw rollback' again to bring it back.",
             result.Note);
     }
 
@@ -73,7 +73,7 @@ public sealed class RollbackConfigKeyPatternTests
 
         Assert.NotNull(result);
         Assert.Equal(12, result.Keys.Count);
-        Assert.Contains("does not accept guardrail.cascade, routing.admin, and 10 more, so those settings", result.Note, StringComparison.Ordinal);
+        Assert.Contains("does not accept guardrail.cascade, routing.admin, and 10 more, so the config.yaml it gets back", result.Note, StringComparison.Ordinal);
         Assert.DoesNotContain("routing.sensitive", result.Note, StringComparison.Ordinal);
         Assert.Contains("routing.sensitive", result.Keys);
     }
@@ -87,7 +87,7 @@ public sealed class RollbackConfigKeyPatternTests
 
         Assert.NotNull(result);
         Assert.Equal(6, result.Keys.Count);
-        Assert.Contains("does not accept guardrail.cascade, routing.admin, and 4 more, so those settings", result.Note, StringComparison.Ordinal);
+        Assert.Contains("does not accept guardrail.cascade, routing.admin, and 4 more, so the config.yaml it gets back", result.Note, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -98,21 +98,21 @@ public sealed class RollbackConfigKeyPatternTests
         var result = RollbackConfigKeys.Evaluate(yaml, "1.0.9");
 
         Assert.NotNull(result);
-        Assert.Contains("does not accept guardrail.cascade, routing.admin, routing.context, so those settings", result.Note, StringComparison.Ordinal);
+        Assert.Contains("does not accept guardrail.cascade, routing.admin, routing.context, so the config.yaml it gets back", result.Note, StringComparison.Ordinal);
         Assert.DoesNotContain("more", result.Note, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void The_note_for_one_key_is_not_longer_than_before()
+    public void The_note_for_one_key_fits_the_budget_and_keeps_what_to_do()
     {
         var result = RollbackConfigKeys.Evaluate("guardrail:\n  protected_files: [a]\n", "1.0.5");
 
         Assert.NotNull(result);
         Assert.Equal(["guardrail.protected_files"], result.Keys);
-        // The one-key note is exactly as before (216 characters); the 1.0.11 change only shortens long lists.
+        // The one-key note fits the 200-character budget (199 characters) and still says where today's file is and how to bring it back.
         Assert.Equal(
-            "DefenseClaw 1.0.5 does not accept guardrail.protected_files, so those settings are not in the config.yaml it gets back. " +
-            "Today's config.yaml is kept in previous\\data. Run 'defenseclaw rollback' again to bring it back.",
+            "DefenseClaw 1.0.5 does not accept guardrail.protected_files, so the config.yaml it gets back leaves them out. " +
+            "Today's file is kept in previous\\data. Run 'defenseclaw rollback' again to bring it back.",
             result.Note);
     }
 
@@ -125,7 +125,7 @@ public sealed class RollbackConfigKeyPatternTests
 
         Assert.NotNull(back);
         Assert.Equal(["ai_discovery.include_skill_manifests", "guardrail.profiles.p1.sandbox.git_push"], back.Keys);
-        Assert.Contains("DefenseClaw 1.0.10 does not accept ai_discovery.include_skill_manifests, guardrail.profiles.p1.sandbox.git_push, so those settings", back.Note, StringComparison.Ordinal);
+        Assert.Contains("DefenseClaw 1.0.10 does not accept ai_discovery.include_skill_manifests, guardrail.profiles.p1.sandbox.git_push, so the config.yaml it gets back", back.Note, StringComparison.Ordinal);
         Assert.Null(RollbackConfigKeys.Evaluate(yaml, "1.0.11"));
     }
 

@@ -89,6 +89,7 @@ internal sealed class UnreadCountsService : IDisposable
     private readonly IGatewaySnapshotSource _tick;
     private readonly Func<DateTimeOffset> _now;
     private readonly Action<Action> _post;
+    private readonly Func<bool> _excludesInventory;
 
     /// <summary>Guards the state below and the subscriber list; never held across an <c>await</c>, a callback or a write.</summary>
     private readonly object _lock = new();
@@ -134,14 +135,17 @@ internal sealed class UnreadCountsService : IDisposable
     /// <param name="tick">The monitor: its alert tick is the only clock this has.</param>
     /// <param name="now">The instant a visit to Activity is marked at, and the one AI Discovery's marker starts from at the first sight of its file; the system's UTC clock when null. A test passes its own.</param>
     /// <param name="post">Runs an action on the UI thread; the application's dispatcher when null. A test passes one that runs it in place.</param>
+    /// <param name="excludesInventory">Whether the audit count leaves the 1.0.11 inventory records out (the runtime writes them); true when null. The app passes the runtime's capability, so earlier runtimes run the plain count.</param>
     public UnreadCountsService(
         AppSettingsStore settings,
         AuditHeadReader audit,
         CliRunner cli,
         IGatewaySnapshotSource tick,
         Func<DateTimeOffset>? now = null,
-        Action<Action>? post = null)
+        Action<Action>? post = null,
+        Func<bool>? excludesInventory = null)
     {
+        _excludesInventory = excludesInventory ?? (static () => true);
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _audit = audit ?? throw new ArgumentNullException(nameof(audit));
         _cli = cli ?? throw new ArgumentNullException(nameof(cli));
@@ -471,7 +475,7 @@ internal sealed class UnreadCountsService : IDisposable
         AuditHead head;
         try
         {
-            head = await _audit.ReadAsync(long.MaxValue, 0).ConfigureAwait(false);
+            head = await _audit.ReadAsync(long.MaxValue, 0, excludeInventory: _excludesInventory()).ConfigureAwait(false);
         }
 #pragma warning disable CA1031 // A locked or unreadable database: the marker stays, and the next visit or tick tries again.
         catch (Exception ex)
@@ -665,7 +669,7 @@ internal sealed class UnreadCountsService : IDisposable
         AuditHead read;
         try
         {
-            read = await _audit.ReadAsync(hasMarker ? marker : long.MaxValue, hasMarker ? CountLimit : 0, cancellationToken: cancellationToken).ConfigureAwait(false);
+            read = await _audit.ReadAsync(hasMarker ? marker : long.MaxValue, hasMarker ? CountLimit : 0, cancellationToken: cancellationToken, excludeInventory: _excludesInventory()).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

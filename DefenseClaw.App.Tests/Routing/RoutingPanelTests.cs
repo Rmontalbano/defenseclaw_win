@@ -417,4 +417,108 @@ public sealed class RoutingPanelTests : IDisposable
             Assert.DoesNotContain("Prices", texts);
         });
     }
+
+    // ------------------------------------------------------------------ a hung read (CUST-464 integration)
+
+    [Fact]
+    public async Task A_hung_status_read_gives_up_after_the_bound_and_reads_as_could_not_be_read_neutral()
+    {
+        var services = await ServicesAsync("1.0.11", Hook);
+        var vm = new RoutingPanelViewModel(services)
+        {
+            CliRead = (_, ct) => Task.Delay(Timeout.Infinite, CancellationToken.None).ContinueWith(_ => new RoutingCliOutput(0, OffStatus, string.Empty), TaskScheduler.Default),
+            UsageFetch = (_, _, _) => throw new InvalidOperationException("usage must not be read"),
+            HealthSource = () => null,
+            ReadTimeout = TimeSpan.FromMilliseconds(200),
+        };
+
+        var read = vm.ReadAsync(CancellationToken.None);
+        Assert.Same(read, await Task.WhenAny(read, Task.Delay(TimeSpan.FromSeconds(10))));
+        await read;
+
+        Assert.Equal(RoutingPanelViewModel.UnreadableText, vm.StatusText);
+        Assert.Equal("Neutral", vm.StatusTone);
+        Assert.Equal("No answer in 0 s.", vm.StatusDetail);
+        Assert.False(vm.IsReading);
+        Assert.False(vm.ShowSpinner);
+        Assert.Empty(vm.Warnings);
+    }
+
+    [Fact]
+    public async Task A_hung_pricing_read_keeps_the_status_and_leaves_prices_out()
+    {
+        var services = await ServicesAsync("1.0.11", Hook);
+        var vm = new RoutingPanelViewModel(services)
+        {
+            CliRead = (argv, ct) => argv[1] == "status"
+                ? Task.FromResult(new RoutingCliOutput(0, OnStatus, string.Empty))
+                : Task.Delay(Timeout.Infinite, CancellationToken.None).ContinueWith(_ => new RoutingCliOutput(0, Pricing, string.Empty), TaskScheduler.Default),
+            UsageFetch = (_, _, _) => throw new InvalidOperationException("usage must not be read"),
+            HealthSource = () => null,
+            ReadTimeout = TimeSpan.FromMilliseconds(200),
+        };
+
+        await vm.ReadAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.StartsWith("Routing is on", vm.StatusText, StringComparison.Ordinal);
+        Assert.False(vm.HasPrices);
+        Assert.False(vm.IsReading);
+    }
+
+    [Fact]
+    public async Task A_usage_read_that_times_out_or_fails_marks_only_the_usage_unreadable()
+    {
+        var services = await ServicesAsync("1.0.11", Hook + TokenomicsOn);
+        foreach (Func<GatewayResult<JsonDocument>> usage in new Func<GatewayResult<JsonDocument>>[]
+                 {
+                     () => throw new TaskCanceledException("HTTP timeout"),
+                     () => throw new IOException("connection reset"),
+                 })
+        {
+            var seam = new Seam { Status = new(0, OnStatus, string.Empty), PricingOutput = new(0, Pricing, string.Empty), Usage = usage };
+            var vm = Panel(services, seam);
+
+            await vm.ReadAsync(CancellationToken.None);
+
+            Assert.StartsWith("Routing is on", vm.StatusText, StringComparison.Ordinal);
+            Assert.True(vm.HasModels);
+            Assert.Equal(RoutingPanelViewModel.UsageUnreadableText, vm.UsageText);
+        }
+    }
+
+    [Fact]
+    public async Task Leaving_and_coming_back_while_a_read_unwinds_reads_again_for_the_new_visit()
+    {
+        var services = await ServicesAsync("1.0.11", Hook);
+        var calls = 0;
+        var firstStarted = new TaskCompletionSource();
+        var vm = new RoutingPanelViewModel(services)
+        {
+            CliRead = async (argv, ct) =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    firstStarted.SetResult();
+                    await Task.Delay(Timeout.Infinite, ct);
+                }
+
+                return argv[1] == "status" ? new RoutingCliOutput(0, OffStatus, string.Empty) : new RoutingCliOutput(0, "{}", string.Empty);
+            },
+            UsageFetch = (_, _, _) => throw new InvalidOperationException("usage must not be read"),
+            HealthSource = () => null,
+        };
+
+        vm.SetActive(true);
+        await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        vm.SetActive(false);
+        vm.SetActive(true);
+
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (vm.StatusText != RoutingPanelViewModel.OffText && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(20);
+        }
+
+        Assert.Equal(RoutingPanelViewModel.OffText, vm.StatusText);
+    }
 }

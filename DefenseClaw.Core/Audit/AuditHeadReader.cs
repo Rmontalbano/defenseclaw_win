@@ -61,20 +61,34 @@ public sealed class AuditHeadReader
     /// </summary>
     public const int InventoryWalkLimit = 25_000;
 
-    // Two scalar sub-selects. The first is SQLite's MIN/MAX shortcut on the rowid (a descent to the last leaf); the second walks the rowid range
-    // past the marker in order, at most InventoryWalkLimit rows, and stops after $limit rows that are not inventory records. $limit 0 makes the
-    // count free (a head-only read).
+    // Three scalar sub-selects. The first is SQLite's MIN/MAX shortcut on the rowid (a descent to the last leaf); the second walks the rowid range
+    // past the marker in order, at most InventoryWalkLimit rows, and stops after $limit rows that are not inventory records; the third counts the
+    // rowids that walk can reach (one past the limit, so "more beyond" is told from "exactly the limit"). $limit 0 makes the count free (a head-only read).
+    // The count of rows that are not inventory records within the walk, stopped at $limit.
+    private static readonly string Counted =
+        $"(SELECT COUNT(*) FROM (SELECT 1 FROM (SELECT action FROM audit_events WHERE rowid > $marker ORDER BY rowid LIMIT {InventoryWalkLimit.ToString(CultureInfo.InvariantCulture)}) w " +
+        $"WHERE {InventoryAuditRow.SqlExclusion("w.action", allInventory: true)} LIMIT $limit))";
+
+    // The third sub-select runs only when the count stopped short of $limit (a found $limit is already the badge's top).
     private static readonly string Sql =
         $"""
         SELECT (SELECT MAX(rowid) FROM audit_events),
-               (SELECT COUNT(*) FROM (SELECT 1 FROM (SELECT action FROM audit_events WHERE rowid > $marker ORDER BY rowid LIMIT {InventoryWalkLimit.ToString(CultureInfo.InvariantCulture)}) w
-                  WHERE {InventoryAuditRow.SqlExclusion("w.action", allInventory: true)} LIMIT $limit))
+               {Counted},
+               CASE WHEN {Counted} < $limit THEN (SELECT COUNT(*) FROM (SELECT rowid FROM audit_events WHERE rowid > $marker ORDER BY rowid LIMIT {(InventoryWalkLimit + 1).ToString(CultureInfo.InvariantCulture)})) END
+        """;
+
+    // The statement of runtimes before 1.0.11, which write no inventory records: no walk, no exclusion. Two scalar sub-selects; the second stops
+    // after $limit rows, so its cost does not depend on how far behind the marker is.
+    private const string SqlWithoutInventory =
+        """
+        SELECT (SELECT MAX(rowid) FROM audit_events),
+               (SELECT COUNT(*) FROM (SELECT 1 FROM audit_events WHERE rowid > $marker LIMIT $limit))
         """;
 
     private readonly string _connectionString;
     private readonly AuditChangeProbe? _probe;
     private readonly TimeSpan _readTimeout;
-    private readonly SnapshotMemo<(long Marker, int Limit), AuditHead> _results;
+    private readonly SnapshotMemo<(long Marker, int Limit, bool ExcludeInventory), AuditHead> _results;
 
     private long _reads;
     private long _statements;
@@ -96,7 +110,7 @@ public sealed class AuditHeadReader
         DatabasePath = databasePath;
         _connectionString = AuditReader.BuildReadOnlyConnectionString(databasePath);
         _probe = probe;
-        _results = new SnapshotMemo<(long Marker, int Limit), AuditHead>(capacity: 4, time: timeProvider);
+        _results = new SnapshotMemo<(long Marker, int Limit, bool ExcludeInventory), AuditHead>(capacity: 4, time: timeProvider);
     }
 
     public string DatabasePath { get; }
@@ -118,10 +132,11 @@ public sealed class AuditHeadReader
     /// <param name="limit">The most rows to count, 0 or more. A badge that shows "99+" asks for 100 and learns only that there are at least that many.</param>
     /// <param name="timeout">How long the statement may run; the reader's own limit when null.</param>
     /// <param name="cancellationToken">Stops a running statement, not only the wait for it.</param>
+    /// <param name="excludeInventory">True (the default) leaves the 1.0.11 inventory records out of the count, walking at most <see cref="InventoryWalkLimit"/> rows; false runs the plain statement of earlier runtimes, which write none.</param>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     /// <exception cref="TimeoutException">The statement did not finish in time and was interrupted.</exception>
     /// <exception cref="SqliteException">The database is locked past the busy timeout, corrupt, or unreadable.</exception>
-    public async Task<AuditHead> ReadAsync(long marker, int limit, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    public async Task<AuditHead> ReadAsync(long marker, int limit, TimeSpan? timeout = null, CancellationToken cancellationToken = default, bool excludeInventory = true)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(limit);
         _ = Interlocked.Increment(ref _reads);
@@ -140,7 +155,7 @@ public sealed class AuditHeadReader
 
         try
         {
-            return await ReaderOffload.Run(() => ReadCoreAsync(marker, limit, linked.Token), linked.Token).ConfigureAwait(false);
+            return await ReaderOffload.Run(() => ReadCoreAsync(marker, limit, excludeInventory, linked.Token), linked.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && linked.IsCancellationRequested)
         {
@@ -149,7 +164,7 @@ public sealed class AuditHeadReader
         }
     }
 
-    private async Task<AuditHead> ReadCoreAsync(long marker, int limit, CancellationToken cancellationToken)
+    private async Task<AuditHead> ReadCoreAsync(long marker, int limit, bool excludeInventory, CancellationToken cancellationToken)
     {
         if (!File.Exists(DatabasePath))
         {
@@ -159,7 +174,7 @@ public sealed class AuditHeadReader
         // The stamp before anything is read (see SnapshotMemo): a commit that lands after it makes the next sample differ, so the worst
         // case is one read too many. An unknown stamp is never stored and never matches.
         var stamp = _probe?.Sample() ?? AuditStamp.Unknown;
-        var key = (marker, limit);
+        var key = (marker, limit, excludeInventory);
         if (_results.TryGet(key, stamp, out var remembered))
         {
             _ = Interlocked.Increment(ref _unchangedReads);
@@ -171,7 +186,7 @@ public sealed class AuditHeadReader
         using var interrupt = ReaderOffload.InterruptOnCancel(connection, cancellationToken);
 
         await using var command = connection.CreateCommand();
-        command.CommandText = Sql;
+        command.CommandText = excludeInventory ? Sql : SqlWithoutInventory;
         command.Parameters.AddWithValue("$marker", marker);
         command.Parameters.AddWithValue("$limit", limit);
 
@@ -185,6 +200,12 @@ public sealed class AuditHeadReader
             {
                 head = reader.IsDBNull(0) ? 0 : reader.GetInt64(0);
                 newer = reader.IsDBNull(1) ? 0 : reader.GetInt64(1);
+                if (excludeInventory && limit > 0 && newer < limit && !reader.IsDBNull(2) && reader.GetInt64(2) > InventoryWalkLimit)
+                {
+                    // The walk used up its rows without finding $limit that count, and there are rows beyond it that it never looked at: the count is a
+                    // floor, so the badge saturates ("99+") instead of showing a low number that real rows past a long run of inventory records contradict.
+                    newer = limit;
+                }
             }
 
             return Remember(key, stamp, new AuditHead(AuditHeadStatus.Ok, head, (int)Math.Min(newer, int.MaxValue)));
@@ -196,7 +217,7 @@ public sealed class AuditHeadReader
         }
     }
 
-    private AuditHead Remember((long Marker, int Limit) key, AuditStamp stamp, AuditHead result)
+    private AuditHead Remember((long Marker, int Limit, bool ExcludeInventory) key, AuditStamp stamp, AuditHead result)
     {
         _results.Store(key, stamp, result);
         return result;
@@ -211,9 +232,13 @@ public sealed class AuditHeadReader
     /// database or no table. A test holds the plan to searches on the rowid with no scan: the alternative reads the whole table.
     /// </summary>
     public Task<IReadOnlyList<string>> ExplainAsync(CancellationToken cancellationToken = default) =>
-        ReaderOffload.Run(() => ExplainCoreAsync(cancellationToken), cancellationToken);
+        ExplainAsync(excludeInventory: true, cancellationToken);
 
-    private async Task<IReadOnlyList<string>> ExplainCoreAsync(CancellationToken cancellationToken)
+    /// <summary>The plan of the statement <see cref="ReadAsync"/> runs with the same <paramref name="excludeInventory"/>.</summary>
+    public Task<IReadOnlyList<string>> ExplainAsync(bool excludeInventory, CancellationToken cancellationToken = default) =>
+        ReaderOffload.Run(() => ExplainCoreAsync(excludeInventory, cancellationToken), cancellationToken);
+
+    private async Task<IReadOnlyList<string>> ExplainCoreAsync(bool excludeInventory, CancellationToken cancellationToken)
     {
         if (!File.Exists(DatabasePath))
         {
@@ -225,7 +250,7 @@ public sealed class AuditHeadReader
         using var interrupt = ReaderOffload.InterruptOnCancel(connection, cancellationToken);
 
         await using var command = connection.CreateCommand();
-        command.CommandText = "EXPLAIN QUERY PLAN " + Sql;
+        command.CommandText = "EXPLAIN QUERY PLAN " + (excludeInventory ? Sql : SqlWithoutInventory);
         command.Parameters.AddWithValue("$marker", 0L);
         command.Parameters.AddWithValue("$limit", 100);
 

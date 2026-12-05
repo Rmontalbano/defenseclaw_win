@@ -26,7 +26,7 @@ public sealed class LogsInventoryRowsTests : IDisposable
     {
         var path = _temp.File($"logs-inventory-{Guid.NewGuid():n}.db");
         InventoryRowWriter.Create(path, new ManualClock().GetUtcNow(), scans, diagnostics, inventory);
-        _services = TestServices.Create(_temp);
+        _services = InventoryRuntime.Services(_temp, InventoryRuntime.WithRecords);
         var panel = new LogsPanelViewModel(_services) { StreamReader = new EventStreamReader(path) };
         panel.SetActive(true);
         panel.ActiveSource = "Events";
@@ -83,6 +83,28 @@ public sealed class LogsInventoryRowsTests : IDisposable
         panel.ShowInventoryDiagnostics = false;
         await panel.LoadStructuredAsync();
         Assert.DoesNotContain(panel.DisplayedLines, l => Id(l).StartsWith("diag-", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("action:local_inventory_diagnostic")]
+    [InlineData("local_inventory_diagnostic")]
+    public async Task With_the_switch_off_a_filter_that_names_the_diagnostic_action_reads_and_shows_them(string filter)
+    {
+        var panel = await PanelAsync(3, diagnostics: true, inventory: true);
+        Assert.False(panel.ShowInventoryDiagnostics);
+
+        panel.FilterText = filter;
+        await panel.LoadStructuredAsync();
+
+        Assert.NotEmpty(panel.DisplayedLines);
+        Assert.All(panel.DisplayedLines, l => Assert.StartsWith("diag-", Id(l), StringComparison.Ordinal));
+        Assert.Contains(panel.DisplayedLines, l => Id(l) == "diag-sum-0");
+
+        // Clearing the filter hides them again.
+        panel.FilterText = string.Empty;
+        await panel.LoadStructuredAsync();
+        Assert.DoesNotContain(panel.DisplayedLines, l => Id(l).StartsWith("diag-", StringComparison.Ordinal));
+        Assert.False(panel.ShowInventoryDiagnostics);
     }
 
     [Fact]

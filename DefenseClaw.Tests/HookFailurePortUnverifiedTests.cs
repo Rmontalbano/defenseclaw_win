@@ -32,7 +32,7 @@ public sealed class HookFailurePortUnverifiedTests
         Assert.True(row.PortUnverified);
         Assert.Equal("Hook blocked the call: gateway port not verified", row.Headline);
         Assert.Equal(
-            "The hook could not verify the listener on the gateway port, so it blocked it in any fail mode. " + CheckLine + " Logged in logs\\hook-failures.jsonl.",
+            "The hook could not verify the gateway port and blocked it in any fail mode. " + CheckLine + " Logged in logs\\hook-failures.jsonl.",
             row.Explanation);
     }
 
@@ -45,7 +45,7 @@ public sealed class HookFailurePortUnverifiedTests
         Assert.True(row.PortUnverified);
         Assert.Equal("Hook blocked the tool result: gateway port not verified", row.Headline);
         Assert.Equal(
-            "The tool had already run. The hook could not verify the listener on the gateway port, so it blocked the result in any fail mode. " + CheckLine +
+            "The tool ran. The hook could not verify the gateway port and blocked the result in any fail mode. " + CheckLine +
             " Logged in logs\\hook-failures.jsonl.",
             row.Explanation);
     }
@@ -58,7 +58,7 @@ public sealed class HookFailurePortUnverifiedTests
         Assert.Equal(HookFailureKind.EventRefused, row.Kind);
         Assert.True(row.PortUnverified);
         Assert.Equal("Hook blocked its UserPromptSubmit event: gateway port not verified", row.Headline);
-        Assert.StartsWith("The hook could not verify the listener on the gateway port, so it blocked it in any fail mode. " + CheckLine, row.Explanation, StringComparison.Ordinal);
+        Assert.StartsWith("The hook could not verify the gateway port and blocked it in any fail mode. " + CheckLine, row.Explanation, StringComparison.Ordinal);
     }
 
     [Fact]

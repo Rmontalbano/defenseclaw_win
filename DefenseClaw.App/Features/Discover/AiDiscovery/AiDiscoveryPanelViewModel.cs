@@ -902,8 +902,16 @@ public sealed partial class AiDiscoveryPanelViewModel : PanelViewModelBase, IAcc
             // From 1.0.11 it also holds the inventory records (InventoryAuditRow): a summary with the same event name and keys after every scan, and
             // one row per component, about 80 rows a scan on a busy machine. They are no scans, so the query leaves them out and they cannot push
             // the real scans out of the window; the window of 200 events then holds the recent scans.
+            var hasInventoryRecords = Services.Runtime.Capabilities.Has(DefenseClaw.Core.Runtime.RuntimeCapability.DiscoveryInventoryRecords);
             var events = await Services.Audit.ListAsync(
-                new AuditQuery { Bucket = AuditBucket, ExcludeInventory = true, Limit = ScanHistoryWindow }, cancellationToken).ConfigureAwait(true);
+                new AuditQuery
+                {
+                    Bucket = AuditBucket,
+                    // An earlier runtime writes no inventory records: its query and window of 100 stay as they were.
+                    ExcludeInventory = hasInventoryRecords,
+                    Limit = hasInventoryRecords ? ScanHistoryWindow : 100,
+                },
+                cancellationToken).ConfigureAwait(true);
 
             foreach (var scan in events
                 .Where(static evt => !InventoryAuditRow.IsInventory(evt.Action))

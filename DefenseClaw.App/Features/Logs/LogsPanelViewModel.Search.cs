@@ -73,7 +73,9 @@ public sealed partial class LogsPanelViewModel
             }
         }
 
-        var free = search.FreeText;
+        // action:local_inventory_diagnostic asks for the inventory diagnostics by name (read even while hidden, see LogsPanelViewModel.Inventory.cs): their
+        // action is searched for as the words of the line say it.
+        var free = DiagnosticsNamedIn(search.FreeText) is { } named ? named : search.FreeText;
         return free.Length == 0
             || entry.Raw.Contains(free, StringComparison.OrdinalIgnoreCase)
             || entry.Message.Contains(free, StringComparison.OrdinalIgnoreCase);

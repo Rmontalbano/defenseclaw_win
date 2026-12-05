@@ -44,7 +44,7 @@ public static class RoutingSetupWindowsPolicy
     /// cmd_setup.py:22345,22467-22471@1.0.11). The card still offers no <c>--enable</c>: this app runs no command that turns routing on.
     /// </summary>
     public const string RuntimeSentenceInGatewayClassifier =
-        "On Windows the CLI refuses only the vllm_sr classifier. Routing works with a classifier in the gateway: defenseclaw routing setup --classifier rules";
+        "Windows refuses only the vllm_sr classifier. Use a gateway classifier: defenseclaw routing setup --classifier rules";
 
     /// <summary>
     /// True when the runtime refuses <c>--enable</c> on Windows (1.0.5 or later), or when <paramref name="capabilities"/> is not known (null, or a runtime that has

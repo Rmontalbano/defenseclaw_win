@@ -80,6 +80,25 @@ public sealed class GuardrailCascadeEffectsLaneTests
         Assert.Equal("on", on.LaneMode("effects"));
     }
 
+    // Review finding (CUST-464): the "effects lane is on" wording must never reach a 1.0.10 runtime. The expected lines are what a751a37 wrote.
+    [Theory]
+    [InlineData("on", false, new[] { "Cascade: set in config.yaml", "lanes.effects: on", "Secret-flow tracking: shadow" })]
+    [InlineData("shadow", false, new[] { "Cascade: set in config.yaml", "Secret-flow tracking: shadow" })]
+    [InlineData("off", false, new[] { "Cascade: set in config.yaml", "lanes.effects: off", "Secret-flow tracking: off" })]
+    [InlineData("on", true, new[] { "Cascade: set in config.yaml", "Secret-flow tracking: shadow" })]
+    [InlineData("shadow", true, new[] { "Cascade: set in config.yaml", "lanes.effects: shadow", "Secret-flow tracking: shadow" })]
+    [InlineData("off", true, new[] { "Cascade: set in config.yaml", "lanes.effects: off", "Secret-flow tracking: off" })]
+    public void An_explicit_effects_lane_reads_as_before_on_1_0_10_and_by_the_new_default_on_1_0_11(string effects, bool effectsLaneOn, string[] expected)
+    {
+        var cascade = GuardrailCascade.Parse(Lanes($"      effects: {effects}\n"), effectsLaneOn);
+
+        Assert.Equal(expected, cascade.Lines());
+        if (!effectsLaneOn)
+        {
+            Assert.DoesNotContain(cascade.Lines(), l => l.Contains("lane is on", StringComparison.Ordinal));
+        }
+    }
+
     [Fact]
     public void On_1_0_11_the_default_line_keeps_the_secret_flow_lane_in_shadow_and_other_lanes_unchanged()
     {

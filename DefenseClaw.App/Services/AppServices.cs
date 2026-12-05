@@ -231,7 +231,8 @@ public sealed class AppServices : IDisposable
             Settings,
             new AuditHeadReader(Paths.AuditDatabasePath, AuditChanges, ReaderTimeouts.AlertQueue),
             Cli,
-            Monitor);
+            Monitor,
+            excludesInventory: () => Runtime.Capabilities.Has(RuntimeCapability.DiscoveryInventoryRecords));
 
         // Changes saved and not yet in the running gateway (CUST-267). Listens to the runner for the life of the process (a --no-restart run queues
         // a line, a restart clears them) and to the monitor's poll only while a line is queued.

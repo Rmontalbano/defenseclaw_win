@@ -1,9 +1,11 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Net.Http;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DefenseClaw.App.Services;
+using DefenseClaw.Core.Cli;
 using DefenseClaw.Core.Config;
 using DefenseClaw.Core.Gateway;
 using DefenseClaw.Core.Gateway.Models;
@@ -87,6 +89,12 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
     public override string Title => "Routing";
 
     public override string Description => "Model routing as the runtime reports it. Read only.";
+
+    /// <summary>
+    /// How long each of the page's reads may take before it is given up as unreadable: the 30 s the app gives its other background CLI reads (Agent360
+    /// availability, the ACP Guard check). Settable for tests.
+    /// </summary>
+    internal TimeSpan ReadTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>Test seam: runs a read-only CLI command (the argv is one of the two this page reads) and returns what it printed; null runs the real CLI.</summary>
     internal Func<IReadOnlyList<string>, CancellationToken, Task<RoutingCliOutput>>? CliRead { get; set; }
@@ -247,6 +255,7 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
 
         IsReading = true;
         _readStamp = MonotonicStamp.Now();
+        var cancelled = false;
         try
         {
             var (status, stderr) = await ReadStatusAsync(cancellationToken).ConfigureAwait(true);
@@ -257,6 +266,7 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
         catch (OperationCanceledException)
         {
             // The panel left the screen: the next activation reads again.
+            cancelled = true;
             _readStamp = MonotonicStamp.Never;
             if (!_hasStatus)
             {
@@ -273,6 +283,12 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
             IsReading = false;
             _ = Interlocked.Exchange(ref _reading, 0);
         }
+
+        // Left and came back while this read was still unwinding: the activation found a read running and started none. Read now for the new visit.
+        if (cancelled && _activeCts is { IsCancellationRequested: false } active)
+        {
+            _ = ReadSafelyAsync(active.Token);
+        }
     }
 
     private async Task<(RoutingStatus? Status, string Stderr)> ReadStatusAsync(CancellationToken cancellationToken)
@@ -285,6 +301,9 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
 
         return (null, RoutingRowBuilder.FirstLine(output.Stderr, DetailLimit));
     }
+
+    /// <summary>The detail under "could not be read" when a read gave no answer in <see cref="ReadTimeout"/>.</summary>
+    internal string NoAnswerText => string.Create(CultureInfo.InvariantCulture, $"No answer in {ReadTimeout.TotalSeconds:0} s.");
 
     private async Task<RoutingPricing?> ReadPricingAsync(CancellationToken cancellationToken)
     {
@@ -300,15 +319,28 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
             throw new InvalidOperationException("The Routing page reads only 'routing status' and 'routing pricing show'.");
         }
 
+        // A hung CLI is given up after ReadTimeout (the runner also stops the process then); only the panel's own token is a cancel.
+        using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        bounded.CancelAfter(ReadTimeout);
         try
         {
             if (CliRead is { } read)
             {
-                return await read(argv, cancellationToken).ConfigureAwait(true);
+                return await read(argv, bounded.Token).WaitAsync(bounded.Token).ConfigureAwait(true);
             }
 
-            var invocation = await DiscoverCli.RunReadOnlyAsync(Services, argv, cancellationToken).ConfigureAwait(true);
+            var invocation = await DiscoverCli.RunReadOnlyAsync(
+                Services, argv, bounded.Token, CliRunOptions.BackgroundRead with { Timeout = ReadTimeout }).ConfigureAwait(true);
+            if (invocation.ExitCode is null && invocation.FailureReason is { Length: > 0 })
+            {
+                return new RoutingCliOutput(null, string.Empty, NoAnswerText);
+            }
+
             return new RoutingCliOutput(invocation.ExitCode, DiscoverCli.Stdout(invocation), DiscoverCli.Stderr(invocation));
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new RoutingCliOutput(null, string.Empty, NoAnswerText);
         }
         catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
         {
@@ -324,10 +356,12 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
             return (null, false);
         }
 
+        using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        bounded.CancelAfter(ReadTimeout);
         try
         {
             var fetch = UsageFetch ?? ((path, max, ct) => Services.Gateway.GetBoundedJsonAsync(path, max, true, ct));
-            var result = await fetch(ModelUsageReader.Route, ModelUsageReader.MaxBytes, cancellationToken).ConfigureAwait(true);
+            var result = await fetch(ModelUsageReader.Route, ModelUsageReader.MaxBytes, bounded.Token).WaitAsync(bounded.Token).ConfigureAwait(true);
             try
             {
                 return (ModelUsageReader.ReportFromGateway(result), true);
@@ -337,8 +371,14 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
                 result.Value?.Dispose();
             }
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException)
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
+            // An HTTP timeout or this read's own bound, not the panel leaving: only the usage is unreadable.
+            return (ModelUsageReport.Unreadable, true);
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
+        {
+            // Any other failure of the usage read leaves the status that was read in place.
             return (ModelUsageReport.Unreadable, true);
         }
     }

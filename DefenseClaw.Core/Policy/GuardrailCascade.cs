@@ -255,7 +255,8 @@ public sealed class GuardrailCascade
             return "the effects and secret-flow lanes are off";
         }
 
-        if (effects == "on")
+        // 1.0.11 only: before it, the effects lane's verdicts never counted, and the line reads as it always did whatever the key says.
+        if (effects == "on" && EffectsLaneOnByDefault)
         {
             return flow == "off"
                 ? "the effects lane is on; the secret-flow lane is off"

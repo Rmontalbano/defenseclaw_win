@@ -554,7 +554,7 @@ public sealed class InventoryAuditRowTests : IDisposable
     }
 
     [Fact]
-    public async Task The_walk_past_the_marker_is_bounded_by_its_limit_in_rows()
+    public async Task The_unread_count_saturates_when_the_walk_ends_inside_inventory_rows_with_more_rows_beyond_it()
     {
         var limit = AuditHeadReader.InventoryWalkLimit;
 
@@ -564,12 +564,20 @@ public sealed class InventoryAuditRowTests : IDisposable
         Insert(_database, new[] { Real("near-1", limit + 20), Real("near-2", limit + 21) });
         Assert.Equal(2, (await Head().ReadAsync(1, 100)).Newer);
 
-        // Beyond it: the real rows lie further from the marker than the walk goes, so they are not counted (a documented bound).
+        // Beyond it: the real rows lie further from the marker than the walk goes, so it cannot count them; it reports the limit (the badge's "99+")
+        // rather than the 0 it found, which real rows past a long run of inventory records would contradict.
         using var far = new TestAuditDatabase();
         Insert(far, new[] { Real("marker", 0) });
         Insert(far, Enumerable.Range(0, limit).Select(i => Component($"inv-{i}", 10 + i)));
         Insert(far, new[] { Real("far-1", limit + 20), Real("far-2", limit + 21) });
-        Assert.Equal(0, (await Head(far.Path).ReadAsync(1, 100)).Newer);
+        Assert.Equal(100, (await Head(far.Path).ReadAsync(1, 100)).Newer);
+        Assert.Equal(0, (await Head(far.Path).ReadAsync(1, 0)).Newer);
+
+        // Exactly the walk's rows past the marker, all inventory: nothing lies beyond it, so the count is the true 0.
+        using var exact = new TestAuditDatabase();
+        Insert(exact, new[] { Real("marker", 0) });
+        Insert(exact, Enumerable.Range(0, limit).Select(i => Component($"inv-{i}", 10 + i)));
+        Assert.Equal(0, (await Head(exact.Path).ReadAsync(1, 100)).Newer);
     }
 
     [Fact]

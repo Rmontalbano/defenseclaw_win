@@ -87,7 +87,7 @@ internal sealed record DefenseClawStatus(
         null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, Array.Empty<StatusConnector>());
 }
 
-/// <summary>Parses <c>defenseclaw status --json</c> (0.8.10 to 1.0.5). Tolerant: a missing or oddly typed member is null, never an error.</summary>
+/// <summary>Parses <c>defenseclaw status --json</c> (0.8.10 and 1.0.0 to 1.0.11). Tolerant: a missing or oddly typed member is null, never an error.</summary>
 internal static class DefenseClawStatusReader
 {
     /// <exception cref="JsonException">Not JSON, or not a JSON object.</exception>

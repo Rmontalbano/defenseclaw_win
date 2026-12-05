@@ -189,7 +189,7 @@
                           MinWidth="0"
                           Content="{Binding InventoryDiagnosticsLabel}"
                           IsChecked="{Binding ShowInventoryDiagnostics, Mode=TwoWay}"
-                          Visibility="{Binding IsEventsSource, Converter={StaticResource BoolToVisibility}}"
+                          Visibility="{Binding ShowsInventoryDiagnosticsSwitch, Converter={StaticResource BoolToVisibility}}"
                           ToolTip="Show incomplete inventory snapshots the gateway keeps in local audit. Hidden by default."
                           AutomationProperties.Name="Inventory diagnostics" />
 
