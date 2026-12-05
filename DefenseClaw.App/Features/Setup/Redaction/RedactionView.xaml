@@ -261,7 +261,7 @@
                         <StackPanel>
                             <ctl:DcCardHeader Margin="0,0,0,8"
                                               AutomationProperties.HeadingLevel="Level2"
-                                              Symbol="ShieldSettings24" Section="Setup" Content="Advanced: every operation" />
+                                              Symbol="Shield24" Section="Setup" Content="Advanced: every operation" />
                             <TextBlock Style="{StaticResource DcCaption}" Margin="0,0,0,8"
                                        Text="Buckets, defaults, profiles, destinations and routes. Dry run is on by default. Turn it off to apply." />
 

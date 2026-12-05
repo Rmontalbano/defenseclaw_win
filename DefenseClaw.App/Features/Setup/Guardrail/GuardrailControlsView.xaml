@@ -168,7 +168,7 @@
                     <StackPanel>
                         <ctl:DcCardHeader Margin="0,0,0,8"
                                           AutomationProperties.HeadingLevel="Level2"
-                                          Symbol="ShieldSettings24" Section="Govern" Content="LLM judge for hook connectors" />
+                                          Symbol="Shield24" Section="Govern" Content="LLM judge for hook connectors" />
                         <Border Margin="0,0,0,8" HorizontalAlignment="Left" Style="{StaticResource DcBadge}" Tag="{Binding JudgeKey}">
                             <StackPanel Orientation="Horizontal">
                                 <ctl:DcStatusGlyph Tone="{Binding JudgeKey}" ShowDot="False" GlyphSize="12" Gap="5" />

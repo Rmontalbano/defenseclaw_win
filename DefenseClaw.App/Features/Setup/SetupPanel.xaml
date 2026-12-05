@@ -249,7 +249,7 @@
         <!-- Toolbar. No search box up here: the setup search filters the tiles further down this scrolling page, so it stays over them. -->
         <ctl:DcPageToolbar x:Name="PageToolbar"
                            Grid.Row="0"
-                           ctl:DcIcon.Symbol="ShieldSettings24"
+                           ctl:DcIcon.Symbol="Shield24"
                            ctl:DcIcon.Section="Setup"
                            Title="{Binding Title}"
                            TitleToolTip="{Binding Description}">
@@ -456,7 +456,7 @@
 
                 <StackPanel Style="{StaticResource DcEmptyState}"
                             Visibility="{Binding ShowNoTargets, Converter={StaticResource BoolToVisibility}}">
-                    <ctl:DcSymbolIcon Style="{StaticResource DcEmptyIcon}" Symbol="ShieldSettings24" />
+                    <ctl:DcSymbolIcon Style="{StaticResource DcEmptyIcon}" Symbol="Shield24" />
                     <TextBlock Style="{StaticResource DcEmptyTitle}" Text="The CLI reported no setup targets" />
                     <TextBlock Style="{StaticResource DcEmptyDetail}"
                                Text="The installed DefenseClaw lists nothing to configure. If it was upgraded, re-read the catalog." />

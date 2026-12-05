@@ -156,7 +156,7 @@ public sealed class PanelCatalog : INavigationViewPageProvider
                 typeof(ToolsPanel), s => new ToolsPanelViewModel(s)),
             new("policies", "Policies", "Govern", SymbolRegular.Gavel24,
                 typeof(PoliciesPanel), s => new PoliciesPanelViewModel(s)),
-            new("routing", "Routing", "Govern", SymbolRegular.ArrowRouting24,
+            new("routing", "Routing", "Govern", SymbolRegular.ArrowSplit24,
                 typeof(RoutingPanel), s => new RoutingPanelViewModel(s), RuntimeCapability.RoutingCli),
 
             // The Mac's Sandboxes slot. The runtime's sandboxes are Linux and macOS only (RuntimeCapabilityCatalog.IsUsableHere), so this page
@@ -180,7 +180,7 @@ public sealed class PanelCatalog : INavigationViewPageProvider
                 typeof(AgentsPanel), s => new AgentsPanelViewModel(s), RuntimeCapability.CorrelationApi, PanelTag.WindowsOnly),
 
             // Configure
-            new("setup", "Setup", "Configure", SymbolRegular.ShieldSettings24,
+            new("setup", "Setup", "Configure", SymbolRegular.Shield24,
                 typeof(SetupPanel), s => new SetupPanelViewModel(s)
                 {
                     // The "Guardrail controls" tile (CUST-222/225): HILT, block message and judge, in their own window.

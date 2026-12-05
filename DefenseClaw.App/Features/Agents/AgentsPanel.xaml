@@ -273,7 +273,7 @@
                             Margin="{StaticResource DcCardGap}"
                             Visibility="{Binding ShowTree, Converter={StaticResource BoolToVisibility}}">
                         <StackPanel>
-                            <ctl:DcCardHeader Symbol="Flow24" Section="Discover" Content="Agent and subagents" />
+                            <ctl:DcCardHeader Symbol="Flow20" Section="Discover" Content="Agent and subagents" />
                             <TextBlock Style="{StaticResource DcCaption}"
                                        TextWrapping="Wrap"
                                        Margin="0,0,0,6"

@@ -632,7 +632,7 @@
                                        AutomationProperties.HelpText="Runs defenseclaw agent discovery enable --yes after you confirm. Turns AI discovery on in config.yaml, restarts the gateway and asks for a first scan." />
                             <ui:Button Content="Scan AI discovery"
                                        Margin="0,0,8,8"
-                                       Icon="{ctl:DcSymbolIcon SearchSparkle24}"
+                                       Icon="{ctl:DcSymbolIcon Sparkle24}"
                                        Command="{Binding ScanAiDiscoveryCommand}"
                                        ToolTip="{Binding ScanAiDiscoveryTip}"
                                        ToolTipService.ShowOnDisabled="True"
@@ -1527,7 +1527,7 @@
                             <!-- Never run: a normal state on a fresh install, not a fault. -->
                             <StackPanel Style="{StaticResource DcEmptyState}"
                                         Visibility="{Binding DoctorIsEmpty, Converter={StaticResource BoolToVisibility}}">
-                                <ctl:DcSymbolIcon Style="{StaticResource DcEmptyIcon}" Symbol="ShieldSettings24" />
+                                <ctl:DcSymbolIcon Style="{StaticResource DcEmptyIcon}" Symbol="Shield24" />
                                 <TextBlock Style="{StaticResource DcEmptyTitle}" Text="Doctor has not run yet" />
                                 <TextBlock Style="{StaticResource DcEmptyDetail}"
                                            Text="doctor_cache.json does not exist. Run doctor to check credentials, endpoints and connector wiring." />
@@ -1636,7 +1636,7 @@
                     <!-- Discovered AI agents: the top eight, with the state tag and confidence; the full table is AI Discovery. -->
                     <Border Style="{StaticResource OverviewAgentsCard}">
                         <StackPanel>
-                            <ctl:DcCardHeader Symbol="SearchSparkle24" Section="Discover" Content="Discovered AI agents" />
+                            <ctl:DcCardHeader Symbol="Sparkle24" Section="Discover" Content="Discovered AI agents" />
                             <TextBlock Style="{StaticResource DcCaption}"
                                        Margin="0,0,0,8"
                                        Text="{Binding AgentsSummary}" />

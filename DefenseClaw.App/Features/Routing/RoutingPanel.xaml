@@ -77,7 +77,7 @@
 
         <ctl:DcPageToolbar x:Name="PageToolbar"
                            Grid.Row="0"
-                           ctl:DcIcon.Symbol="ArrowRouting24"
+                           ctl:DcIcon.Symbol="ArrowSplit24"
                            ctl:DcIcon.Section="Govern"
                            Title="{Binding Title}"
                            TitleToolTip="{Binding Description}">

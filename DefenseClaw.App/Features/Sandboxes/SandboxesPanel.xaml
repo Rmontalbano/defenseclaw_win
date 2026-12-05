@@ -45,7 +45,7 @@
                     <ui:Button Margin="0,16,0,0"
                                HorizontalAlignment="Center"
                                Content="Open Setup"
-                               Icon="{ctl:DcSymbolIcon ShieldSettings24}"
+                               Icon="{ctl:DcSymbolIcon Shield24}"
                                Command="{Binding OpenSetupCommand}"
                                AutomationProperties.Name="Open Setup"
                                AutomationProperties.HelpText="Shows the Setup panel. Windows has no sandbox setting." />

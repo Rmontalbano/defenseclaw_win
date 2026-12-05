@@ -337,7 +337,7 @@
                                         </StackPanel>
 
                                         <StackPanel Visibility="{Binding HasSignals, Converter={StaticResource BoolToVisibility}}">
-                                            <ctl:DcCardHeader Margin="0,14,0,4" Symbol="TextBulletList24" Section="Discover" Content="Signals" />
+                                            <ctl:DcCardHeader Margin="0,14,0,4" Symbol="TextBulletListLtr24" Section="Discover" Content="Signals" />
                                             <ItemsControl Focusable="False" ItemsSource="{Binding SignalRows}" AutomationProperties.Name="Weighted signals">
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate>

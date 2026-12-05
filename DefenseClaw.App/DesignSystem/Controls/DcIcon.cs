@@ -38,14 +38,14 @@ public static class DcSections
         ("plugins", typeof(PluginsPanel), Govern, SymbolRegular.PuzzleCube24),
         ("tools", typeof(ToolsPanel), Govern, SymbolRegular.WrenchScrewdriver24),
         ("policies", typeof(PoliciesPanel), Govern, SymbolRegular.Gavel24),
-        ("routing", typeof(RoutingPanel), Govern, SymbolRegular.ArrowRouting24),
+        ("routing", typeof(RoutingPanel), Govern, SymbolRegular.ArrowSplit24),
         ("sandboxes", typeof(SandboxesPanel), Govern, SymbolRegular.Cube24),
         ("inventory", typeof(InventoryPanel), Discover, SymbolRegular.BookDatabase24),
         ("ai-discovery", typeof(AiDiscoveryPanel), Discover, SymbolRegular.Bot24),
         ("ai-runtime", typeof(AiRuntimePanel), Discover, SymbolRegular.Pulse24),
         ("registries", typeof(RegistriesPanel), Discover, SymbolRegular.Library24),
         ("agents", typeof(AgentsPanel), Discover, SymbolRegular.PeopleTeam24),
-        ("setup", typeof(SetupPanel), Setup, SymbolRegular.ShieldSettings24),
+        ("setup", typeof(SetupPanel), Setup, SymbolRegular.Shield24),
         ("settings", typeof(SettingsPanel), Setup, SymbolRegular.Settings24),
     };
 

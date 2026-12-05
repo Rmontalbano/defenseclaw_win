@@ -112,6 +112,9 @@ workflow uses that section as the release's Highlights and fails when it is empt
 - Hook refusals the runtime logs to `hook-failures.dropped` (1.0.7 and later) are no longer counted as policy blocks in the Overview blocks count and the hourly activity, on every runtime.
 - A rollback to a release before 1.0.3 or 1.0.6 now also names the settings added in those releases, as the runtime's own upgrade table does.
 - AI Discovery scan history lists only real scans again; 1.0.11 inventory records no longer appear as scans or push them out.
+- AI Discovery's scan history and its line of counts are no longer empty on DefenseClaw 1.0.4 and later, which keep a scan's totals in `payload_json`
+  and leave `structured_json` empty. Rows from older runtimes still read from `structured_json`.
+- The Routing and Setup icons in the sidebar and page headers, and some card and button icons, showed a stray letter. They now use glyphs the bundled icon font draws.
 - A hook block caused by an unverified gateway port now says so, instead of blaming a closed fail mode.
 - Audit masks credentials as Logs does in the event detail, the inspector fields, the target and run columns and the copied line. Export still writes the stored values.
 - The rollback note for settings an older release refuses is shorter (199 characters for one setting) and keeps where today's file is and how to bring it back.
