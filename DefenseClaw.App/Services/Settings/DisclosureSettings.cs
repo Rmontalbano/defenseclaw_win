@@ -17,6 +17,12 @@ internal sealed record DisclosureSettings
     /// <summary>The longest key kept. Real keys are under 32 characters.</summary>
     public const int MaxKeyLength = 64;
 
+    /// <summary>The section keys this build uses (the Overview's four). Kept ahead of any other key when the cap applies.</summary>
+    internal static readonly IReadOnlySet<string> KnownKeys = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "overview.section.activity", "overview.section.doctor", "overview.section.configuration", "overview.section.observability",
+    };
+
     private static readonly IReadOnlyDictionary<string, bool> NoEntries = new Dictionary<string, bool>(0, StringComparer.Ordinal);
 
     private readonly IReadOnlyDictionary<string, bool> _expanded = NoEntries;
@@ -80,8 +86,11 @@ internal sealed record DisclosureSettings
             return NoEntries;
         }
 
+        // The app's own keys first, so a hand-edited file full of other keys cannot push a real section out of the cap.
         var cleaned = new Dictionary<string, bool>(StringComparer.Ordinal);
-        foreach (var (rawKey, open) in entries.OrderBy(static pair => pair.Key, StringComparer.Ordinal))
+        foreach (var (rawKey, open) in entries
+                     .OrderBy(static pair => KnownKeys.Contains(pair.Key?.Trim() ?? string.Empty) ? 0 : 1)
+                     .ThenBy(static pair => pair.Key, StringComparer.Ordinal))
         {
             var key = rawKey?.Trim() ?? string.Empty;
             if (key.Length == 0 || key.Length > MaxKeyLength || cleaned.Count >= MaxEntries)

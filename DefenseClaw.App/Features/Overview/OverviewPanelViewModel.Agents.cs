@@ -78,6 +78,7 @@ public sealed partial class OverviewPanelViewModel
                 cancellationToken).ConfigureAwait(true);
             _openClawDetected = openClawFound;
             SetDetectedConnectors(detected);
+            _agentsReadFailed = false;
             SetAgents(agents, agents.IsEmpty ? "No AI usage detected yet. Try: defenseclaw agent discovery scan" : string.Empty);
 
             // The text this card was just built from also says when each component was first seen: handed to the sidebar's AI Discovery badge
@@ -92,6 +93,7 @@ public sealed partial class OverviewPanelViewModel
         {
             _openClawDetected = false;
             SetDetectedConnectors(Array.Empty<string>());
+            _agentsReadFailed = true;
             SetAgents(DiscoveredAgents.None, $"ai_discovery_state.json could not be read: {ex.Message}");
         }
     }

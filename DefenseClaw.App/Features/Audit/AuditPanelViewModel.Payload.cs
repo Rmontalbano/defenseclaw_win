@@ -30,6 +30,9 @@ public sealed partial class AuditPanelViewModel
     /// <summary>The most recent payload read (a finished one once it has settled); tests await it.</summary>
     internal Task LastPayloadLoad { get; private set; } = Task.CompletedTask;
 
+    /// <summary>Test seam: the selected row's <c>payload_json</c> read; null reads it through the active audit reader.</summary>
+    internal Func<AuditRow, CancellationToken, Task<AuditPayloadRead>>? PayloadRead { get; set; }
+
     private void StartPayload(AuditRow? row)
     {
         var previous = _payloadLoad;
@@ -62,7 +65,7 @@ public sealed partial class AuditPanelViewModel
     {
         try
         {
-            var read = await reader.ReadPayloadJsonAsync(row.SourceEvent, source.Token);
+            var read = await (PayloadRead is { } seam ? seam(row, source.Token) : reader.ReadPayloadJsonAsync(row.SourceEvent, source.Token));
             if (!ReferenceEquals(_payloadLoad, source) || !read.HasValue)
             {
                 return;
@@ -81,10 +84,14 @@ public sealed partial class AuditPanelViewModel
             // Another row was selected: that one owns the box now.
         }
 #pragma warning disable CA1031 // The inspector's extras must never break the inspector.
-        catch (Exception ex) when (ex is SqliteException or IOException or InvalidOperationException && ReferenceEquals(_payloadLoad, source))
+        catch (Exception ex) when (ex is SqliteException or IOException or InvalidOperationException)
         {
-            PayloadColumn = PayloadColumnName;
-            PayloadText = "(payload_json could not be read)";
+            // A load another row has superseded fails quietly too: nothing awaits it, so an escaping exception would only be unobserved.
+            if (ReferenceEquals(_payloadLoad, source))
+            {
+                PayloadColumn = PayloadColumnName;
+                PayloadText = "(payload_json could not be read)";
+            }
         }
 #pragma warning restore CA1031
     }

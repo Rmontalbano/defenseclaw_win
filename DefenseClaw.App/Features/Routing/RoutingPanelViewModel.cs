@@ -84,7 +84,7 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
         (_usageState, _usageText) = UsageLineBeforeRead();
     }
 
-    public override string Title => "Routing";
+    public override string Title => "Model Routing";
 
     public override string Description => "Model routing as the runtime reports it. Read only.";
 
@@ -281,6 +281,7 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
         {
             _readStamp = MonotonicStamp.Never;
             Show(null, string.Empty, null, UsageRead.NotRead(this));
+            SettleUsageAfterFailedRead();
         }
         finally
         {

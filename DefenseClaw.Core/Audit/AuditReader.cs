@@ -1837,13 +1837,16 @@ public sealed class AuditReader
         };
     }
 
-    /// <summary>Whether <c>audit_events</c> has a <c>payload_json</c> column (a schema before the v8 tables has none): one pragma, no row read.</summary>
+    /// <summary>
+    /// Whether <c>audit_events</c> has a <c>payload_json</c> column (a schema before the v8 tables has none) and the two the read rule also names,
+    /// <c>event_name</c> and <c>structured_json</c>: one pragma, no row read.
+    /// </summary>
     private static async Task<bool> HasPayloadJsonAsync(SqliteConnection connection, CancellationToken cancellationToken)
     {
         await using var probe = connection.CreateCommand();
-        probe.CommandText = "SELECT COUNT(*) FROM pragma_table_info('audit_events') WHERE name = 'payload_json'";
+        probe.CommandText = "SELECT COUNT(DISTINCT name) FROM pragma_table_info('audit_events') WHERE name IN ('payload_json', 'event_name', 'structured_json')";
         var result = await probe.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        return result is not (null or DBNull) && Convert.ToInt64(result, CultureInfo.InvariantCulture) > 0;
+        return result is not (null or DBNull) && Convert.ToInt64(result, CultureInfo.InvariantCulture) == 3;
     }
 
     private static string? Nullable(SqliteDataReader reader, int ordinal) =>

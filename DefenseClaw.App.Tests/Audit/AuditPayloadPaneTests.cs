@@ -124,6 +124,26 @@ public sealed class AuditPayloadPaneTests : IDisposable
     }
 
     [Fact]
+    public async Task A_read_that_fails_after_another_row_was_selected_ends_quietly_and_leaves_the_new_rows_box()
+    {
+        var panel = await PanelAsync(("first", "finding.observed", null, NativePayload), ("second", "finding.observed", null, NativePayload));
+        var slow = new TaskCompletionSource<DefenseClaw.Core.Audit.AuditPayloadRead>(TaskCreationOptions.RunContinuationsAsynchronously);
+        panel.PayloadRead = (row, _) => row.Id == "first" ? slow.Task : Task.FromResult(new DefenseClaw.Core.Audit.AuditPayloadRead("{\"k\":\"second\"}", null));
+
+        panel.SelectedRow = panel.Rows.Single(r => r.Id == "first");
+        var first = panel.LastPayloadLoad;
+        await SelectAsync(panel, "second");
+        Assert.Contains("second", panel.PayloadText, StringComparison.Ordinal);
+
+        // The superseded read fails with a database error (not a cancellation): nothing escapes, and the box is still the second row's.
+        slow.SetException(new SqliteException("synthetic disk I/O error", 10));
+        await first;
+        Assert.True(first.IsCompletedSuccessfully);
+        Assert.Contains("second", panel.PayloadText, StringComparison.Ordinal);
+        Assert.Equal("payload_json", panel.PayloadColumn);
+    }
+
+    [Fact]
     public async Task An_oversized_payload_json_says_so_where_the_json_would_be()
     {
         var big = "{\"pad\":\"" + new string('x', (int)DefenseClaw.Core.Audit.AuditReader.PayloadJsonLimitBytes + 10) + "\"}";

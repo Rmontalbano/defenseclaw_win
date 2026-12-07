@@ -225,7 +225,7 @@ public sealed class MutationRow
             ? string.Empty
             : item.StructuredJson.Length == 0 && MutationDiffBuilder.OversizedIn(item, "structured_json", "payload_json") is { } recorded
                 ? recorded.Placeholder(BoxColumns)
-                : MutationDiffBuilder.Pretty(item.StructuredJson);
+                : DefenseClaw.Core.Logs.DisplayRedaction.KeepingPlaceholders(MutationDiffBuilder.Pretty(item.StructuredJson)); // shown masked, as the Audit inspector shows it
     }
 
     // The code boxes scroll sideways instead of wrapping, so the placeholder for a value the reader did not load is broken into lines that

@@ -104,6 +104,33 @@ public sealed class AuditPayloadReadRuleTests : IDisposable
     }
 
     [Fact]
+    public async Task A_table_with_payload_json_but_not_the_rules_other_columns_reads_as_nothing_instead_of_failing()
+    {
+        // The runtime adds event_name and payload_json in one migration (1.0.11 internal/audit/store.go, "observability v8"), so this shape is only a
+        // hand-made or damaged file; the read rule also needs structured_json and event_name, and the probe now checks all three.
+        var directory = Directory.CreateTempSubdirectory("dc-payload-probe-");
+        var path = Path.Combine(directory.FullName, "audit.db");
+        try
+        {
+            using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = "CREATE TABLE audit_events (id TEXT, timestamp TEXT, action TEXT, payload_json TEXT); INSERT INTO audit_events VALUES ('p', 'x', 'scan-finding', '{}');";
+                _ = command.ExecuteNonQuery();
+            }
+
+            var row = new AuditEvent { Id = "p", Timestamp = DateTimeOffset.UnixEpoch, RawTimestamp = Ts, Action = "scan-finding", EventName = "finding.observed" };
+            Assert.False((await new AuditReader(path).ReadPayloadJsonAsync(row)).HasValue);
+        }
+        finally
+        {
+            SqlitePools.Release(directory.FullName);
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task An_oversized_payload_json_comes_back_as_its_size()
     {
         Row("big", "finding.observed", structured: null, payload: "{\"pad\":\"" + new string('x', (int)AuditReader.PayloadJsonLimitBytes + 10) + "\"}");

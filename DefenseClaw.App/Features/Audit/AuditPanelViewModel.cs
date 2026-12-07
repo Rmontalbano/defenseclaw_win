@@ -1250,38 +1250,7 @@ public sealed partial class AuditRow
     /// The text with credentials masked as the Logs panel masks them, and no shorter than it was (the limit is the text's own length). The runtime's own
     /// <c>&lt;redacted len= sha=&gt;</c> placeholders are already masked and are kept as they are, so the inspector can still read their length and digest.
     /// </summary>
-    private static string Masked(string? text)
-    {
-        if (string.IsNullOrEmpty(text))
-        {
-            return string.Empty;
-        }
-
-        // Each stretch between two placeholders is masked on its own, so a placeholder is never read as the value of the name before it.
-        try
-        {
-            var shown = new System.Text.StringBuilder(text.Length);
-            var at = 0;
-            foreach (System.Text.RegularExpressions.Match match in RuntimePlaceholder().Matches(text))
-            {
-                shown.Append(MaskedStretch(text[at..match.Index])).Append(match.Value);
-                at = match.Index + match.Length;
-            }
-
-            return shown.Append(MaskedStretch(text[at..])).ToString();
-        }
-        catch (System.Text.RegularExpressions.RegexMatchTimeoutException)
-        {
-            // Text that stalls the placeholder scan is masked as a whole, placeholders and all: showing none of it is the safe answer.
-            return MaskedStretch(text);
-        }
-
-        static string MaskedStretch(string stretch) =>
-            stretch.Length == 0 ? stretch : DisplayRedaction.Text(stretch, Math.Max(stretch.Length, DisplayRedaction.DefaultLimit));
-    }
-
-    [System.Text.RegularExpressions.GeneratedRegex(@"<redacted(?: [^<>\s=]+=[^<>\s]*)*>", System.Text.RegularExpressions.RegexOptions.CultureInvariant, 250)]
-    private static partial System.Text.RegularExpressions.Regex RuntimePlaceholder();
+    private static string Masked(string? text) => DisplayRedaction.KeepingPlaceholders(text);
 
     private static string PrettyJson(string? raw)
     {

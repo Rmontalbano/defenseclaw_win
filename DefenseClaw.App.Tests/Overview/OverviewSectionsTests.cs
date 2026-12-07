@@ -347,7 +347,10 @@ public sealed class OverviewSectionsTests
         {
             var vm = scene.ViewModel;
             Assert.False(vm.HealthSection.IsExpanded);
-            Assert.Equal(vm.DoctorChecks.Count + 1, vm.HealthSection.WarningCount);
+            // The FAIL and WARN tiles (not the capped list) plus the stale result.
+            var tiles = vm.DoctorTiles.Where(t => t.Label is "FAIL" or "WARN").Sum(t => int.Parse(t.Value, System.Globalization.NumberStyles.AllowThousands, System.Globalization.CultureInfo.CurrentCulture));
+            Assert.Equal(tiles + 1, vm.HealthSection.WarningCount);
+            Assert.True(vm.HealthSection.WarningCount >= 2);
             Assert.True(vm.DoctorIsStale);
             Assert.Equal($"{vm.HealthSection.WarningCount} warnings", vm.HealthSection.WarningText);
 
@@ -372,6 +375,10 @@ public sealed class OverviewSectionsTests
         UiThread.Run(() =>
         {
             var vm = scene.ViewModel;
+
+            // The owner's CLI answers status --json (this test host has none, so a failed read would count): one connector, fail mode as configured.
+            vm.ApplyStatus(DefenseClawStatusReader.Parse(
+                """{"environment":"windows","deployment_mode":"","connectors":[{"name":"claudecode","friendly":"Claude Code","mode":"observe","fail_mode":{"effective":"open","provenance":"config","configured":"open","desired":"open","runtime":"open","current":true,"drift":[]},"enabled":true,"source":"manual"}],"application_protection":{"enabled":false,"health_state":"disabled"}}"""));
             Assert.All(vm.Sections, s => Assert.Equal(0, s.WarningCount));
             Assert.All(vm.Sections, s => Assert.Equal(s.Title, AutomationProperties.GetName(scene.Toggle(s))));
             foreach (var section in vm.Sections)

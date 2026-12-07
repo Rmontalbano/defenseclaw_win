@@ -23,6 +23,15 @@ public sealed class DisplayRedactionTests
     public void Credential_assignments_are_masked(string input, string expected) =>
         Assert.Equal(expected, DisplayRedaction.Text(input));
 
+    [Fact]
+    public void Keeping_placeholders_masks_around_the_runtimes_own_placeholders_and_never_cuts()
+    {
+        Assert.Equal("token=<redacted len=5 sha=ab12> password=[redacted]", DisplayRedaction.KeepingPlaceholders("token=<redacted len=5 sha=ab12> password=hunter2"));
+        var longText = new string('a', DisplayRedaction.DefaultLimit * 2);
+        Assert.Equal(longText, DisplayRedaction.KeepingPlaceholders(longText));
+        Assert.Equal(string.Empty, DisplayRedaction.KeepingPlaceholders(null));
+    }
+
     [Theory]
     [InlineData("{\"token\":\"abc\",\"n\":1}", "{\"token\":\"[redacted]\",\"n\":1}")]
     [InlineData("{\"api_key\": \"sk-1\\\"2\", \"ok\": true}", "{\"api_key\": \"[redacted]\", \"ok\": true}")]

@@ -524,6 +524,8 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
             DoctorStateKey = "Neutral";
             DoctorHasProblems = false;
             DoctorProblemsNote = string.Empty;
+            _doctorFailedCount = 0;
+            _doctorWarnedCount = 0;
             SyncTiles(DoctorTiles, Array.Empty<CountTile>());
             SyncByEquality(DoctorChecks, Array.Empty<DoctorCheckRow>(), static row => row.Label);
             return;
@@ -539,6 +541,8 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
         var failed = Math.Max(snapshot.Failed - staleFailures, 0);
         var warned = Math.Max(snapshot.Warned - staleWarnings, 0);
         var staleCount = staleFailures + staleWarnings;
+        _doctorFailedCount = failed;
+        _doctorWarnedCount = warned;
 
         DoctorHasData = true;
         DoctorIsEmpty = false;
@@ -1352,7 +1356,7 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
 #pragma warning disable CA1031 // A locked or half-written DB must degrade the tile, not the panel.
         catch (Exception ex) when (ex is SqliteException or IOException or InvalidOperationException)
         {
-            AuditSummary = "Audit counts unavailable";
+            AuditSummary = AuditCountsUnavailable;
             AuditNote = ex.Message;
             SyncTiles(SeverityTiles, Array.Empty<CountTile>());
         }

@@ -30,6 +30,15 @@ public sealed partial class OverviewPanelViewModel
     private OverviewSection? _observabilitySection;
     private bool _sectionsWired;
 
+    /// <summary>The Activity card's summary when the audit counts could not be read.</summary>
+    internal const string AuditCountsUnavailable = "Audit counts unavailable";
+
+    // What the doctor tiles count (failed and warned, less results live health contradicts), and whether the agents read failed: set by the
+    // code that draws them, read by the section counts.
+    private int _doctorFailedCount;
+    private int _doctorWarnedCount;
+    private bool _agentsReadFailed;
+
     /// <summary>Activity: last 24 h. Open until the operator closes it.</summary>
     public OverviewSection ActivitySection => _activitySection ??= NewSection(ActivitySectionKey, "Activity", expanded: true);
 
@@ -88,19 +97,26 @@ public sealed partial class OverviewPanelViewModel
     /// <summary>The warnings each section's content draws now. Cheap: a few dozen rows at most.</summary>
     internal void RecountSectionWarnings()
     {
-        if (_healthSection is null || _configurationSection is null || _observabilitySection is null)
+        if (_activitySection is null || _healthSection is null || _configurationSection is null || _observabilitySection is null)
         {
             return;
         }
 
+        // A read that failed is a warning too; an explanatory note ("No AI usage detected yet", "and 3 more") is not.
+        _activitySection.WarningCount = string.Equals(AuditSummary, AuditCountsUnavailable, StringComparison.Ordinal) ? 1 : 0;
+
+        // Every failed and warned check, as the tiles count them: the list below them stops at MaxDoctorProblemsShown.
         _healthSection.WarningCount =
-            DoctorChecks.Count +
+            _doctorFailedCount + _doctorWarnedCount +
             (DoctorIsStale ? 1 : 0) +
             (DoctorHasReadError ? 1 : 0) +
+            (_agentsReadFailed && AgentsNote.Length > 0 ? 1 : 0) +
             BomCoverageRows.Count(static r => IsWarning(r.NoteKey));
 
         // All the settings, not only the four on screen before "Show more".
         _configurationSection.WarningCount =
+            (_statusProblem is { Length: > 0 } ? 1 : 0) +
+            (EffectivePolicyState == EffectivePolicyCardState.Error ? 1 : 0) +
             _allConfigurationRows.Count(static r => IsWarning(r.ToneKey)) +
             EffectivePolicyRows.Count(static r => IsWarning(r.ToneKey)) +
             AdmissionOverrideRows.Count(static r => IsWarning(r.ToneKey)) +

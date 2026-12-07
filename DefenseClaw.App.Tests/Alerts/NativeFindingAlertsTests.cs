@@ -71,6 +71,30 @@ public sealed class NativeFindingAlertsTests
         }
     }
 
+    private const string Leaky =
+        """{"defenseclaw.finding.title":"Found password=hunter2-synthetic in a file","defenseclaw.finding.target_ref":"https://user:pa55-synthetic@example.test/x","defenseclaw.guardrail.evidence_summary":"token=abc-synthetic-1 near <redacted len=12 sha=ab12cd34>","defenseclaw.scan.scanner":"skill-scanner"}""";
+
+    [Theory]
+    [InlineData("payload")]
+    [InlineData("structured")]
+    public void Runtime_text_from_either_column_is_shown_masked_with_runtime_placeholders_kept(string column)
+    {
+        var item = AlertItem.FromAudit(column == "payload"
+            ? Finding("finding.observed", structured: null, payload: Leaky)
+            : Finding("finding.observed", structured: Leaky, payload: null));
+
+        foreach (var shown in new[] { item.Headline, item.TargetRef, item.Evidence, item.StructuredText }.Concat(item.Fields.Select(f => f.Value)))
+        {
+            Assert.DoesNotContain("hunter2-synthetic", shown, StringComparison.Ordinal);
+            Assert.DoesNotContain("pa55-synthetic", shown, StringComparison.Ordinal);
+            Assert.DoesNotContain("abc-synthetic-1", shown, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("[redacted]", item.Headline, StringComparison.Ordinal);
+        Assert.Contains("<redacted len=12 sha=ab12cd34>", item.Evidence, StringComparison.Ordinal);
+        Assert.Equal("skill-scanner", item.Scanner);
+    }
+
     [Fact]
     public void An_oversized_payload_json_says_why_the_attributes_are_missing()
     {

@@ -501,6 +501,57 @@ public sealed class RoutingPanelTests : IDisposable
     }
 
     [Fact]
+    public async Task A_refusal_of_any_grouping_reads_as_not_permitted_without_naming_administrators()
+    {
+        // 1.0.11 internal/modelusage/store.go: an unidentified caller is refused every rollup, not only User and Group.
+        var services = await ServicesAsync("1.0.11", Hook + TokenomicsOn);
+        var seam = new Seam { Usage = () => GatewayResult<JsonDocument>.Unauthorized("forbidden", 403) };
+        var vm = Panel(services, seam);
+        await vm.ReadAsync(CancellationToken.None);
+
+        Assert.Equal(ModelUsageGrouping.Model, vm.SelectedGrouping);
+        Assert.Equal(RoutingUsageState.NotPermitted, vm.UsageState);
+        Assert.Equal("The gateway did not permit this read.", vm.UsageText);
+        Assert.DoesNotContain("administrator", vm.UsageText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task A_page_read_that_stops_before_its_usage_read_leaves_the_usage_alone()
+    {
+        var services = await ServicesAsync("1.0.11", Hook + TokenomicsOn);
+        var seam = new Seam { Status = new(1, string.Empty, "synthetic failure"), Usage = () => Body(UsageBody) };
+        var vm = Panel(services, seam);
+
+        // The status read fails and the usage read works: rows are shown, and the page has no status.
+        await vm.ReadAsync(CancellationToken.None);
+        Assert.Equal(RoutingUsageState.Shown, vm.UsageState);
+        var shownText = vm.UsageText;
+        var calls = seam.UsageCalls;
+
+        // The next page read stops at the status read: no usage read was made, so nothing about usage may say it failed.
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await vm.ReadAsync(cancelled.Token);
+        Assert.Equal(calls, seam.UsageCalls);
+        Assert.Equal(RoutingUsageState.Shown, vm.UsageState);
+        Assert.Equal(shownText, vm.UsageText);
+        Assert.DoesNotContain("could not be read", vm.UsageText, StringComparison.Ordinal);
+
+        // And a choice read still running keeps its Loading state.
+        var pending = new TaskCompletionSource<GatewayResult<JsonDocument>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.UsageFetch = (_, _, _) => pending.Task;
+        vm.SelectedGrouping = ModelUsageGrouping.Connector;
+        Assert.Equal(RoutingUsageState.Loading, vm.UsageState);
+        await vm.ReadAsync(cancelled.Token);
+        Assert.Equal(RoutingUsageState.Loading, vm.UsageState);
+        Assert.Equal(RoutingPanelViewModel.UsageReadingText, vm.UsageText);
+
+        pending.SetResult(Body(ConnectorBody));
+        await vm.LastUsageRead;
+        Assert.Equal(RoutingUsageState.Shown, vm.UsageState);
+    }
+
+    [Fact]
     public async Task A_new_choice_shows_loading_at_once_with_the_old_rows_gone()
     {
         var services = await ServicesAsync("1.0.11", Hook + TokenomicsOn);
@@ -701,6 +752,8 @@ public sealed class RoutingPanelTests : IDisposable
 
         // The sidebar title and group are the Mac's (v1.1.40, CUST-383): "Model Routing" in System. The id stays "routing".
         Assert.Equal("Model Routing", panel.Title);
+        Assert.Equal(panel.Title, new RoutingPanelViewModel(services).Title); // the page header says what the sidebar says; the tab stays "Routing"
+        Assert.Equal("Routing", RoutingPanelViewModel.RoutingTab);
         Assert.Equal("System", panel.Group);
         Assert.Equal(RuntimeCapability.RoutingCli, panel.Requires);
         Assert.Equal(typeof(RoutingPanel), panel.ViewType);

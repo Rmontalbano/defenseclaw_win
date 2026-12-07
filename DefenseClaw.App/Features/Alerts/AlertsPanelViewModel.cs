@@ -2272,6 +2272,9 @@ public sealed partial class AlertItem : ObservableObject
         var structuredOver = row.Oversized.FirstOrDefault(o => string.Equals(o.Column, fieldsColumn, StringComparison.Ordinal));
         string? Field(string key) => structured.TryGetValue(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
+        // Runtime text from either column is shown through display redaction, as the Audit inspector shows it; the row in the database is untouched.
+        static string Masked(string? text) => DefenseClaw.Core.Logs.DisplayRedaction.KeepingPlaceholders(text);
+
         return new AlertItem(row.Id, row.Timestamp)
         {
             HasAuditId = HasUsableId(row.Id),
@@ -2282,10 +2285,10 @@ public sealed partial class AlertItem : ObservableObject
             RunId = row.RunId ?? string.Empty,
 
             // A finding whose attributes were left in the database has no title to show: the row says why instead of looking blank.
-            Headline = Field(GatewayAlert.Keys.Title) ?? row.Details ?? (notice.Length > 0 ? notice : row.Action),
+            Headline = Masked(Field(GatewayAlert.Keys.Title) ?? row.Details ?? (notice.Length > 0 ? notice : row.Action)),
             Action = row.Action,
-            TargetRef = Field(GatewayAlert.Keys.TargetRef) ?? row.Target ?? string.Empty,
-            Evidence = Field(GatewayAlert.Keys.EvidenceSummary) ?? string.Empty,
+            TargetRef = Masked(Field(GatewayAlert.Keys.TargetRef) ?? row.Target ?? string.Empty),
+            Evidence = Masked(Field(GatewayAlert.Keys.EvidenceSummary) ?? string.Empty),
             Scanner = Field(GatewayAlert.Keys.Scanner) ?? string.Empty,
             Source = row.Actor ?? row.Source ?? string.Empty,
             Connector = row.Connector,
@@ -2296,9 +2299,9 @@ public sealed partial class AlertItem : ObservableObject
             Tags = string.Empty,
             ConfidenceText = string.Empty,
             StructuredText = structuredOver is null
-                ? Pretty(structured)
+                ? Masked(Pretty(structured))
                 : $"{structuredOver.Reason.TrimEnd('.')}. Left in the database and not shown here.",
-            Fields = WithNotice(ToFields(structured), notice),
+            Fields = WithNotice(ToFields(structured).Select(static f => f with { Value = Masked(f.Value) }).ToList(), notice),
             HookStructured = structured,
             OversizedNotice = notice,
         }.WithProtectedFile();

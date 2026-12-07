@@ -35,6 +35,21 @@ public sealed class MutationPayloadTests
         Assert.StartsWith("(not shown: payload_json is", row.RecordedText, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("payload_json")]
+    [InlineData("structured_json")]
+    public void The_recorded_detail_is_shown_masked_with_runtime_placeholders_kept(string column)
+    {
+        var item = Audit("{\"defenseclaw.admin.operation\":\"update\",\"note\":\"set password=hunter2-synthetic\",\"api_key\":\"sk-synthetic-value\",\"old\":\"<redacted len=8 sha=00ff>\"}") with { RecordedColumn = column };
+        var row = new MutationRow(item);
+
+        Assert.DoesNotContain("hunter2-synthetic", row.RecordedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("sk-synthetic-value", row.RecordedText, StringComparison.Ordinal);
+        Assert.Contains("<redacted len=8 sha=00ff>", row.RecordedText, StringComparison.Ordinal);
+        Assert.Contains("\"defenseclaw.admin.operation\": \"update\"", row.RecordedText, StringComparison.Ordinal);
+        Assert.Contains("sk-synthetic-value", item.StructuredJson, StringComparison.Ordinal); // what was read is untouched
+    }
+
     [Fact]
     public void A_row_with_no_record_is_still_none()
     {

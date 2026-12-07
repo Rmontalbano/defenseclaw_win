@@ -66,8 +66,11 @@ public sealed partial class RoutingPanelViewModel
     /// <summary>The Prices tab's key.</summary>
     public const string PricesTab = "Prices";
 
-    /// <summary>The usage line when the gateway refused the grouping.</summary>
-    public const string UsageNotPermittedText = "Not permitted. The gateway shows this grouping to administrators only.";
+    /// <summary>
+    /// The usage line when the gateway refused the read (HTTP 403). Neutral on purpose: the gateway refuses User and Group to a non-administrator, and
+    /// every grouping to a caller it cannot identify (upstream <c>internal/modelusage/store.go</c> at 1.0.11).
+    /// </summary>
+    public const string UsageNotPermittedText = "The gateway did not permit this read.";
 
     /// <summary>The usage line when the gateway does not know the grouping.</summary>
     public const string UsageNotSupportedText = "This runtime does not offer this grouping.";
@@ -231,7 +234,21 @@ public sealed partial class RoutingPanelViewModel
     /// <summary>One usage read: what it got, whether one was wanted, and whether it is still the latest. Built on the panel's thread.</summary>
     private readonly record struct UsageRead(ModelUsageReport? Report, bool Wanted, bool Current, ModelUsagePeriod Period, ModelUsageGrouping Grouping)
     {
-        public static UsageRead NotRead(RoutingPanelViewModel panel) => new(null, panel.UsageWanted(), true, panel.SelectedPeriod, panel.SelectedGrouping);
+        /// <summary>
+        /// No usage read was made (the page's read stopped before it). Not current, so the usage on screen - rows, their time, or a choice read still
+        /// loading - is left as it is: nothing failed there.
+        /// </summary>
+        public static UsageRead NotRead(RoutingPanelViewModel panel) => new(null, panel.UsageWanted(), false, panel.SelectedPeriod, panel.SelectedGrouping);
+    }
+
+    /// <summary>After a page read that failed before its usage read: a usage line still saying "Reading usage." with no read running says it could not be read.</summary>
+    private void SettleUsageAfterFailedRead()
+    {
+        if (!IsUsageReading && UsageState == RoutingUsageState.Loading)
+        {
+            SetUsage(RoutingUsageState.Unavailable, UsageUnreadableText);
+            NotifyUsage();
+        }
     }
 
     /// <summary>
