@@ -690,15 +690,17 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
 
-                            <ctl:DcCardHeader Margin="0,14,0,4" Symbol="Code24" Section="Observe" Content="structured_json" />
+                            <!-- structured_json, or payload_json for a native 1.0.4+ row: the runtime's read rule, loaded for the selected row only. -->
+                            <ctl:DcCardHeader Margin="0,14,0,4" Symbol="Code24" Section="Observe"
+                                              Content="{Binding DataContext.PayloadColumn, RelativeSource={RelativeSource AncestorType={x:Type panels:AuditPanel}}}" />
                             <Border Style="{StaticResource DcCodeBlock}">
                                 <ScrollViewer MaxHeight="420"
                                               VerticalScrollBarVisibility="Auto"
                                               HorizontalScrollBarVisibility="Auto">
                                     <TextBox Style="{StaticResource DcMonoTextBox}"
                                              TextWrapping="NoWrap"
-                                             AutomationProperties.Name="structured_json"
-                                             Text="{Binding StructuredJson, Mode=OneWay}" />
+                                             AutomationProperties.Name="{Binding DataContext.PayloadColumn, RelativeSource={RelativeSource AncestorType={x:Type panels:AuditPanel}}}"
+                                             Text="{Binding DataContext.PayloadText, Mode=OneWay, RelativeSource={RelativeSource AncestorType={x:Type panels:AuditPanel}}}" />
                                 </ScrollViewer>
                             </Border>
                         </StackPanel>

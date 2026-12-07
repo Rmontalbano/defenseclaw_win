@@ -567,6 +567,61 @@ public sealed class AuditReader
     }
 
     /// <summary>
+    /// The <c>payload_json</c> of one row the read rule takes its fields from there (<see cref="AuditEvent.ReadsPayloadJson"/>): what the Audit inspector
+    /// shows for the selected row of a page that was read without the column. One rowid seek (an id lookup when the row was read without its rowid); the
+    /// rule is checked again in the statement, so a row that turns out to hold <c>structured_json</c> or to be a <c>legacy.audit.*</c> row reads as
+    /// nothing. Loads at most <see cref="PayloadJsonLimitBytes"/>; a bigger value comes back as its size. Null text and no oversize when there is
+    /// nothing to show (no such row, a table without the column, a row the rule does not read from <c>payload_json</c>, an empty value).
+    /// </summary>
+    public Task<AuditPayloadRead> ReadPayloadJsonAsync(AuditEvent row, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return ReaderOffload.Run(() => ReadPayloadJsonCoreAsync(row, cancellationToken), cancellationToken);
+    }
+
+    /// <summary>The read rule (upstream <c>StructuredJSONReadSQL</c>) for <c>payload_json</c>: the value when <c>structured_json</c> is empty and the row is a native one.</summary>
+    private const string RulePayloadJson =
+        "(CASE WHEN NULLIF(e.structured_json, '') IS NULL AND e.event_name IS NOT NULL AND e.event_name NOT LIKE 'legacy.audit.%' THEN e.payload_json END)";
+
+    private async Task<AuditPayloadRead> ReadPayloadJsonCoreAsync(AuditEvent row, CancellationToken cancellationToken)
+    {
+        if (!row.ReadsPayloadJson || !Exists)
+        {
+            return AuditPayloadRead.None;
+        }
+
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        using var interrupt = ReaderOffload.InterruptOnCancel(connection, cancellationToken);
+        if (!await HasPayloadJsonAsync(connection, cancellationToken).ConfigureAwait(false))
+        {
+            return AuditPayloadRead.None;
+        }
+
+        await using var command = connection.CreateCommand();
+        var where = row.RowId > 0 ? "e.rowid = $rid AND COALESCE(e.id, '') = $id" : "e.id = $id";
+        // nosemgrep: csharp-sqli -- constant: fixed text, the rule above and the reader's own numeric limit; the rowid and id are bound
+        command.CommandText =
+            $"SELECT {PayloadCap.Within(RulePayloadJson, PayloadJsonLimitBytes)}, {PayloadCap.SizeWhenOver(RulePayloadJson, PayloadJsonLimitBytes)} "
+            + $"FROM audit_events e WHERE {where} LIMIT 1";
+        command.Parameters.AddWithValue("$id", row.Id);
+        if (row.RowId > 0)
+        {
+            command.Parameters.AddWithValue("$rid", row.RowId);
+        }
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return AuditPayloadRead.None;
+        }
+
+        return new AuditPayloadRead(
+            Nullable(reader, 0),
+            reader.IsDBNull(1) ? null : new OversizedValue("payload_json", reader.GetInt64(1), PayloadJsonLimitBytes));
+    }
+
+    /// <summary>
     /// How many ids one <see cref="GetByIdsAsync"/> statement carries; the rest go in further statements on the same
     /// connection. Far below SQLite's bound-parameter limit (32,766 since 3.32), so an older build is safe too.
     /// </summary>
@@ -577,13 +632,20 @@ public sealed class AuditReader
     /// queue's ids (<see cref="AlertQueueReader"/>, which reads none of the heavy columns) into rows a panel can show in full.
     /// Read-only, off the caller's thread, stoppable, like every other call here.
     /// </summary>
-    public Task<IReadOnlyList<AuditEvent>> GetByIdsAsync(IReadOnlyCollection<string> ids, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<AuditEvent>> GetByIdsAsync(IReadOnlyCollection<string> ids, CancellationToken cancellationToken = default) =>
+        GetByIdsAsync(ids, includePayload: false, cancellationToken);
+
+    /// <summary>
+    /// <see cref="GetByIdsAsync(IReadOnlyCollection{string}, CancellationToken)"/> that, with <paramref name="includePayload"/>, also loads <c>payload_json</c>
+    /// (up to <see cref="PayloadJsonLimitBytes"/>, where the table has the column), as <see cref="AuditQuery.IncludePayload"/> does for a page.
+    /// </summary>
+    public Task<IReadOnlyList<AuditEvent>> GetByIdsAsync(IReadOnlyCollection<string> ids, bool includePayload, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(ids);
-        return ReaderOffload.Run(() => GetByIdsCoreAsync(ids, cancellationToken), cancellationToken);
+        return ReaderOffload.Run(() => GetByIdsCoreAsync(ids, includePayload, cancellationToken), cancellationToken);
     }
 
-    private async Task<IReadOnlyList<AuditEvent>> GetByIdsCoreAsync(IReadOnlyCollection<string> ids, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<AuditEvent>> GetByIdsCoreAsync(IReadOnlyCollection<string> ids, bool includePayload, CancellationToken cancellationToken)
     {
         var wanted = ids.Where(static id => !string.IsNullOrEmpty(id)).Distinct(StringComparer.Ordinal).ToArray();
         var found = new List<AuditEvent>(wanted.Length);
@@ -595,6 +657,7 @@ public sealed class AuditReader
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         using var interrupt = ReaderOffload.InterruptOnCancel(connection, cancellationToken);
+        var payloadColumns = includePayload && await HasPayloadJsonAsync(connection, cancellationToken).ConfigureAwait(false) ? PayloadJsonColumns : string.Empty;
 
         for (var offset = 0; offset < wanted.Length; offset += IdBatchSize)
         {
@@ -612,7 +675,7 @@ public sealed class AuditReader
 
             command.CommandText =
                 // nosemgrep: csharp-sqli -- allow-list: SelectList (literals and the reader's numeric payload limit) and the $p0..$pN placeholders built just above from the loop index; the ids are bound parameters
-                $"SELECT {SelectList(_payloadLimit, SortKey)} FROM audit_events e WHERE e.id IN ({string.Join(',', names)})";
+                $"SELECT {SelectList(_payloadLimit, SortKey)}{payloadColumns} FROM audit_events e WHERE e.id IN ({string.Join(',', names)})";
 
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))

@@ -58,7 +58,7 @@ public static class MutationDiffBuilder
         ArgumentNullException.ThrowIfNull(item);
         return item.HasBeforeAfter || WasOversized(item, "before_json", "after_json") ? MutationDiffMode.BeforeAfter
             : item.HasDiff || WasOversized(item, "diff_json") ? MutationDiffMode.Unified
-            : item.StructuredJson.Length > 0 || WasOversized(item, "structured_json") ? MutationDiffMode.Recorded
+            : item.StructuredJson.Length > 0 || WasOversized(item, "structured_json", "payload_json") ? MutationDiffMode.Recorded
             : MutationDiffMode.None;
     }
 
@@ -223,7 +223,7 @@ public sealed class MutationRow
                 : MutationDiffBuilder.Unified(item.DiffJson);
         RecordedText = Mode != MutationDiffMode.Recorded
             ? string.Empty
-            : item.StructuredJson.Length == 0 && MutationDiffBuilder.OversizedIn(item, "structured_json") is { } recorded
+            : item.StructuredJson.Length == 0 && MutationDiffBuilder.OversizedIn(item, "structured_json", "payload_json") is { } recorded
                 ? recorded.Placeholder(BoxColumns)
                 : MutationDiffBuilder.Pretty(item.StructuredJson);
     }

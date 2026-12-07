@@ -329,6 +329,7 @@ public class RuntimeDetectorTests
 public class RuntimeDetectorLiveTests
 {
     [LiveFact]
+    [Trait("Category", "Live")]
     public async Task The_installed_cli_is_identified_and_its_capabilities_match_its_version()
     {
         var paths = new DefenseClaw.Core.Paths.DefenseClawPaths();

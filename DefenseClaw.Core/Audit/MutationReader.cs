@@ -69,6 +69,12 @@ public sealed record MutationItem(
     /// </summary>
     public IReadOnlyList<OversizedValue> Oversized { get; init; } = Array.Empty<OversizedValue>();
 
+    /// <summary>
+    /// <c>payload_json</c> when <see cref="StructuredJson"/> came from that column: a native audit row of runtime 1.0.4 and later, whose record the runtime
+    /// keeps there (its read rule, upstream <c>StructuredJSONReadSQL</c>). Empty when it is <c>structured_json</c>, as on every older runtime, and for an activity event.
+    /// </summary>
+    public string RecordedColumn { get; init; } = string.Empty;
+
     /// <summary>True when part of the change was too large to load (see <see cref="Oversized"/>).</summary>
     public bool IsOversized => Oversized.Count > 0;
 
@@ -410,14 +416,27 @@ public sealed class MutationReader
          ORDER BY timestamp DESC, rowid DESC LIMIT $limit
         """;
 
+    /// <summary>
+    /// The runtime's read rule for <c>payload_json</c> (upstream <c>StructuredJSONReadSQL</c>, 1.0.4 and later): the value of a native row, whose
+    /// <c>structured_json</c> is NULL or empty; NULL for a <c>legacy.audit.*</c> row and for a row that has its own <c>structured_json</c>.
+    /// </summary>
+    private const string RulePayloadJson =
+        "(CASE WHEN NULLIF(structured_json, '') IS NULL AND event_name IS NOT NULL AND event_name NOT LIKE 'legacy.audit.%' THEN payload_json END)";
+
+    /// <summary>The two <c>payload_json</c> entries of <see cref="AuditSql"/> (11, 12), only on a table with the v8 columns: a schema without them reads as it always did.</summary>
+    private static string RulePayloadColumns(HashSet<string> columns) =>
+        columns.Contains("payload_json") && columns.Contains("event_name") && columns.Contains("structured_json")
+            ? $",\n       {PayloadCap.Within(RulePayloadJson, PayloadLimit)} AS payload_json, {PayloadCap.SizeWhenOver(RulePayloadJson, PayloadLimit)} AS payload_json_over"
+            : string.Empty;
+
     // Columns: 0 id, 1 timestamp, 2 actor, 3 action, 4 target, 5 details, 6 structured_json, 7 connector, 8 bucket,
-    // then the sizes of details and structured_json when they are over the limit: 9, 10.
+    // then the sizes of details and structured_json when they are over the limit: 9, 10; on a v8 table the read rule's payload_json and its size: 11, 12.
     private static string AuditSql(Schema schema) =>
         $"""
         SELECT id, timestamp, {Plain(schema.Audit, "actor")}, action, {Plain(schema.Audit, "target")},
                {Capped(schema.Audit, "details")}, {Capped(schema.Audit, "structured_json")},
                {Plain(schema.Audit, "connector")}, bucket,
-               {Over(schema.Audit, "details")}, {Over(schema.Audit, "structured_json")}
+               {Over(schema.Audit, "details")}, {Over(schema.Audit, "structured_json")}{RulePayloadColumns(schema.Audit)}
           FROM audit_events
          WHERE bucket = $bucket AND action <> $authFailure
          ORDER BY timestamp DESC, rowid DESC LIMIT $limit
@@ -461,6 +480,25 @@ public sealed class MutationReader
     {
         var raw = Text(reader, 1);
         var connector = Text(reader, 7).Trim();
+        var oversized = PayloadCap.Read(reader, PayloadLimit, ("details", 9), ("structured_json", 10));
+        var structured = Text(reader, 6);
+        var recordedColumn = string.Empty;
+        if (structured.Length == 0 && reader.FieldCount > 12)
+        {
+            // A native row of 1.0.4 and later: its record is payload_json (the SQL already applied the read rule; NULL otherwise).
+            var payload = Text(reader, 11);
+            if (payload.Length > 0)
+            {
+                structured = payload;
+                recordedColumn = "payload_json";
+            }
+            else if (!reader.IsDBNull(12))
+            {
+                oversized = [.. oversized, new OversizedValue("payload_json", reader.GetInt64(12), PayloadLimit)];
+                recordedColumn = "payload_json";
+            }
+        }
+
         return new MutationItem(
             Id: Text(reader, 0),
             Source: MutationSource.Audit,
@@ -478,9 +516,10 @@ public sealed class MutationReader
             VersionTo: string.Empty,
             Connector: connector.Length == 0 ? null : connector,
             Bucket: Text(reader, 8),
-            StructuredJson: Text(reader, 6))
+            StructuredJson: structured)
         {
-            Oversized = PayloadCap.Read(reader, PayloadLimit, ("details", 9), ("structured_json", 10)),
+            Oversized = oversized,
+            RecordedColumn = recordedColumn,
         };
     }
 }

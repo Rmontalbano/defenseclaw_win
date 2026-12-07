@@ -329,6 +329,7 @@ public sealed partial class AuditPanelViewModel : PanelViewModelBase, IAcceptsNa
         OnPropertyChanged(nameof(HasSelection));
         StartCorrelation(value);
         StartCurrentState(value);
+        StartPayload(value);
     }
 
     /// <summary>The action dropdown is a helper that fills the substring box, not a second filter.</summary>
@@ -1018,6 +1019,20 @@ public sealed partial class AuditRow
             () => structuredOversized is null ? Masked(PrettyJson(rawStructured)) : structuredOversized.Placeholder(CodeBoxColumns),
             LazyThreadSafetyMode.ExecutionAndPublication);
         Fields = BuildFields(source);
+        SourceEvent = source;
+    }
+
+    /// <summary>The event this row was built from: the inspector reads its <c>payload_json</c> when it is selected (<see cref="AuditEvent.ReadsPayloadJson"/>).</summary>
+    internal AuditEvent SourceEvent { get; }
+
+    /// <summary>True when the runtime's read rule takes this row's fields from <c>payload_json</c>, which the page did not load (a native row of runtime 1.0.4 and later).</summary>
+    internal bool ReadsPayloadJson => SourceEvent.ReadsPayloadJson;
+
+    /// <summary>What the inspector's JSON box shows for a <c>payload_json</c> read: pretty-printed and masked as <see cref="StructuredJson"/> is, or why it is missing.</summary>
+    internal static string PayloadText(AuditPayloadRead read)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+        return read.Oversized is { } over ? over.Placeholder(CodeBoxColumns) : Masked(PrettyJson(read.Text));
     }
 
     /// <summary>

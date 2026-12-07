@@ -1488,6 +1488,7 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
             {
                 Buckets = new[] { "security.finding" },
                 Limit = FallbackLimit,
+                IncludePayload = true,
             };
 
             var page = await Services.Audit.QueryAsync(query, CancellationToken.None);
@@ -1632,7 +1633,7 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
             .ToArray();
         var details = missing.Length == 0
             ? Array.Empty<AuditEvent>()
-            : await Services.Audit.GetByIdsAsync(missing).ConfigureAwait(true);
+            : await Services.Audit.GetByIdsAsync(missing, includePayload: true).ConfigureAwait(true);
 
         // A row flattens and pretty-prints its attribute bag, and a first load builds hundreds: not on the UI thread.
         var runtimeById = runtime is null ? null : RuntimeRowsById(runtime.Rows);
@@ -2264,25 +2265,28 @@ public sealed partial class AlertItem : ObservableObject
     {
         ArgumentNullException.ThrowIfNull(row);
 
-        var structured = row.StructuredJson;
+        // The runtime's read rule: structured_json, or payload_json for a native row of 1.0.4 and later (read with the payload; see the callers).
+        var structured = row.Fields;
         var notice = NoticeOf(row.Oversized);
-        var structuredOver = row.Oversized.FirstOrDefault(static o => string.Equals(o.Column, "structured_json", StringComparison.Ordinal));
+        var fieldsColumn = row.FieldsColumn;
+        var structuredOver = row.Oversized.FirstOrDefault(o => string.Equals(o.Column, fieldsColumn, StringComparison.Ordinal));
+        string? Field(string key) => structured.TryGetValue(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
         return new AlertItem(row.Id, row.Timestamp)
         {
             HasAuditId = HasUsableId(row.Id),
             Severity = Normalize(row.Severity),
-            Kind = KindOf(row.Action, row.StructuredString(GatewayAlert.Keys.Scanner) ?? string.Empty),
+            Kind = KindOf(row.Action, Field(GatewayAlert.Keys.Scanner) ?? string.Empty),
             RawTarget = row.Target ?? string.Empty,
-            RuleId = row.StructuredString(GatewayAlert.Keys.RuleId) ?? string.Empty,
+            RuleId = Field(GatewayAlert.Keys.RuleId) ?? string.Empty,
             RunId = row.RunId ?? string.Empty,
 
             // A finding whose attributes were left in the database has no title to show: the row says why instead of looking blank.
-            Headline = row.StructuredString(GatewayAlert.Keys.Title) ?? row.Details ?? (notice.Length > 0 ? notice : row.Action),
+            Headline = Field(GatewayAlert.Keys.Title) ?? row.Details ?? (notice.Length > 0 ? notice : row.Action),
             Action = row.Action,
-            TargetRef = row.StructuredString(GatewayAlert.Keys.TargetRef) ?? row.Target ?? string.Empty,
-            Evidence = row.StructuredString(GatewayAlert.Keys.EvidenceSummary) ?? string.Empty,
-            Scanner = row.StructuredString(GatewayAlert.Keys.Scanner) ?? string.Empty,
+            TargetRef = Field(GatewayAlert.Keys.TargetRef) ?? row.Target ?? string.Empty,
+            Evidence = Field(GatewayAlert.Keys.EvidenceSummary) ?? string.Empty,
+            Scanner = Field(GatewayAlert.Keys.Scanner) ?? string.Empty,
             Source = row.Actor ?? row.Source ?? string.Empty,
             Connector = row.Connector,
             Details = row.Details ?? string.Empty,

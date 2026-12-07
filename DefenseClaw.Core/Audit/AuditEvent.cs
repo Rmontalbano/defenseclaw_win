@@ -219,6 +219,30 @@ public sealed class AuditEvent
             ? value.GetString()
             : null;
 
+    /// <summary>
+    /// True for a row the runtime's own read rule (upstream <c>StructuredJSONReadSQL</c>, 1.0.4 and later) takes the fields of from <c>payload_json</c>:
+    /// its <c>structured_json</c> is NULL or empty (and was not merely too large to load), and its <c>event_name</c> is set and not a
+    /// <c>legacy.audit.*</c> compatibility name. Says nothing about whether <c>payload_json</c> was loaded or holds anything.
+    /// </summary>
+    public bool ReadsPayloadJson =>
+        string.IsNullOrEmpty(StructuredJsonRaw)
+        && !Oversized.Any(static o => string.Equals(o.Column, "structured_json", StringComparison.Ordinal))
+        && EventName is not null
+        && !EventName.StartsWith(LegacyCompatibilityPrefix, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The column the read rule takes this row's fields from: <c>payload_json</c> when <see cref="ReadsPayloadJson"/> and it was loaded (or was too large to
+    /// load), else <c>structured_json</c>. A row read without <see cref="AuditQuery.IncludePayload"/> is always <c>structured_json</c>.
+    /// </summary>
+    public string FieldsColumn =>
+        ReadsPayloadJson && (!string.IsNullOrEmpty(PayloadJsonRaw) || Oversized.Any(static o => string.Equals(o.Column, "payload_json", StringComparison.Ordinal)))
+            ? "payload_json"
+            : "structured_json";
+
+    /// <summary>The fields of the row as the read rule gives them: <see cref="PayloadJson"/> when <see cref="FieldsColumn"/> is <c>payload_json</c>, else <see cref="StructuredJson"/>.</summary>
+    public IReadOnlyDictionary<string, JsonElement> Fields =>
+        string.Equals(FieldsColumn, "payload_json", StringComparison.Ordinal) ? PayloadJson : StructuredJson;
+
     private const string LegacyCompatibilityPrefix = "legacy.audit.";
 
     private static IReadOnlyDictionary<string, JsonElement> ParseStructured(string? raw)
