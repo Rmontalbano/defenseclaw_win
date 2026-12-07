@@ -125,19 +125,20 @@ Other behaviour to know about:
 
 ## Panels
 
-- **Monitor:** Overview, Alerts, Logs, Audit, Activity (every command run and its output).
-- **Govern:** Skills, MCPs, Plugins, Tools.
-- **Discover:** Inventory, AI Discovery, Runtime (needs DefenseClaw 1.0 with the AI Discovery runtime planes), Registries.
-- **Configure:** Setup (guided wizards for connectors, LLM and guardrails, notification routing), Policies.
+- **Overview** stands above the groups. Its sections (Activity, Health checks and discovered agents, Configuration, Observability) fold and remember their state.
+- **Monitor:** Alerts, Logs, Audit.
+- **Protect:** Policies, Sandboxes (explains that sandboxes run on Linux and macOS only), Skills, MCP Servers, Plugins, Tools.
+- **Discover:** Inventory, AI Discovery (with a read-only Skills view), Runtime Sensors (needs DefenseClaw 1.0 with the AI Discovery runtime planes), Registries, Agents.
+- **System:** Setup (guided wizards for connectors, LLM and guardrails, notification routing, with a Policy and Runtime section that opens Model Routing, Policies, Agent Substrate and the redaction window), Model Routing (read-only Routing, Usage and Prices tabs), Agent Substrate (requirements and copy-only commands), Activity (every command run and its output).
 - **Settings:** connection, administrator mode, start at sign-in, the app's own update settings, and the CLI and file locations.
 
-The command palette opens with Ctrl+K.
+The layout follows the Mac app 1.1.40. The menu bar has File, View, Go, Gateway, Actions and Help. The command palette opens with Ctrl+K.
 
 ## DefenseClaw 1.0
 
 - **Upgrade in the app.** The Updates window upgrades the DefenseClaw runtime to 1.0 through the DefenseClaw release's own `install.ps1`. The app checks that script against `checksums.txt` and, when `cosign` is installed, its sigstore signature. It shows a read-only pre-flight, a review of the exact command, and the install log afterwards. Roll back is offered when the installer can restore the previous install.
 - **Update awareness** - checks DefenseClaw's GitHub releases; when you download an upgrade it compares the file's SHA-256 with the `checksums.txt` of the same release and, if `cosign` is installed, also verifies that file's sigstore signature against the upstream release workflow's identity (a signature cosign rejects stops the upgrade). Without cosign the signature is reported as published but *not verified*, and the SHA-256 comparison only shows the download matches that file. DefenseClaw's installer is not Authenticode-signed, and the Updates window says so.
-- **Runtime monitoring.** The Runtime panel shows what each monitoring plane sees and what it cannot see. Anything the app cannot check is shown as "Can't check", not as a pass.
+- **Runtime monitoring.** The Runtime Sensors panel shows what each monitoring plane sees and what it cannot see. Anything the app cannot check is shown as "Can't check", not as a pass.
 - **Run gateway as administrator.** An optional switch under Overview > Quick Actions and in Settings > Connection. See [docs/GATEWAY_ADMINISTRATOR.md](docs/GATEWAY_ADMINISTRATOR.md).
 - **Runtime versions.** The app reads the installed runtime's version and offers only what that release has, so an older 1.0 runtime looks as it did before.
   - 1.0.7 adds: the Decision model card in Setup (Guardrail & Policy); an Overview row when the audit store is over `observability.local.max_store_mb`; a "not enforced" row for a connector the gateway did not start (agent not installed, refused by the agent's own settings, or setup failed), with reviewed Remove connector and Restart gateway; hook refusals during a gateway outage titled as the hook's own refusal in Logs and Audit; a label for JUDGE-UNAVAILABLE-ESCALATED; the per-user launcher's reason and fix when it stops before the CLI runs; an Updates warning when the data folder is a link.

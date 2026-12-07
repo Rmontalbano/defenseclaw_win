@@ -70,8 +70,9 @@ workflow uses that section as the release's Highlights and fails when it is empt
   (at most ten named, then a count; see [docs/UPDATING.md](docs/UPDATING.md)). When routing is on with Claude Code or Codex route-only and the older release has no route-only, the review says the installer
   puts their model settings back and those agents need a restart, and the result shows the installer's warning if it could not. When install.ps1 1.0.10 stops because Python packages still differ
   from their wheels after a fresh download, the card says nothing was changed and names the uv cache folder to delete before upgrading again. Both installer messages are recognised when the console wrapped them.
-- DefenseClaw 1.0.11, routing: a read-only Routing page in Govern, after Policies, on runtimes 1.0.10 and later: status, route-only connectors, models, rules, budgets,
-  recent decisions, usage by model and prices. When routing is off it says so and shows the setup command as copy-only text. A read that gives no answer in 30 s shows
+- DefenseClaw 1.0.11, routing: a read-only Model Routing page in System, on runtimes 1.0.10 and later, with Routing, Usage and Prices tabs. Routing shows status, route-only
+  connectors, models, rules, budgets and recent decisions. Usage groups the model usage by day, week or month, and by model, connector, route, user, group or profile
+  (`GET /usage` only). Prices lists the price table. When routing is off it says so and shows the setup command as copy-only text. A read that gives no answer in 30 s shows
   "Routing status could not be read." in neutral text. Setup > Routing on 1.0.11 says that only the vllm_sr classifier is refused on Windows and names
   `defenseclaw routing setup --classifier rules`. On 1.0.11, changing only `routing.enabled` no longer asks for a gateway restart when the classifier is rules or systemone.
 - DefenseClaw 1.0.11, inventory records: Audit and Logs label them as their own type and keep them out of "Actionable only" and the unread counts. Inventory diagnostics
@@ -81,6 +82,21 @@ workflow uses that section as the release's Highlights and fails when it is empt
 - DefenseClaw 1.0.11, policy and config: the Policies cascade line says the effects lane is on by default (1.0.10 reads as before, also for an explicit `lanes.effects`).
   Rollback advice knows the 25 config keys added at 1.0.11 and the note names at most 3 keys; the config editor has hints for the three 1.0.11 keys. The Overview doctor card
   shows the doctor's next step under warn and fail checks as copy-only text. Plain labels for `TRIAGE-EVALUATION-FAULT`, `ACTION-ARTIFACT-UNREAD` and `TOOLRESULT-TASK-DIRECTIVE`.
+- Layout follows the Mac app 1.1.40. The sidebar has Overview above four groups: Monitor (Alerts, Logs, Audit), Protect (Policies, Sandboxes, Skills,
+  MCP Servers, Plugins, Tools), Discover (Inventory, AI Discovery, Runtime Sensors, Registries, Agents) and System (Setup, Model Routing, Agent Substrate, Activity),
+  with Settings in the footer. One list (`Services/PanelCatalog.cs`) feeds the sidebar, the Go menu and the command palette. Panel ids and pinned shortcuts are unchanged.
+- Menu bar: File, View, Go, Gateway, Actions and Help. Gateway has Start, Restart and Stop, which open the same review as the palette, and Gateway settings. Actions replaces the old Monitor and Commands menus.
+- Agent Substrate page in System, on runtimes 1.0.10 and later: what Substrate needs and copy-only terminal commands. The app contacts no cluster and the Substrate commands
+  stay out of the palette.
+- AI Discovery: a read-only Skills view. A runtime 1.0.11 reports the skill inventory; an older runtime is told it reports no skill metadata.
+- Overview follows the Mac order: status, attention, Enforcement (four tiles in a row), Connectors, Services beside Scanners, Quick Actions, then the sections
+  Activity, Health checks and discovered agents, Configuration and Observability. A section folds and remembers its state (`disclosure` in settings.json); a closed
+  section shows its warning count, and an urgent notice is never folded away.
+- Setup has the headings Essentials, Protection and Integrations, then a Policy and Runtime section (Model Routing and Budgets & Usage open Model Routing, Guardrail
+  Cascade & Runtime Controls opens Policies, Agent Substrate opens Agent Substrate, Redaction Policy opens the redaction window). It only opens existing pages. The config
+  editor sits under a divider and the Windows-only tiles are below it.
+- Audit shows `payload_json` in the inspector for native rows of runtime 1.0.4 and later, in place of "(no structured payload)". It is read for the selected row only,
+  masked, and named by its column. Alerts built from audit findings and Activity Mutations read the same payload and mask credentials in it.
 - In-app upgrade to DefenseClaw 1.0, with an install-state panel showing what was changed and how to roll back.
 - Runtime monitoring: gateway, audit and alert status kept current, with start-gateway buttons where the gateway is down.
 - Administrator mode: an optional, separately confirmed helper (`DefenseClaw.GatewayAdmin.exe`) that starts, stops and restarts
@@ -117,6 +133,8 @@ workflow uses that section as the release's Highlights and fails when it is empt
 - The Routing and Setup icons in the sidebar and page headers, and some card and button icons, showed a stray letter. They now use glyphs the bundled icon font draws.
 - A hook block caused by an unverified gateway port now says so, instead of blaming a closed fail mode.
 - Audit masks credentials as Logs does in the event detail, the inspector fields, the target and run columns and the copied line. Export still writes the stored values.
+- The Audit inspector no longer says "(no structured payload)" for a native row that has a `payload_json` (runtime 1.0.4 and later).
+- The live runtime detector tests are marked Live, so a default test run does not call a runtime.
 - The rollback note for settings an older release refuses is shorter (199 characters for one setting) and keeps where today's file is and how to bring it back.
 
 ### Security
