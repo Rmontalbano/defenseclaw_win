@@ -19,13 +19,14 @@ namespace DefenseClaw.App.ViewModels;
 internal readonly record struct RoutingCliOutput(int? ExitCode, string Stdout, string Stderr);
 
 /// <summary>
-/// The Routing panel (DefenseClaw 1.0.10 and later, <see cref="RuntimeCapability.RoutingCli"/>): what model routing is doing, read-only.
+/// The Routing panel (DefenseClaw 1.0.10 and later, <see cref="RuntimeCapability.RoutingCli"/>): what model routing is doing, read-only, on three tabs
+/// like the Mac's (Routing, Usage, Prices; <c>RuntimeFeaturesView.swift</c>@v1.1.40).
 /// <para>
 /// <b>Reads.</b> Two CLI reads through <see cref="DiscoverCli.RunReadOnlyAsync"/> (<c>routing status --json</c>, <c>routing pricing show --json</c>), then,
 /// only when the runtime has <see cref="RuntimeCapability.Tokenomics"/> and config.yaml turns on both <c>observability.tokenomics.enabled</c> and
-/// <c>observability.tokenomics.local_store.enabled</c>, one bounded GET of the gateway's <c>/usage</c> (the last 24 hours by model). Never a POST, never
-/// an argument built from runtime text, and nothing here changes state: the two commands shown as text (<see cref="SetupCommand"/>,
-/// <see cref="TokenomicsCommand"/>) are constants the operator can copy.
+/// <c>observability.tokenomics.local_store.enabled</c>, one bounded GET of the gateway's <c>/usage</c> for the chosen period and grouping
+/// (<see cref="ModelUsageQuery"/>). Never a POST, never an argument built from runtime text, and nothing here changes state: the two commands shown as
+/// text (<see cref="SetupCommand"/>, <see cref="TokenomicsCommand"/>) are constants the operator can copy.
 /// </para>
 /// <para>
 /// <b>When.</b> On activation when the last read is older than <see cref="StaleAfter"/> or there is none, and on Refresh. One read at a time; a read
@@ -61,9 +62,6 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
     /// <summary>The usage line when the usage read failed.</summary>
     public const string UsageUnreadableText = "Usage could not be read.";
 
-    /// <summary>The usage line when the gateway has no model calls in the window.</summary>
-    public const string UsageEmptyText = "No model calls in the last 24 h.";
-
     /// <summary>The usage line before the usage read ends.</summary>
     public const string UsageReadingText = "Reading usage.";
 
@@ -83,7 +81,7 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
     public RoutingPanelViewModel(AppServices services)
         : base(services)
     {
-        _usageText = UsageLineBeforeRead();
+        (_usageState, _usageText) = UsageLineBeforeRead();
     }
 
     public override string Title => "Routing";
@@ -141,14 +139,20 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
 
     /// <summary>The setup command, while routing is off; null otherwise.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSetupHint))]
     private RoutingHint? _setupHint;
 
     /// <summary>The tokenomics command, while tokenomics is off in config.yaml; null otherwise.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUsageHint))]
     private RoutingHint? _usageHint;
 
-    [ObservableProperty]
-    private string _usageText;
+    /// <summary>The setup command is shown; with none, its box is not drawn.</summary>
+    public bool HasSetupHint => SetupHint is not null;
+
+    /// <summary>The tokenomics command is shown; with none, its box is not drawn.</summary>
+    public bool HasUsageHint => UsageHint is not null;
+
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasCopyNote))]
@@ -158,7 +162,7 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
     [NotifyPropertyChangedFor(nameof(ShowSpinner))]
     private bool _isReading;
 
-    public bool ShowSpinner => IsReading;
+    public bool ShowSpinner => IsReading || IsUsageReading;
 
     public bool HasStatusDetail => StatusDetail.Length > 0;
 
@@ -260,8 +264,8 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
         {
             var (status, stderr) = await ReadStatusAsync(cancellationToken).ConfigureAwait(true);
             var pricing = status is null ? null : await ReadPricingAsync(cancellationToken).ConfigureAwait(true);
-            var (usage, usageWanted) = await ReadUsageAsync(cancellationToken).ConfigureAwait(true);
-            Show(status, stderr, pricing, usage, usageWanted);
+            var usage = await FetchUsageAsync(cancellationToken).ConfigureAwait(true);
+            Show(status, stderr, pricing, usage);
         }
         catch (OperationCanceledException)
         {
@@ -270,13 +274,13 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
             _readStamp = MonotonicStamp.Never;
             if (!_hasStatus)
             {
-                Show(null, string.Empty, null, null, usageWanted: false);
+                Show(null, string.Empty, null, UsageRead.NotRead(this));
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             _readStamp = MonotonicStamp.Never;
-            Show(null, string.Empty, null, null, usageWanted: false);
+            Show(null, string.Empty, null, UsageRead.NotRead(this));
         }
         finally
         {
@@ -348,44 +352,9 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
         }
     }
 
-    private async Task<(ModelUsageReport? Report, bool Wanted)> ReadUsageAsync(CancellationToken cancellationToken)
-    {
-        var (enabled, localStore) = TokenomicsConfig();
-        if (!Services.Runtime.Capabilities.Has(RuntimeCapability.Tokenomics) || !enabled || !localStore)
-        {
-            return (null, false);
-        }
-
-        using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        bounded.CancelAfter(ReadTimeout);
-        try
-        {
-            var fetch = UsageFetch ?? ((path, max, ct) => Services.Gateway.GetBoundedJsonAsync(path, max, true, ct));
-            var result = await fetch(ModelUsageReader.Route, ModelUsageReader.MaxBytes, bounded.Token).WaitAsync(bounded.Token).ConfigureAwait(true);
-            try
-            {
-                return (ModelUsageReader.ReportFromGateway(result), true);
-            }
-            finally
-            {
-                result.Value?.Dispose();
-            }
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            // An HTTP timeout or this read's own bound, not the panel leaving: only the usage is unreadable.
-            return (ModelUsageReport.Unreadable, true);
-        }
-        catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
-        {
-            // Any other failure of the usage read leaves the status that was read in place.
-            return (ModelUsageReport.Unreadable, true);
-        }
-    }
-
     // ---- Showing ----------------------------------------------------------------------------------------------------------
 
-    private void Show(RoutingStatus? status, string stderr, RoutingPricing? pricing, ModelUsageReport? usage, bool usageWanted)
+    private void Show(RoutingStatus? status, string stderr, RoutingPricing? pricing, UsageRead usage)
     {
         Warnings.Clear();
         Replace(RouteOnlyRows, []);
@@ -394,9 +363,7 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
         Replace(BudgetRows, []);
         Replace(DecisionRows, []);
         Replace(PriceRows, []);
-        Replace(UsageRows, []);
         SetupHint = null;
-        UsageHint = null;
         CopyNote = string.Empty;
 
         if (status is null)
@@ -412,7 +379,8 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
             ShowStatus(status, pricing);
         }
 
-        ShowUsage(usage, usageWanted);
+        ShowPricing(status is null ? null : pricing);
+        ShowUsage(usage);
         NotifySections();
     }
 
@@ -471,62 +439,6 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
 
     private GatewayHealth? DefaultHealth() => Services.Monitor.Current.Health;
 
-    private void ShowUsage(ModelUsageReport? usage, bool wanted)
-    {
-        if (!ShowUsageLine)
-        {
-            UsageText = string.Empty;
-            return;
-        }
-
-        var (enabled, localStore) = TokenomicsConfig();
-        if (!enabled)
-        {
-            UsageText = UsageOffText;
-            UsageHint = new RoutingHint("Turn on with:", TokenomicsCommand);
-            return;
-        }
-
-        if (!localStore)
-        {
-            UsageText = UsageStoreConfigOffText;
-            return;
-        }
-
-        if (!wanted || usage is null)
-        {
-            UsageText = UsageUnreadableText;
-            return;
-        }
-
-        switch (usage.Status)
-        {
-            case ModelUsageStatus.StoreOff:
-                UsageText = UsageGatewayOffText;
-                break;
-            case ModelUsageStatus.Unreadable:
-                UsageText = UsageUnreadableText;
-                break;
-            default:
-                Replace(UsageRows, RoutingRowBuilder.Usage(usage));
-                UsageText = UsageRows.Count == 0
-                    ? UsageEmptyText
-                    : "Model usage, last 24 h" + (usage.MaybeMore ? " (first rows only)" : string.Empty);
-                break;
-        }
-    }
-
-    private string UsageLineBeforeRead()
-    {
-        if (!ShowUsageLine)
-        {
-            return string.Empty;
-        }
-
-        var (enabled, localStore) = TokenomicsConfig();
-        return !enabled ? UsageOffText : !localStore ? UsageStoreConfigOffText : UsageReadingText;
-    }
-
     private static void Replace(ObservableCollection<ModelRoutingRow> target, IReadOnlyList<ModelRoutingRow> rows)
     {
         target.Clear();
@@ -547,6 +459,7 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
         OnPropertyChanged(nameof(HasUsageRows));
         OnPropertyChanged(nameof(HasPrices));
         OnPropertyChanged(nameof(ShowUsageLine));
+        OnPropertyChanged(nameof(CanChooseUsage));
     }
 
     // ---- Tokenomics in config.yaml (the same two switches the Overview reads) ------------------------------------------

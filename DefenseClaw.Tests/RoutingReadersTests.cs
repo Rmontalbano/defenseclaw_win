@@ -225,7 +225,7 @@ public class RoutingReadersTests
 
         Assert.Equal("2", pricing.Version);
         Assert.Equal(2, pricing.Models.Count);
-        Assert.Equal(new RoutingPrice("example-provider", "example-model-a", 1.5, 6, 0.15), pricing.Models[0]);
+        Assert.Equal(new RoutingPrice("example-provider", "example-model-a", 1.5, 6, 0.15, 2), pricing.Models[0]);
         Assert.Equal(new RoutingPrice(string.Empty, "example-model-b", null, null, null), pricing.Models[1]);
     }
 

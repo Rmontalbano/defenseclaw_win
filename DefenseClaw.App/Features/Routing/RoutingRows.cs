@@ -143,6 +143,16 @@ internal static class RoutingRowBuilder
                 parts.Add("cache read " + Money(cache));
             }
 
+            if (p.CacheWritePerMtok is { } write)
+            {
+                parts.Add("cache write " + Money(write));
+            }
+
+            if (p.ReasoningPerMtok is { } reasoning)
+            {
+                parts.Add("reasoning " + Money(reasoning));
+            }
+
             return new ModelRoutingRow(
                 p.Provider.Length > 0 ? p.Provider + "/" + p.Model : p.Model,
                 parts.Count > 0 ? string.Join(" / ", parts) + " per 1M tokens" : "no prices set");

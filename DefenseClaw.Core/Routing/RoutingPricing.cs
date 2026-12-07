@@ -3,8 +3,15 @@ using DefenseClaw.Core.Gateway.Models;
 
 namespace DefenseClaw.Core.Routing;
 
-/// <summary>One price-table entry; prices are USD per million tokens, null when absent.</summary>
-public sealed record RoutingPrice(string Provider, string Model, double? InputPerMtok, double? OutputPerMtok, double? CacheReadPerMtok);
+/// <summary>One price-table entry; prices are USD per million tokens, null when absent (<c>internal/config/tokenomics.go</c>@1.0.10 and 1.0.11).</summary>
+public sealed record RoutingPrice(
+    string Provider,
+    string Model,
+    double? InputPerMtok,
+    double? OutputPerMtok,
+    double? CacheReadPerMtok,
+    double? CacheWritePerMtok = null,
+    double? ReasoningPerMtok = null);
 
 /// <summary>The price table (<c>observability.pricing</c>): a version and the entries.</summary>
 /// <param name="Version">The table's version as text (YAML may write a number); empty when none.</param>
@@ -17,7 +24,7 @@ public sealed record RoutingPricing(string Version, IReadOnlyList<RoutingPrice> 
 
 /// <summary>
 /// Reads <c>defenseclaw routing pricing show --json</c>, which prints config.yaml's <c>observability.pricing</c> as it is, or <c>{}</c>
-/// (<c>cmd_routing.py</c> :1387-1408@1.0.11). Pure: no I/O. Only provider, model and the input, output and cache-read prices are read.
+/// (<c>cmd_routing.py</c> :1387-1408@1.0.11). Pure: no I/O. Only provider, model and the five per-million-token prices are read.
 /// </summary>
 public static class RoutingPricingReader
 {
@@ -82,7 +89,14 @@ public static class RoutingPricingReader
 
                 if (item.ValueKind == JsonValueKind.Object && Str(item, "model") is { Length: > 0 } model)
                 {
-                    models.Add(new RoutingPrice(Str(item, "provider"), model, Num(item, "input_per_mtok"), Num(item, "output_per_mtok"), Num(item, "cache_read_per_mtok")));
+                    models.Add(new RoutingPrice(
+                        Str(item, "provider"),
+                        model,
+                        Num(item, "input_per_mtok"),
+                        Num(item, "output_per_mtok"),
+                        Num(item, "cache_read_per_mtok"),
+                        Num(item, "cache_write_per_mtok"),
+                        Num(item, "reasoning_per_mtok")));
                 }
             }
         }

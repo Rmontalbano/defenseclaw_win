@@ -4,14 +4,16 @@
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:ctl="clr-namespace:DefenseClaw.App.Views.Controls"
              xmlns:vm="clr-namespace:DefenseClaw.App.ViewModels"
+             xmlns:gw="clr-namespace:DefenseClaw.Core.Gateway;assembly=DefenseClaw.Core"
              d:DataContext="{d:DesignInstance Type=vm:RoutingPanelViewModel}"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d">
     <!--
-        The Routing panel: what model routing is doing, read-only. The status line first (routing off is a calm, neutral line), then one card for each
-        part the runtime reported: route-only connectors, models, rules, budgets, recent decisions, usage by model and prices. A card with no rows is
-        not drawn. The two commands shown (set up routing, turn on tokenomics) are copy-only text. On the shared Dc* design system, no local colours.
+        The Routing panel: what model routing is doing, read-only, on the Mac's three tabs. Routing: the status line (routing off is a calm, neutral
+        line), then route-only connectors, models, rules, budgets and recent decisions. Usage: period and grouping, then what the gateway recorded.
+        Prices: the unit, that configured prices are not verified, and the price table. A card with no rows is not drawn. The two commands shown (set up
+        routing, turn on tokenomics) are copy-only text. On the shared Dc* design system, no local colours.
     -->
     <UserControl.Resources>
         <!-- One line of a section: the text, an optional second line, and an optional badge. -->
@@ -24,9 +26,10 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
-                    <TextBlock Style="{StaticResource DcBody}" Text="{Binding Text}" />
+                    <TextBlock Style="{StaticResource DcBody}" Text="{Binding Text}" TextWrapping="Wrap" />
                     <TextBlock Style="{StaticResource DcCaption}"
                                Text="{Binding Detail}"
+                               TextWrapping="Wrap"
                                Visibility="{Binding HasDetail, Converter={StaticResource BoolToVisibility}}" />
                 </StackPanel>
                 <Border Grid.Column="1"
@@ -81,13 +84,25 @@
                            ctl:DcIcon.Section="Govern"
                            Title="{Binding Title}"
                            TitleToolTip="{Binding Description}">
+            <!-- Routing | Usage | Prices, right after the title (the Mac's segmented picker). One tab stop; the arrow keys move between tabs. -->
             <ctl:DcPageToolbar.Leading>
-                <ui:ProgressRing Width="18"
-                                 Height="18"
-                                 Margin="10,0,0,0"
-                                 IsIndeterminate="True"
-                                 AutomationProperties.Name="Reading routing"
-                                 Visibility="{Binding ShowSpinner, Converter={StaticResource BoolToVisibility}}" />
+                <StackPanel Orientation="Horizontal">
+                    <ctl:DcSegmented x:Name="TabSwitch"
+                                     Margin="12,0,0,0"
+                                     SelectedValue="{Binding ActiveTab, Mode=TwoWay}"
+                                     AutomationProperties.Name="Routing view"
+                                     AutomationProperties.HelpText="Routing, usage or prices. Use the arrow keys to switch.">
+                        <ctl:DcSegment Value="Routing" Content="Routing" AutomationProperties.Name="Routing" ToolTip="Status, models, rules, budgets and recent decisions" />
+                        <ctl:DcSegment Value="Usage" Content="Usage" AutomationProperties.Name="Usage" ToolTip="Model calls the gateway recorded" />
+                        <ctl:DcSegment Value="Prices" Content="Prices" AutomationProperties.Name="Prices" ToolTip="The price table in config.yaml" />
+                    </ctl:DcSegmented>
+                    <ui:ProgressRing Width="18"
+                                     Height="18"
+                                     Margin="10,0,0,0"
+                                     IsIndeterminate="True"
+                                     AutomationProperties.Name="Reading routing"
+                                     Visibility="{Binding ShowSpinner, Converter={StaticResource BoolToVisibility}}" />
+                </StackPanel>
             </ctl:DcPageToolbar.Leading>
             <ctl:DcPageToolbar.Actions>
                 <StackPanel Style="{StaticResource DcToolbarActions}">
@@ -102,130 +117,190 @@
         </ctl:DcPageToolbar>
 
         <ScrollViewer Grid.Row="1" Style="{StaticResource DcPageScroll}">
-            <StackPanel>
-                <!-- The status line: neutral unless the runtime reports a problem. -->
-                <Border Style="{StaticResource DcToneTile}"
-                        Tag="{Binding StatusTone}"
-                        Margin="{StaticResource DcCardGap}">
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource DcBody}"
-                                   FontWeight="SemiBold"
-                                   Text="{Binding StatusText}"
-                                   AutomationProperties.LiveSetting="Polite" />
-                        <TextBlock Style="{StaticResource DcCaption}"
-                                   Margin="0,2,0,0"
-                                   Text="{Binding StatusDetail}"
-                                   Visibility="{Binding HasStatusDetail, Converter={StaticResource BoolToVisibility}}" />
-                        <ItemsControl ItemsSource="{Binding Warnings}"
-                                      ItemTemplate="{StaticResource RoutingRowTemplate}"
-                                      Focusable="False"
-                                      Margin="0,8,0,0"
-                                      AutomationProperties.Name="Routing warnings"
-                                      Visibility="{Binding HasWarnings, Converter={StaticResource BoolToVisibility}}" />
-                        <ContentControl Content="{Binding SetupHint}"
-                                        ContentTemplate="{StaticResource RoutingHintTemplate}"
-                                        Focusable="False" />
-                        <TextBlock Style="{StaticResource DcCaption}"
-                                   Margin="0,6,0,0"
-                                   Text="{Binding CopyNote}"
-                                   Visibility="{Binding HasCopyNote, Converter={StaticResource BoolToVisibility}}"
-                                   AutomationProperties.LiveSetting="Polite" />
-                    </StackPanel>
-                </Border>
+            <Grid>
+                <!-- ============================================================ Routing -->
+                <StackPanel x:Name="RoutingTabContent"
+                            Visibility="{Binding IsRoutingTab, Converter={StaticResource BoolToVisibility}}">
+                    <!-- The status line: neutral unless the runtime reports a problem. -->
+                    <Border Style="{StaticResource DcToneTile}"
+                            Tag="{Binding StatusTone}"
+                            Margin="{StaticResource DcCardGap}">
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource DcBody}"
+                                       FontWeight="SemiBold"
+                                       Text="{Binding StatusText}"
+                                       AutomationProperties.LiveSetting="Polite" />
+                            <TextBlock Style="{StaticResource DcCaption}"
+                                       Margin="0,2,0,0"
+                                       Text="{Binding StatusDetail}"
+                                       Visibility="{Binding HasStatusDetail, Converter={StaticResource BoolToVisibility}}" />
+                            <ItemsControl ItemsSource="{Binding Warnings}"
+                                          ItemTemplate="{StaticResource RoutingRowTemplate}"
+                                          Focusable="False"
+                                          Margin="0,8,0,0"
+                                          AutomationProperties.Name="Routing warnings"
+                                          Visibility="{Binding HasWarnings, Converter={StaticResource BoolToVisibility}}" />
+                            <ContentControl Content="{Binding SetupHint}"
+                                            ContentTemplate="{StaticResource RoutingHintTemplate}"
+                                            Focusable="False"
+                                            Visibility="{Binding HasSetupHint, Converter={StaticResource BoolToVisibility}}" />
+                            <TextBlock Style="{StaticResource DcCaption}"
+                                       Margin="0,6,0,0"
+                                       Text="{Binding CopyNote}"
+                                       Visibility="{Binding HasCopyNote, Converter={StaticResource BoolToVisibility}}"
+                                       AutomationProperties.LiveSetting="Polite" />
+                        </StackPanel>
+                    </Border>
 
-                <Border Style="{StaticResource DcCard}"
-                        Margin="{StaticResource DcCardGap}"
-                        Visibility="{Binding HasRouteOnly, Converter={StaticResource BoolToVisibility}}">
-                    <StackPanel>
-                        <ctl:DcCardHeader Symbol="PlugConnected24" Section="Govern" Content="Route-only connectors" />
-                        <ItemsControl ItemsSource="{Binding RouteOnlyRows}"
-                                      ItemTemplate="{StaticResource RoutingRowTemplate}"
-                                      Focusable="False"
-                                      AutomationProperties.Name="Route-only connectors" />
-                    </StackPanel>
-                </Border>
+                    <Border Style="{StaticResource DcCard}"
+                            Margin="{StaticResource DcCardGap}"
+                            Visibility="{Binding HasRouteOnly, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel>
+                            <ctl:DcCardHeader Symbol="PlugConnected24" Section="Govern" Content="Route-only connectors" />
+                            <ItemsControl ItemsSource="{Binding RouteOnlyRows}"
+                                          ItemTemplate="{StaticResource RoutingRowTemplate}"
+                                          Focusable="False"
+                                          AutomationProperties.Name="Route-only connectors" />
+                        </StackPanel>
+                    </Border>
 
-                <Border Style="{StaticResource DcCard}"
-                        Margin="{StaticResource DcCardGap}"
-                        Visibility="{Binding HasModels, Converter={StaticResource BoolToVisibility}}">
-                    <StackPanel>
-                        <ctl:DcCardHeader Symbol="Bot24" Section="Govern" Content="Models" />
-                        <ItemsControl ItemsSource="{Binding ModelRows}"
-                                      ItemTemplate="{StaticResource RoutingRowTemplate}"
-                                      Focusable="False"
-                                      AutomationProperties.Name="Models" />
-                    </StackPanel>
-                </Border>
+                    <Border Style="{StaticResource DcCard}"
+                            Margin="{StaticResource DcCardGap}"
+                            Visibility="{Binding HasModels, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel>
+                            <ctl:DcCardHeader Symbol="Bot24" Section="Govern" Content="Models" />
+                            <ItemsControl ItemsSource="{Binding ModelRows}"
+                                          ItemTemplate="{StaticResource RoutingRowTemplate}"
+                                          Focusable="False"
+                                          AutomationProperties.Name="Models" />
+                        </StackPanel>
+                    </Border>
 
-                <Border Style="{StaticResource DcCard}"
-                        Margin="{StaticResource DcCardGap}"
-                        Visibility="{Binding HasRules, Converter={StaticResource BoolToVisibility}}">
-                    <StackPanel>
-                        <ctl:DcCardHeader Symbol="Gavel24" Section="Govern" Content="Rules" />
-                        <ItemsControl ItemsSource="{Binding RuleRows}"
-                                      ItemTemplate="{StaticResource RoutingRowTemplate}"
-                                      Focusable="False"
-                                      AutomationProperties.Name="Rules" />
-                    </StackPanel>
-                </Border>
+                    <Border Style="{StaticResource DcCard}"
+                            Margin="{StaticResource DcCardGap}"
+                            Visibility="{Binding HasRules, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel>
+                            <ctl:DcCardHeader Symbol="Gavel24" Section="Govern" Content="Rules" />
+                            <ItemsControl ItemsSource="{Binding RuleRows}"
+                                          ItemTemplate="{StaticResource RoutingRowTemplate}"
+                                          Focusable="False"
+                                          AutomationProperties.Name="Rules" />
+                        </StackPanel>
+                    </Border>
 
-                <Border Style="{StaticResource DcCard}"
-                        Margin="{StaticResource DcCardGap}"
-                        Visibility="{Binding HasBudgets, Converter={StaticResource BoolToVisibility}}">
-                    <StackPanel>
-                        <ctl:DcCardHeader Symbol="Money24" Section="Govern" Content="Budgets" />
-                        <ItemsControl ItemsSource="{Binding BudgetRows}"
-                                      ItemTemplate="{StaticResource RoutingRowTemplate}"
-                                      Focusable="False"
-                                      AutomationProperties.Name="Budgets" />
-                    </StackPanel>
-                </Border>
+                    <Border Style="{StaticResource DcCard}"
+                            Margin="{StaticResource DcCardGap}"
+                            Visibility="{Binding HasBudgets, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel>
+                            <ctl:DcCardHeader Symbol="Money24" Section="Govern" Content="Budgets" />
+                            <ItemsControl ItemsSource="{Binding BudgetRows}"
+                                          ItemTemplate="{StaticResource RoutingRowTemplate}"
+                                          Focusable="False"
+                                          AutomationProperties.Name="Budgets" />
+                        </StackPanel>
+                    </Border>
 
-                <Border Style="{StaticResource DcCard}"
-                        Margin="{StaticResource DcCardGap}"
-                        Visibility="{Binding HasDecisions, Converter={StaticResource BoolToVisibility}}">
-                    <StackPanel>
-                        <ctl:DcCardHeader Symbol="History24" Section="Govern" Content="Recent decisions" />
-                        <ItemsControl ItemsSource="{Binding DecisionRows}"
-                                      ItemTemplate="{StaticResource RoutingRowTemplate}"
-                                      Focusable="False"
-                                      AutomationProperties.Name="Recent decisions" />
-                    </StackPanel>
-                </Border>
+                    <Border Style="{StaticResource DcCard}"
+                            Margin="{StaticResource DcCardGap}"
+                            Visibility="{Binding HasDecisions, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel>
+                            <ctl:DcCardHeader Symbol="History24" Section="Govern" Content="Recent decisions" />
+                            <ItemsControl ItemsSource="{Binding DecisionRows}"
+                                          ItemTemplate="{StaticResource RoutingRowTemplate}"
+                                          Focusable="False"
+                                          AutomationProperties.Name="Recent decisions" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
 
-                <!-- The usage line is always there on a runtime that records usage; its rows only when the gateway sent some. -->
-                <Border Style="{StaticResource DcCard}"
-                        Margin="{StaticResource DcCardGap}"
-                        Visibility="{Binding ShowUsageLine, Converter={StaticResource BoolToVisibility}}">
-                    <StackPanel>
-                        <ctl:DcCardHeader Symbol="DataBarVertical24" Section="Govern" Content="Usage by model" />
-                        <TextBlock Style="{StaticResource DcTextSecondary}"
-                                   Text="{Binding UsageText}"
-                                   AutomationProperties.LiveSetting="Polite" />
-                        <ContentControl Content="{Binding UsageHint}"
-                                        ContentTemplate="{StaticResource RoutingHintTemplate}"
-                                        Focusable="False" />
-                        <ItemsControl ItemsSource="{Binding UsageRows}"
-                                      ItemTemplate="{StaticResource RoutingRowTemplate}"
-                                      Focusable="False"
-                                      Margin="0,10,0,0"
-                                      AutomationProperties.Name="Usage by model"
-                                      Visibility="{Binding HasUsageRows, Converter={StaticResource BoolToVisibility}}" />
-                    </StackPanel>
-                </Border>
+                <!-- ============================================================ Usage -->
+                <StackPanel x:Name="UsageTabContent"
+                            Visibility="{Binding IsUsageTab, Converter={StaticResource BoolToVisibility}}">
+                    <Border Style="{StaticResource DcCard}" Margin="{StaticResource DcCardGap}">
+                        <StackPanel>
+                            <ctl:DcCardHeader Symbol="DataBarVertical24" Section="Govern" Content="Usage" />
+                            <!-- The choices, only while a read can be made. Each is one tab stop; the arrow keys move the choice. -->
+                            <WrapPanel Margin="0,0,0,8"
+                                       Visibility="{Binding CanChooseUsage, Converter={StaticResource BoolToVisibility}}">
+                                <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
+                                    <TextBlock Style="{StaticResource DcCaption}"
+                                               Margin="0,0,8,0"
+                                               VerticalAlignment="Center"
+                                               Text="Period" />
+                                    <ctl:DcSegmented x:Name="PeriodSwitch"
+                                                     SelectedValue="{Binding SelectedPeriod, Mode=TwoWay}"
+                                                     AutomationProperties.Name="Usage period">
+                                        <ctl:DcSegment Value="{x:Static gw:ModelUsagePeriod.Day}" Content="Day" AutomationProperties.Name="Day" ToolTip="Last 24 hours" />
+                                        <ctl:DcSegment Value="{x:Static gw:ModelUsagePeriod.Week}" Content="Week" AutomationProperties.Name="Week" ToolTip="Last 7 days" />
+                                        <ctl:DcSegment Value="{x:Static gw:ModelUsagePeriod.Month}" Content="Month" AutomationProperties.Name="Month" ToolTip="Last 30 days" />
+                                    </ctl:DcSegmented>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <TextBlock Style="{StaticResource DcCaption}"
+                                               Margin="0,0,8,0"
+                                               VerticalAlignment="Center"
+                                               Text="Group by" />
+                                    <ctl:DcSegmented x:Name="GroupingSwitch"
+                                                     SelectedValue="{Binding SelectedGrouping, Mode=TwoWay}"
+                                                     AutomationProperties.Name="Usage grouping"
+                                                     AutomationProperties.HelpText="Group is for administrators only.">
+                                        <ctl:DcSegment Value="{x:Static gw:ModelUsageGrouping.Model}" Content="Model" AutomationProperties.Name="Model" />
+                                        <ctl:DcSegment Value="{x:Static gw:ModelUsageGrouping.Connector}" Content="Connector" AutomationProperties.Name="Connector" />
+                                        <ctl:DcSegment Value="{x:Static gw:ModelUsageGrouping.Route}" Content="Route" AutomationProperties.Name="Route" ToolTip="The route decision" />
+                                        <ctl:DcSegment Value="{x:Static gw:ModelUsageGrouping.User}" Content="User" AutomationProperties.Name="User" />
+                                        <ctl:DcSegment Value="{x:Static gw:ModelUsageGrouping.Group}" Content="Group" AutomationProperties.Name="Group" ToolTip="Administrators only" />
+                                        <ctl:DcSegment Value="{x:Static gw:ModelUsageGrouping.Profile}" Content="Profile" AutomationProperties.Name="Profile" />
+                                    </ctl:DcSegmented>
+                                </StackPanel>
+                            </WrapPanel>
+                            <TextBlock Style="{StaticResource DcTextSecondary}"
+                                       TextWrapping="Wrap"
+                                       Text="{Binding UsageText}"
+                                       AutomationProperties.LiveSetting="Polite" />
+                            <ContentControl Content="{Binding UsageHint}"
+                                            ContentTemplate="{StaticResource RoutingHintTemplate}"
+                                            Focusable="False"
+                                            Visibility="{Binding HasUsageHint, Converter={StaticResource BoolToVisibility}}" />
+                            <TextBlock Style="{StaticResource DcCaption}"
+                                       Margin="0,6,0,0"
+                                       Text="{Binding CopyNote}"
+                                       Visibility="{Binding HasCopyNote, Converter={StaticResource BoolToVisibility}}" />
+                            <ItemsControl ItemsSource="{Binding UsageRows}"
+                                          ItemTemplate="{StaticResource RoutingRowTemplate}"
+                                          Focusable="False"
+                                          Margin="0,10,0,0"
+                                          AutomationProperties.Name="Usage rows"
+                                          Visibility="{Binding HasUsageRows, Converter={StaticResource BoolToVisibility}}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
 
-                <Border Style="{StaticResource DcCard}"
-                        Margin="{StaticResource DcCardGap}"
-                        Visibility="{Binding HasPrices, Converter={StaticResource BoolToVisibility}}">
-                    <StackPanel>
-                        <ctl:DcCardHeader Symbol="Tag24" Section="Govern" Content="Prices" />
-                        <ItemsControl ItemsSource="{Binding PriceRows}"
-                                      ItemTemplate="{StaticResource RoutingRowTemplate}"
-                                      Focusable="False"
-                                      AutomationProperties.Name="Prices" />
-                    </StackPanel>
-                </Border>
-            </StackPanel>
+                <!-- ============================================================ Prices -->
+                <StackPanel x:Name="PricesTabContent"
+                            Visibility="{Binding IsPricesTab, Converter={StaticResource BoolToVisibility}}">
+                    <Border Style="{StaticResource DcCard}" Margin="{StaticResource DcCardGap}">
+                        <StackPanel>
+                            <ctl:DcCardHeader Symbol="Tag24" Section="Govern" Content="Prices" />
+                            <TextBlock Style="{StaticResource DcBody}" TextWrapping="Wrap" Text="{x:Static vm:RoutingPanelViewModel.PricesUnitText}" />
+                            <TextBlock Style="{StaticResource DcCaption}"
+                                       Margin="0,2,0,0"
+                                       TextWrapping="Wrap"
+                                       Text="{x:Static vm:RoutingPanelViewModel.PricesUnverifiedText}" />
+                            <TextBlock Style="{StaticResource DcTextSecondary}"
+                                       Margin="0,10,0,0"
+                                       TextWrapping="Wrap"
+                                       Text="{Binding PricesText}"
+                                       Visibility="{Binding HasPricesText, Converter={StaticResource BoolToVisibility}}" />
+                            <ItemsControl ItemsSource="{Binding PriceRows}"
+                                          ItemTemplate="{StaticResource RoutingRowTemplate}"
+                                          Focusable="False"
+                                          Margin="0,10,0,0"
+                                          AutomationProperties.Name="Price table"
+                                          Visibility="{Binding HasPrices, Converter={StaticResource BoolToVisibility}}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
         </ScrollViewer>
     </Grid>
 </UserControl>

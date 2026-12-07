@@ -12,8 +12,17 @@ public enum ModelUsageStatus
     /// <summary>The gateway answered <c>enabled: false</c>: the usage store is off on the running gateway.</summary>
     StoreOff,
 
-    /// <summary>Nothing usable: the route is missing (404), refused (401/403), failed (5xx), timed out, was too large, or is not a usage report.</summary>
+    /// <summary>Nothing usable: the route is missing (404), refused (401), failed (5xx), timed out, was too large, or is not a usage report.</summary>
     Unreadable,
+
+    /// <summary>
+    /// The gateway refused the rollup for this caller (HTTP 403, <c>modelusage.ErrAdminOnly</c>): the per-group rollup for a non-administrator, or any
+    /// rollup for a caller it identified as nobody (<c>store.go</c> Run@1.0.10 and 1.0.11). Only <see cref="ModelUsageReader.ReportFromGateway"/> gives it.
+    /// </summary>
+    NotPermitted,
+
+    /// <summary>The gateway does not know the rollup (HTTP 400, <c>unknown rollup</c>). Only <see cref="ModelUsageReader.ReportFromGateway"/> gives it.</summary>
+    NotSupported,
 }
 
 /// <summary>
@@ -55,6 +64,12 @@ public sealed record ModelUsageReport(ModelUsageStatus Status, IReadOnlyList<Mod
 
     /// <summary>The gateway's usage store is off.</summary>
     public static ModelUsageReport Off { get; } = new(ModelUsageStatus.StoreOff, [], false, string.Empty);
+
+    /// <summary>The gateway refused the rollup for this caller (HTTP 403).</summary>
+    public static ModelUsageReport NotPermitted { get; } = new(ModelUsageStatus.NotPermitted, [], false, string.Empty);
+
+    /// <summary>The gateway does not know the rollup (HTTP 400).</summary>
+    public static ModelUsageReport NotSupported { get; } = new(ModelUsageStatus.NotSupported, [], false, string.Empty);
 }
 
 /// <summary>
@@ -78,6 +93,9 @@ public static class ModelUsageReader
 
     /// <summary>The longest answer read (64 KiB).</summary>
     public const int MaxBytes = 64 * 1024;
+
+    /// <summary>The longest row key kept: a model entry, a connector, a route decision, a profile, a group, or an owner key such as <c>windows_sid:S-1-…</c>.</summary>
+    public const int KeyLimit = 128;
 
     /// <summary>Turns the gateway client's answer into a summary. The document is not disposed here.</summary>
     public static ModelUsageSummary FromGateway(GatewayResult<JsonDocument> result)
@@ -149,12 +167,28 @@ public static class ModelUsageReader
         return new ModelUsageSummary(ModelUsageStatus.Recorded, rows, calls, priced, cost, rows >= RowLimit);
     }
 
-    /// <summary>Turns the gateway client's answer into a report with rows. The document is not disposed here.</summary>
+    /// <summary>
+    /// Turns the gateway client's answer into a report with rows. The document is not disposed here. HTTP 403 is
+    /// <see cref="ModelUsageStatus.NotPermitted"/> and HTTP 400 <see cref="ModelUsageStatus.NotSupported"/> (<c>api_usage.go</c> handleUsage@1.0.10 and
+    /// 1.0.11; the app only sends periods the gateway accepts, so a 400 is the rollup); any other failure is unreadable.
+    /// </summary>
     public static ModelUsageReport ReportFromGateway(GatewayResult<JsonDocument> result)
     {
         ArgumentNullException.ThrowIfNull(result);
 
-        return result.IsOk && result.Value is { } document ? ParseReport(document.RootElement) : ModelUsageReport.Unreadable;
+        if (result.IsOk && result.Value is { } document)
+        {
+            return ParseReport(document.RootElement);
+        }
+
+        // handleUsage answers both with http.Error's plain text. A 403 that carries a JSON error is the gateway's request guard (a missing client
+        // header, a foreign Origin), not the rollup: that stays unreadable.
+        return (result.Status, result.HttpStatusCode) switch
+        {
+            (GatewayStatus.Unauthorized, 403) => ModelUsageReport.NotPermitted,
+            (GatewayStatus.Error, 400) => ModelUsageReport.NotSupported,
+            _ => ModelUsageReport.Unreadable,
+        };
     }
 
     /// <summary>Reads a body from text into a report (fixtures and tests); text that is not JSON is <see cref="ModelUsageStatus.Unreadable"/>.</summary>
@@ -201,7 +235,7 @@ public static class ModelUsageReader
 
                 seen++;
                 var key = row.TryGetProperty("key", out var k) && k.ValueKind == JsonValueKind.String
-                    ? Models.RoutingHealth.Bound(k.GetString(), 64)
+                    ? Models.RoutingHealth.Bound(k.GetString(), KeyLimit)
                     : string.Empty;
                 if (key.Length == 0)
                 {
@@ -245,4 +279,108 @@ public static class ModelUsageReader
         row.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var n) && n > 0 ? n : 0;
 
     private static long Add(long total, long next) => next > long.MaxValue - total ? long.MaxValue : total + next;
+}
+
+/// <summary>The usage windows the Routing page offers (the Mac's Day / Week / Month, <c>RuntimeFeaturesView.swift</c>@v1.1.40).</summary>
+public enum ModelUsagePeriod
+{
+    /// <summary>The last 24 hours (<c>since=24h</c>).</summary>
+    Day,
+
+    /// <summary>The last 7 days (<c>since=7d</c>).</summary>
+    Week,
+
+    /// <summary>The last 30 days (<c>since=30d</c>).</summary>
+    Month,
+}
+
+/// <summary>The rollups the Routing page offers (the Mac's six, in its order).</summary>
+public enum ModelUsageGrouping
+{
+    /// <summary><c>by=model</c>: one row per price-table entry, plus <c>other</c>.</summary>
+    Model,
+
+    /// <summary><c>by=connector</c>.</summary>
+    Connector,
+
+    /// <summary><c>by=route</c>: the route decision.</summary>
+    Route,
+
+    /// <summary><c>by=user</c>: the usage owner; a non-administrator gets only their own row.</summary>
+    User,
+
+    /// <summary><c>by=group</c>: administrators only (HTTP 403 for anyone else).</summary>
+    Group,
+
+    /// <summary><c>by=profile</c>.</summary>
+    Profile,
+}
+
+/// <summary>
+/// The only <c>GET /usage</c> queries the Routing page sends: every part is a constant picked by an enum value, so nothing typed and nothing the
+/// runtime said reaches the URL. The gateway takes <c>since</c> as a Go duration or <c>Nd</c> days (1-3650) and the rollups below at 1.0.10 and 1.0.11
+/// (<c>api_usage.go</c> parseUsageWindow and handleUsage, <c>store.go</c> byColumn and the group rollup); <see cref="ModelUsageReader.RowLimit"/> bounds the rows.
+/// </summary>
+public static class ModelUsageQuery
+{
+    private const string Limit = "&limit=100";
+
+    /// <summary>Every period, in the order shown.</summary>
+    public static IReadOnlyList<ModelUsagePeriod> Periods { get; } = [ModelUsagePeriod.Day, ModelUsagePeriod.Week, ModelUsagePeriod.Month];
+
+    /// <summary>Every grouping, in the order shown.</summary>
+    public static IReadOnlyList<ModelUsageGrouping> Groupings { get; } =
+        [ModelUsageGrouping.Model, ModelUsageGrouping.Connector, ModelUsageGrouping.Route, ModelUsageGrouping.User, ModelUsageGrouping.Group, ModelUsageGrouping.Profile];
+
+    /// <summary>Every route this class can build: the whole allow-list.</summary>
+    public static IReadOnlySet<string> AllRoutes { get; } = BuildAll();
+
+    /// <summary>The <c>since</c> value of a period; an undefined value throws.</summary>
+    public static string Since(ModelUsagePeriod period) => period switch
+    {
+        ModelUsagePeriod.Day => "24h",
+        ModelUsagePeriod.Week => "7d",
+        ModelUsagePeriod.Month => "30d",
+        _ => throw new ArgumentOutOfRangeException(nameof(period)),
+    };
+
+    /// <summary>The <c>by</c> value of a grouping; an undefined value throws.</summary>
+    public static string By(ModelUsageGrouping grouping) => grouping switch
+    {
+        ModelUsageGrouping.Model => "model",
+        ModelUsageGrouping.Connector => "connector",
+        ModelUsageGrouping.Route => "route",
+        ModelUsageGrouping.User => "user",
+        ModelUsageGrouping.Group => "group",
+        ModelUsageGrouping.Profile => "profile",
+        _ => throw new ArgumentOutOfRangeException(nameof(grouping)),
+    };
+
+    /// <summary>The route and query for a period and a grouping; an undefined value throws. Day by model is <see cref="ModelUsageReader.Route"/>.</summary>
+    public static string Route(ModelUsagePeriod period, ModelUsageGrouping grouping) => Build(period, grouping);
+
+    /// <summary>The window in words: <c>last 24 h</c>, <c>last 7 days</c>, <c>last 30 days</c>.</summary>
+    public static string Window(ModelUsagePeriod period) => period switch
+    {
+        ModelUsagePeriod.Day => "last 24 h",
+        ModelUsagePeriod.Week => "last 7 days",
+        ModelUsagePeriod.Month => "last 30 days",
+        _ => throw new ArgumentOutOfRangeException(nameof(period)),
+    };
+
+    private static string Build(ModelUsagePeriod period, ModelUsageGrouping grouping) => "usage?by=" + By(grouping) + "&since=" + Since(period) + Limit;
+
+    private static HashSet<string> BuildAll()
+    {
+        var all = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var period in Periods)
+        {
+            foreach (var grouping in Groupings)
+            {
+                _ = all.Add(Build(period, grouping));
+            }
+        }
+
+        return all;
+    }
 }
