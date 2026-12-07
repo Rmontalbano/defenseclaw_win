@@ -87,6 +87,9 @@ public sealed class OverviewObservabilityLayoutTests
                     var view = shell.Show<OverviewPanel>();
                     var vm = (OverviewPanelViewModel)shell.ViewModel;
                     vm.Apply(snapshot);
+
+                    // Observability is a section that is closed at first (CUST-474): these tests are about its card, so open it.
+                    vm.ObservabilitySection.IsExpanded = true;
                     shell.Host.Relayout();
                     return (view, vm);
                 });

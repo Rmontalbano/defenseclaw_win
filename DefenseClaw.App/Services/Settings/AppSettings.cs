@@ -34,6 +34,9 @@ internal sealed record AppSettings(
     PaletteSettings Palette,
     SeenSettings Seen)
 {
+    /// <summary>Which collapsible page sections are open (CUST-474); see <see cref="DisclosureSettings"/>.</summary>
+    public DisclosureSettings Disclosure { get; init; } = new();
+
     /// <summary>A fresh install: every section at its defaults.</summary>
     public static AppSettings Defaults { get; } = new(
         AppearanceSettings.Defaults,
@@ -63,7 +66,8 @@ internal enum AppSettingsSections
     Archive = 128,
     Palette = 256,
     Seen = 512,
-    All = Appearance | Monitoring | Notifications | Startup | Connection | Updates | Developer | Archive | Palette | Seen,
+    Disclosure = 1024,
+    All = Appearance | Monitoring | Notifications | Startup | Connection | Updates | Developer | Archive | Palette | Seen | Disclosure,
 }
 
 /// <summary>Monitoring: how often the gateway's health is polled, and whether polling is paused (the Mac's "pulse interval").</summary>
@@ -473,6 +477,11 @@ internal sealed class AppSettingsChangedEventArgs : EventArgs
         if (before.Seen != after.Seen)
         {
             sections |= AppSettingsSections.Seen;
+        }
+
+        if (before.Disclosure != after.Disclosure)
+        {
+            sections |= AppSettingsSections.Disclosure;
         }
 
         return sections;

@@ -32,6 +32,7 @@ internal static class AppSettingsCodec
     public const string ArchiveKey = "archive";
     public const string PaletteKey = "palette";
     public const string SeenKey = "seen";
+    public const string DisclosureKey = "disclosure";
 
     /// <summary>Reads every section out of <paramref name="root"/>. Never throws.</summary>
     public static AppSettings Read(JsonObject root)
@@ -48,7 +49,10 @@ internal static class AppSettingsCodec
             ReadDeveloper(Section(root, DeveloperKey)),
             ReadArchive(Section(root, ArchiveKey)),
             ReadPalette(Section(root, PaletteKey)),
-            ReadSeen(Section(root, SeenKey)));
+            ReadSeen(Section(root, SeenKey)))
+        {
+            Disclosure = ReadDisclosure(Section(root, DisclosureKey)),
+        };
     }
 
     /// <summary>Writes the given sections of <paramref name="settings"/> into <paramref name="root"/>, leaving every other member as it is.</summary>
@@ -139,6 +143,36 @@ internal static class AppSettingsCodec
                 Put(target, panelId, marker);
             }
         }
+
+        if ((sections & AppSettingsSections.Disclosure) != 0)
+        {
+            // One boolean per section key; additive, so a key this build does not know keeps its member.
+            var target = SectionForWrite(root, DisclosureKey);
+            foreach (var (key, open) in settings.Disclosure.Expanded)
+            {
+                Put(target, key, open);
+            }
+        }
+    }
+
+    /// <summary>The open/closed sections: every member whose value is a boolean. Anything else is skipped, so that section is at its default.</summary>
+    private static DisclosureSettings ReadDisclosure(JsonObject? section)
+    {
+        if (section is null)
+        {
+            return new DisclosureSettings();
+        }
+
+        var entries = new Dictionary<string, bool>(StringComparer.Ordinal);
+        foreach (var (key, node) in section)
+        {
+            if (node is JsonValue value && value.TryGetValue<bool>(out var open))
+            {
+                entries[key] = open;
+            }
+        }
+
+        return new DisclosureSettings { Expanded = entries };
     }
 
     // ------------------------------------------------------------------ sections

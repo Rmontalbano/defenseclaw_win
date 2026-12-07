@@ -31,6 +31,7 @@ public sealed partial class OverviewPanelViewModel : IAcceptsNavigation
         if (payload is OverviewFocus { Section: OverviewFocus.DoctorSection })
         {
             DoctorFocusPending = true;
+            OpenHealthSectionForFocus();
             DoctorFocusRequested?.Invoke(this, EventArgs.Empty);
         }
     }

@@ -5,10 +5,11 @@
              xmlns:ctl="clr-namespace:DefenseClaw.App.Views.Controls"
              xmlns:panels="clr-namespace:DefenseClaw.App.Views.Panels">
     <!--
-        Dashboard in the Mac's order (CUST-209): What Needs Attention (top three), an equal-height hero row - Services, Scanners, Enforcement
-        (2 x 2 buttons that open the panel each number comes from, CUST-205) - Quick Actions, Configuration, Connectors, Observability,
-        Activity (last 24 h) and Doctor beside the discovered AI agents. Under 1000 DIPs of panel width the hero row is Services and Scanners
-        over Enforcement, and Doctor and the agents stack.
+        Dashboard in Mac 1.1.40's order (CUST-474): the gateway headline, What Needs Attention (top three), Enforcement (four tiles in one row, each a
+        button into the panel its number comes from, CUST-205), Connectors, Services beside Scanners, Quick Actions, then four collapsible
+        sections: Activity (open at first), Health checks and discovered agents, Configuration and Observability (closed at first). A section
+        stays as it was left (the settings store). Urgent things are never inside a closed section: attention and the pending restart are above
+        all of them, the two error bars sit outside the collapsible part, and a section header counts the warnings drawn inside it.
 
         Every severity / state colour is a Tag on a Dc* tone style bound to the plain string key the view-model already exposes, so every
         style and both modes track the tokens and no converter is needed. The mono bracket tags ([!] [*] [>] [OK]) and the state words are
@@ -19,50 +20,58 @@
         (doctor progress, a diagnostic's result) is a polite live region. The chart is one named picture with its totals as help text.
     -->
     <UserControl.Resources>
-        <!--
-            The hero row is one grid of six equal columns, and each card says how many it takes (the 12 DIP gaps are card margins, so there is
-            no gap column to keep empty). Wide: three cards of two columns, Services | Scanners | Enforcement, all in row 0, so they are as tall as
-            the tallest. Compact (panel under 1000 DIPs): Services and Scanners take three columns each, and Enforcement drops to row 1 across all six.
-        -->
+        <!-- Services | Scanners: two equal halves of one grid row, so the cards are as tall as the taller one. -->
         <Style x:Key="OverviewHeroServices" TargetType="Border" BasedOn="{StaticResource DcCard}">
-            <Setter Property="Grid.Row" Value="0" />
             <Setter Property="Grid.Column" Value="0" />
-            <Setter Property="Grid.ColumnSpan" Value="2" />
             <Setter Property="Margin" Value="0,0,6,0" />
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding Path=(panels:CompactLayout.IsCompact), RelativeSource={RelativeSource Self}}" Value="True">
-                    <Setter Property="Grid.ColumnSpan" Value="3" />
-                </DataTrigger>
-            </Style.Triggers>
         </Style>
 
         <Style x:Key="OverviewHeroScanners" TargetType="Border" BasedOn="{StaticResource DcCard}">
-            <Setter Property="Grid.Row" Value="0" />
-            <Setter Property="Grid.Column" Value="2" />
-            <Setter Property="Grid.ColumnSpan" Value="2" />
-            <Setter Property="Margin" Value="6,0,6,0" />
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding Path=(panels:CompactLayout.IsCompact), RelativeSource={RelativeSource Self}}" Value="True">
-                    <Setter Property="Grid.Column" Value="3" />
-                    <Setter Property="Grid.ColumnSpan" Value="3" />
-                    <Setter Property="Margin" Value="6,0,0,0" />
-                </DataTrigger>
-            </Style.Triggers>
+            <Setter Property="Grid.Column" Value="1" />
+            <Setter Property="Margin" Value="6,0,0,0" />
         </Style>
 
-        <Style x:Key="OverviewEnforcementCard" TargetType="Border" BasedOn="{StaticResource DcCard}">
-            <Setter Property="Grid.Row" Value="0" />
-            <Setter Property="Grid.Column" Value="4" />
-            <Setter Property="Grid.ColumnSpan" Value="2" />
-            <Setter Property="Margin" Value="6,0,0,0" />
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding Path=(panels:CompactLayout.IsCompact), RelativeSource={RelativeSource Self}}" Value="True">
-                    <Setter Property="Grid.Row" Value="1" />
-                    <Setter Property="Grid.Column" Value="0" />
-                    <Setter Property="Grid.ColumnSpan" Value="6" />
-                    <Setter Property="Margin" Value="0,12,0,0" />
-                </DataTrigger>
-            </Style.Triggers>
+        <!-- The header of a collapsible section (the Mac's DCDisclosureSection): chevron, title, and the count of warnings inside it. The whole line is the button. -->
+        <Style x:Key="OverviewDisclosureHeader" TargetType="ToggleButton">
+            <Setter Property="Margin" Value="0,2,0,10" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource DcFocusVisualStyle}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Chrome" Background="Transparent" CornerRadius="{DynamicResource DcRadiusS}" Padding="2,4,6,4">
+                            <StackPanel Orientation="Horizontal">
+                                <ctl:DcSymbolIcon x:Name="Glyph"
+                                                  Margin="0,0,8,0"
+                                                  VerticalAlignment="Center"
+                                                  FontSize="14"
+                                                  Foreground="{DynamicResource DcTextSecondaryBrush}"
+                                                  Symbol="ChevronRight24" />
+                                <TextBlock Style="{StaticResource DcSectionHeader}"
+                                           Margin="0"
+                                           VerticalAlignment="Center"
+                                           Text="{Binding Title}" />
+                                <Border Style="{StaticResource DcBadge}"
+                                        Margin="10,0,0,0"
+                                        VerticalAlignment="Center"
+                                        Tag="Warn"
+                                        Visibility="{Binding HasWarnings, Converter={StaticResource BoolToVisibility}}">
+                                    <TextBlock Style="{StaticResource DcBadgeText}" Text="{Binding WarningText}" />
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Glyph" Property="Symbol" Value="ChevronDown24" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource DcSubtleBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
 
         <!-- Doctor | Agents: two halves; under 1000 DIPs the doctor takes the row and the agents drop under it. -->
@@ -400,590 +409,71 @@
                     </StackPanel>
                 </Border>
 
-                <!-- 2. Hero row. Wide: Services | Scanners | Enforcement. Narrow: Services | Scanners over Enforcement. The cells of a
-                     grid row are as tall as its tallest card, so the cards are equal height without measuring anything. -->
-                <Grid Margin="{StaticResource DcCardGap}">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-
-                    <!-- Services: dot, name, state word, detail. -->
-                    <Border Style="{StaticResource OverviewHeroServices}">
-                        <StackPanel>
-                            <ctl:DcCardHeader Symbol="Layer24" Section="Overview" Content="Services" />
-                            <TextBlock Style="{StaticResource DcCaption}"
-                                       TextWrapping="Wrap"
-                                       Text="{Binding HealthTrustNote}" />
-                            <ItemsControl ItemsSource="{Binding ServiceRows}"
-                                          Grid.IsSharedSizeScope="True"
-                                          AutomationProperties.Name="Services">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Grid Margin="0,0,0,7">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="Auto" SharedSizeGroup="ServiceName" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto" />
-                                                <RowDefinition Height="Auto" />
-                                            </Grid.RowDefinitions>
-                                            <ctl:DcStatusGlyph Grid.Row="0"
-                                                               Grid.Column="0"
-                                                               Tone="{Binding StateKey}"
-                                                               SlotHeight="18"
-                                                               Margin="0,0,8,0"
-                                                               VerticalAlignment="Top" />
-                                            <TextBlock Grid.Row="0"
-                                                       Grid.Column="1"
-                                                       Style="{StaticResource DcBody}"
-                                                       FontWeight="SemiBold"
+                <!-- 2. Enforcement: four tiles in one row, each a button into the panel its number comes from (CUST-205). -->
+                <Border Style="{StaticResource DcCard}" Margin="{StaticResource DcCardGap}">
+                    <StackPanel>
+                        <ctl:DcCardHeader Symbol="ShieldCheckmark24" Section="Govern" Content="{Binding EnforcementTitle}" />
+                        <ItemsControl ItemsSource="{Binding EnforcementCards}"
+                                      Margin="0,0,-8,0"
+                                      KeyboardNavigation.TabNavigation="Continue"
+                                      AutomationProperties.Name="Enforcement">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Columns="4" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Style="{StaticResource DcInteractiveTile}"
+                                            Margin="0,0,8,8"
+                                            Command="{Binding Command}"
+                                            ToolTip="{Binding ToolTipText}"
+                                            AutomationProperties.Name="{Binding AutomationName}"
+                                            AutomationProperties.HelpText="{Binding AutomationHint}">
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource DcCaption}"
+                                                       TextTrimming="CharacterEllipsis"
                                                        TextWrapping="NoWrap"
-                                                       Margin="0,0,12,0"
-                                                       Text="{Binding Name}" />
-                                            <!-- Wraps (the state word is NoWrap everywhere else): the Sandbox card's is a sentence, "not supported on Windows". -->
-                                            <TextBlock Grid.Row="0"
-                                                       Grid.Column="2"
-                                                       Style="{StaticResource OverviewStateWord}"
-                                                       TextWrapping="Wrap"
-                                                       Tag="{Binding StateKey}"
-                                                       Text="{Binding StateText}" />
-                                            <TextBlock Grid.Row="1"
-                                                       Grid.Column="1"
-                                                       Grid.ColumnSpan="2"
-                                                       Style="{StaticResource DcCaption}"
-                                                       Margin="0,1,0,0"
-                                                       Visibility="{Binding HasSummary, Converter={StaticResource BoolToVisibility}}"
-                                                       Text="{Binding Summary}" />
-                                        </Grid>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Scanners: dot, name, state word at the right, the detail under the name. -->
-                    <Border Style="{StaticResource OverviewHeroScanners}">
-                        <StackPanel>
-                            <ctl:DcCardHeader Symbol="ScanText24" Section="Govern" Content="{Binding ScannersTitle}" />
-                            <TextBlock Style="{StaticResource DcCaption}"
-                                       TextWrapping="Wrap"
-                                       Text="{Binding HealthTrustNote}" />
-                            <ItemsControl ItemsSource="{Binding ScannerRows}"
-                                          AutomationProperties.Name="Scanners">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Grid Margin="0,0,0,7">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto" />
-                                                <RowDefinition Height="Auto" />
-                                            </Grid.RowDefinitions>
-                                            <ctl:DcStatusGlyph Grid.Row="0"
-                                                               Grid.Column="0"
-                                                               Tone="{Binding StateKey}"
-                                                               SlotHeight="18"
-                                                               Margin="0,0,8,0"
-                                                               VerticalAlignment="Top" />
-                                            <TextBlock Grid.Row="0"
-                                                       Grid.Column="1"
-                                                       Style="{StaticResource DcBody}"
-                                                       FontWeight="SemiBold"
-                                                       Text="{Binding Name}" />
-                                            <TextBlock Grid.Row="0"
-                                                       Grid.Column="2"
-                                                       Style="{StaticResource OverviewStateWord}"
-                                                       Tag="{Binding StateKey}"
-                                                       Margin="8,0,0,0"
-                                                       Text="{Binding StateText}" />
-                                            <TextBlock Grid.Row="1"
-                                                       Grid.Column="1"
-                                                       Grid.ColumnSpan="2"
-                                                       Style="{StaticResource DcCaption}"
-                                                       Margin="0,1,0,0"
-                                                       Visibility="{Binding HasDetail, Converter={StaticResource BoolToVisibility}}"
-                                                       Text="{Binding Detail}" />
-                                        </Grid>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Enforcement: four tiles, each a button into the panel its number comes from (CUST-205). -->
-                    <Border Style="{StaticResource OverviewEnforcementCard}">
-                        <StackPanel>
-                            <ctl:DcCardHeader Symbol="ShieldCheckmark24" Section="Govern" Content="{Binding EnforcementTitle}" />
-                            <ItemsControl ItemsSource="{Binding EnforcementCards}"
-                                          Margin="0,0,-8,0"
-                                          KeyboardNavigation.TabNavigation="Continue"
-                                          AutomationProperties.Name="Enforcement">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <UniformGrid Columns="2" />
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Button Style="{StaticResource DcInteractiveTile}"
-                                                Margin="0,0,8,8"
-                                                Command="{Binding Command}"
-                                                ToolTip="{Binding ToolTipText}"
-                                                AutomationProperties.Name="{Binding AutomationName}"
-                                                AutomationProperties.HelpText="{Binding AutomationHint}">
-                                            <StackPanel>
-                                                <TextBlock Style="{StaticResource DcCaption}"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           TextWrapping="NoWrap"
-                                                           Text="{Binding Title}" />
-                                                <TextBlock Style="{StaticResource OverviewTileValue}"
-                                                           FontSize="30"
-                                                           Margin="0,4,0,4"
-                                                           Tag="{Binding ToneKey}"
-                                                           Text="{Binding Value}" />
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0"
-                                                               Style="{StaticResource DcCaption}"
-                                                               TextWrapping="Wrap"
-                                                               Text="{Binding Caption}" />
-                                                    <ctl:DcSymbolIcon Grid.Column="1"
-                                                                      Symbol="ChevronRight16"
-                                                                      Style="{StaticResource DcIconMuted}"
-                                                                      FontSize="12"
-                                                                      Margin="6,0,0,0" />
-                                                </Grid>
-                                            </StackPanel>
-                                        </Button>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                            <TextBlock Style="{StaticResource DcCaption}" Margin="0,2,0,0">
-                                <Run Text="Block and allow lists: " />
-                                <Run Text="{Binding EnforcementSummary, Mode=OneWay}" />
-                            </TextBlock>
-                            <TextBlock Style="{StaticResource DcCaption}"
-                                       Margin="0,2,0,0"
-                                       Text="{Binding EnforcementNote}" />
-                            <TextBlock Style="{StaticResource DcCaption}"
-                                       Margin="0,6,0,0"
-                                       Text="{Binding EnforcementUpdatedText}" />
-                        </StackPanel>
-                    </Border>
-                </Grid>
-
-                <!-- 3. Quick Actions: nothing runs until asked, and nothing that changes state runs without the review. -->
-                <Border Style="{StaticResource DcCard}" Margin="{StaticResource DcCardGap}">
-                    <StackPanel>
-                        <ctl:DcCardHeader Symbol="Flash24" Tint="Amber" Content="Quick Actions" />
-                        <WrapPanel>
-                            <ui:Button Content="Scan Skills"
-                                       Margin="0,0,8,8"
-                                       Icon="{ctl:DcSymbolIcon ScanText24}"
-                                       Command="{Binding ScanSkillsCommand}"
-                                       ToolTip="{Binding ScanSkillsTip}"
-                                       ToolTipService.ShowOnDisabled="True"
-                                       AutomationProperties.HelpText="Runs defenseclaw skill scan --all after you confirm it. The scan records results and findings." />
-                            <ui:Button Content="Open Inventory"
-                                       Margin="0,0,8,8"
-                                       Icon="{ctl:DcSymbolIcon BookDatabase24}"
-                                       Command="{Binding OpenInventoryCommand}"
-                                       ToolTip="Open the Inventory panel."
-                                       AutomationProperties.HelpText="Opens the Inventory panel." />
-                            <ui:Button Content="{Binding GatewayActionLabel}"
-                                       Margin="0,0,8,8"
-                                       Icon="{ctl:DcSymbolIcon ArrowClockwise24}"
-                                       Command="{Binding RunGatewayActionCommand}"
-                                       ToolTip="{Binding GatewayActionTip}"
-                                       ToolTipService.ShowOnDisabled="True"
-                                       AutomationProperties.HelpText="Starts or restarts the gateway after you confirm the command." />
-                            <ui:Button Content="Run Doctor"
-                                       Margin="0,0,8,8"
-                                       Icon="{ctl:DcSymbolIcon Stethoscope24}"
-                                       Command="{Binding RunDoctorCommand}"
-                                       ToolTip="Runs 'defenseclaw doctor': read-only probes, usually 10-30 seconds."
-                                       AutomationProperties.HelpText="Runs defenseclaw doctor: read-only probes, usually 10 to 30 seconds. It writes only its results cache." />
-
-                            <!-- The TUI's buttons by text (CUST-274). Each is drawn only while it applies; the review (or, for the keys, the console) comes first. -->
-                            <ui:Button Content="Enable AI discovery"
-                                       Margin="0,0,8,8"
-                                       Icon="{ctl:DcSymbolIcon Power24}"
-                                       Command="{Binding EnableAiDiscoveryCommand}"
-                                       ToolTip="{Binding EnableAiDiscoveryTip}"
-                                       ToolTipService.ShowOnDisabled="True"
-                                       Visibility="{Binding ShowEnableAiDiscovery, Converter={StaticResource BoolToVisibility}}"
-                                       AutomationProperties.HelpText="Runs defenseclaw agent discovery enable --yes after you confirm. Turns AI discovery on in config.yaml, restarts the gateway and asks for a first scan." />
-                            <ui:Button Content="Scan AI discovery"
-                                       Margin="0,0,8,8"
-                                       Icon="{ctl:DcSymbolIcon Sparkle24}"
-                                       Command="{Binding ScanAiDiscoveryCommand}"
-                                       ToolTip="{Binding ScanAiDiscoveryTip}"
-                                       ToolTipService.ShowOnDisabled="True"
-                                       Visibility="{Binding ShowScanAiDiscovery, Converter={StaticResource BoolToVisibility}}"
-                                       AutomationProperties.HelpText="Runs defenseclaw agent discovery scan after you confirm: one AI discovery scan now." />
-                            <ui:Button Content="Fill missing keys"
-                                       Margin="0,0,8,8"
-                                       Icon="{ctl:DcSymbolIcon Key24}"
-                                       Command="{Binding FillKeysInConsoleCommand}"
-                                       ToolTip="{Binding FillMissingKeysTip}"
-                                       ToolTipService.ShowOnDisabled="True"
-                                       Visibility="{Binding ShowFillMissingKeys, Converter={StaticResource BoolToVisibility}}"
-                                       AutomationProperties.HelpText="Opens a console running defenseclaw keys fill-missing --yes. Type each unset key at its hidden prompt there." />
-                            <ui:Button Content="{Binding NotificationsLabel}"
-                                       Margin="0,0,8,8"
-                                       Icon="{ctl:DcSymbolIcon Alert24}"
-                                       Command="{Binding ToggleNotificationsCommand}"
-                                       ToolTip="{Binding NotificationsTip}"
-                                       ToolTipService.ShowOnDisabled="True"
-                                       AutomationProperties.HelpText="Turns gateway desktop notifications on or off with defenseclaw setup notifications, after you confirm. Tray alerts are separate." />
-                            <ui:DropDownButton Content="Diagnostics"
-                                               Margin="0,0,8,8"
-                                               Icon="{ctl:DcSymbolIcon MoreHorizontal24}"
-                                               AutomationProperties.Name="Diagnostics"
-                                               AutomationProperties.HelpText="A menu of read-only checks, gateway stop and restart, which ask first, and the command palette.">
-                                <ui:DropDownButton.Flyout>
-                                    <ContextMenu>
-                                        <MenuItem Header="Validate configuration"
-                                                  ToolTip="defenseclaw config validate"
-                                                  Command="{Binding PlacementTarget.DataContext.RunDiagnosticCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                                                  CommandParameter="{Binding PlacementTarget.DataContext.Diagnostics[0], RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
-                                        <MenuItem Header="Check credentials"
-                                                  ToolTip="defenseclaw keys check"
-                                                  Command="{Binding PlacementTarget.DataContext.RunDiagnosticCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                                                  CommandParameter="{Binding PlacementTarget.DataContext.Diagnostics[1], RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
-                                        <MenuItem Header="Gateway status"
-                                                  ToolTip="defenseclaw-gateway status"
-                                                  Command="{Binding PlacementTarget.DataContext.RunDiagnosticCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                                                  CommandParameter="{Binding PlacementTarget.DataContext.Diagnostics[2], RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
-                                        <MenuItem Header="Show provenance"
-                                                  ToolTip="defenseclaw-gateway provenance show"
-                                                  Command="{Binding PlacementTarget.DataContext.RunDiagnosticCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                                                  CommandParameter="{Binding PlacementTarget.DataContext.Diagnostics[3], RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
-                                        <MenuItem Header="List policies"
-                                                  ToolTip="defenseclaw policy list"
-                                                  Command="{Binding PlacementTarget.DataContext.RunDiagnosticCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                                                  CommandParameter="{Binding PlacementTarget.DataContext.Diagnostics[4], RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
-                                        <Separator />
-                                        <MenuItem Header="Restart Gateway…"
-                                                  ToolTip="Asks for confirmation first."
-                                                  Command="{Binding PlacementTarget.DataContext.RestartGatewayCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
-                                        <MenuItem Header="Stop Gateway…"
-                                                  ToolTip="Asks for confirmation first."
-                                                  Command="{Binding PlacementTarget.DataContext.StopGatewayCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
-                                        <Separator />
-                                        <MenuItem Header="Open Command Palette"
-                                                  Command="{Binding PlacementTarget.DataContext.OpenCommandPaletteCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
-                                    </ContextMenu>
-                                </ui:DropDownButton.Flyout>
-                            </ui:DropDownButton>
-                        </WrapPanel>
-
-                        <!--
-                            "Run gateway as administrator", under the buttons as on the Mac. Flipping it starts and stops nothing; the gateway actions above
-                            then read "Start / Restart Gateway as Administrator" and ask Windows for approval after their review. Disabled, with the reason
-                            as its status line, on a runtime without runtime monitoring (0.8.10) and on an account that is not a local administrator.
-                        -->
-                        <StackPanel Margin="0,4,0,8">
-                            <ui:ToggleSwitch Content="Run gateway as administrator"
-                                             IsChecked="{Binding AdminGateway.IsOn, Mode=TwoWay}"
-                                             IsEnabled="{Binding AdminGateway.CanToggle}"
-                                             ToolTip="{Binding AdminGateway.ToggleTip}"
-                                             ToolTipService.ShowOnDisabled="True"
-                                             AutomationProperties.Name="Run gateway as administrator"
-                                             AutomationProperties.HelpText="Runs your installed gateway with administrator rights, one Windows prompt per start. Turning it on or off starts and stops nothing." />
-                            <TextBlock Style="{StaticResource DcCaption}"
-                                       TextWrapping="Wrap"
-                                       Margin="0,2,0,0"
-                                       Text="Runs the gateway as administrator, with one Windows prompt per start. Only runtime monitoring's agent-actions plane needs it." />
-                            <TextBlock Style="{StaticResource DcCaption}"
-                                       TextWrapping="Wrap"
-                                       Margin="0,2,0,0"
-                                       Text="{Binding AdminGateway.StatusText}"
-                                       AutomationProperties.LiveSetting="Polite" />
-                            <TextBlock Style="{StaticResource DcCaption}"
-                                       TextWrapping="Wrap"
-                                       Margin="0,2,0,0"
-                                       Text="{Binding AdminGateway.DetailText}"
-                                       Visibility="{Binding AdminGateway.HasDetail, Converter={StaticResource BoolToVisibility}}" />
-                            <WrapPanel Margin="0,6,0,0">
-                                <ui:Button Content="Repair ownership…"
-                                           Margin="0,0,8,0"
-                                           Icon="{ctl:DcSymbolIcon Wrench24}"
-                                           Command="{Binding AdminGateway.RepairOwnershipCommand}"
-                                           ToolTip="{Binding AdminGateway.ActionsTip}"
-                                           ToolTipService.ShowOnDisabled="True"
-                                           Visibility="{Binding AdminGateway.ShowRepair, Converter={StaticResource BoolToVisibility}}"
-                                           AutomationProperties.HelpText="Returns files in your .defenseclaw folder owned by Administrators to your account, after you confirm and approve the Windows prompt." />
-                                <ui:Button Content="Prepare administrator copy…"
-                                           Icon="{ctl:DcSymbolIcon ShieldKeyhole24}"
-                                           Command="{Binding AdminGateway.PrepareCopyCommand}"
-                                           ToolTip="{Binding AdminGateway.ActionsTip}"
-                                           ToolTipService.ShowOnDisabled="True"
-                                           Visibility="{Binding AdminGateway.ShowPrepare, Converter={StaticResource BoolToVisibility}}"
-                                           AutomationProperties.HelpText="Installs the helper and a copy of your installed gateway in Program Files, after you confirm and approve the Windows prompt." />
-                            </WrapPanel>
-                        </StackPanel>
-
-                        <!-- What a Diagnostics command did: a live region, so a screen reader hears the result without hunting for it. -->
-                        <StackPanel AutomationProperties.LiveSetting="Polite"
-                                    Visibility="{Binding HasDiagnosticMessage, Converter={StaticResource BoolToVisibility}}">
-                            <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-                                <Border Style="{StaticResource DcBadge}"
-                                        Margin="0,0,8,0"
-                                        VerticalAlignment="Center"
-                                        Tag="{Binding DiagnosticKey}">
-                                    <TextBlock Style="{StaticResource DcBadgeText}" Text="{Binding DiagnosticTitle}" />
-                                </Border>
-                                <ui:ProgressRing Width="18"
-                                                 Height="18"
-                                                 Margin="0,0,8,0"
-                                                 IsIndeterminate="True"
-                                                 Visibility="{Binding IsDiagnosticRunning, Converter={StaticResource BoolToVisibility}}" />
-                                <ui:Button Content="Cancel"
-                                           Appearance="Secondary"
-                                           Padding="8,2,8,2"
-                                           Command="{Binding CancelDiagnosticCommand}"
-                                           Visibility="{Binding IsDiagnosticRunning, Converter={StaticResource BoolToVisibility}}"
-                                           AutomationProperties.HelpText="Stop the command and kill its process tree." />
-                            </StackPanel>
-                            <TextBlock Style="{StaticResource DcCaption}"
-                                       Margin="0,6,0,0"
-                                       Text="{Binding DiagnosticMessage}" />
-                            <ctl:DcCommandOutput Margin="0,6,0,0"
-                                                 MaxHeight="180"
-                                                 OutputName="Diagnostic output"
-                                                 Visibility="{Binding HasDiagnosticOutput, Converter={StaticResource BoolToVisibility}}"
-                                                 Text="{Binding DiagnosticOutput, Mode=OneWay}" />
-                            <ui:Button Content="View in Activity"
-                                       Appearance="Transparent" BorderThickness="0"
-                                       Foreground="{DynamicResource DcAccentBrush}"
-                                       Padding="6,3,6,3"
-                                       Command="{Binding OpenActivityCommand}"
-                                       AutomationProperties.HelpText="Opens Activity, which records every command this page ran with its full output." />
-                        </StackPanel>
-                        <TextBlock Style="{StaticResource DcCaption}"
-                                   Margin="0,4,0,0"
-                                   Text="Actions that change state show the exact command and ask first. Diagnostics are read-only. Output is in Activity." />
-                    </StackPanel>
-                </Border>
-
-                <!-- 3b. Effective policy (CUST-375): what the gateway resolved for this account and connector. Not drawn on a runtime without the route. -->
-                <Border Style="{StaticResource DcCard}"
-                        Margin="{StaticResource DcCardGap}"
-                        Visibility="{Binding ShowEffectivePolicy, Converter={StaticResource BoolToVisibility}}">
-                    <StackPanel>
-                        <ctl:DcCardHeader Symbol="ShieldCheckmark24" Section="Setup" Content="{Binding EffectivePolicyTitle}" />
-                        <Border CornerRadius="{DynamicResource DcRadiusS}" ClipToBounds="True">
-                            <ItemsControl ItemsSource="{Binding EffectivePolicyRows}"
-                                          Grid.IsSharedSizeScope="True"
-                                          AutomationProperties.Name="Effective policy">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border Style="{StaticResource OverviewZebraRow}">
+                                                       Text="{Binding Title}" />
+                                            <TextBlock Style="{StaticResource OverviewTileValue}"
+                                                       FontSize="30"
+                                                       Margin="0,4,0,4"
+                                                       Tag="{Binding ToneKey}"
+                                                       Text="{Binding Value}" />
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" MinWidth="150" SharedSizeGroup="EffectivepolicyLabel" />
                                                     <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock Grid.Column="0"
-                                                           Style="{StaticResource DcBody}"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           TextWrapping="NoWrap"
-                                                           Margin="0,0,12,0"
-                                                           Text="{Binding Label}" />
-                                                <TextBlock Grid.Column="1"
-                                                           Style="{StaticResource DcToneText}"
-                                                           FontSize="{DynamicResource DcFontSize}"
-                                                           FontWeight="Normal"
+                                                           Style="{StaticResource DcCaption}"
                                                            TextWrapping="Wrap"
-                                                           Tag="{Binding ToneKey}"
-                                                           Text="{Binding Value}" />
+                                                           Text="{Binding Caption}" />
+                                                <ctl:DcSymbolIcon Grid.Column="1"
+                                                                  Symbol="ChevronRight16"
+                                                                  Style="{StaticResource DcIconMuted}"
+                                                                  FontSize="12"
+                                                                  Margin="6,0,0,0" />
                                             </Grid>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </Border>
+                                        </StackPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Style="{StaticResource DcCaption}" Margin="0,2,0,0">
+                            <Run Text="Block and allow lists: " />
+                            <Run Text="{Binding EnforcementSummary, Mode=OneWay}" />
+                        </TextBlock>
                         <TextBlock Style="{StaticResource DcCaption}"
-                                   Margin="0,4,0,0"
-                                   TextWrapping="Wrap"
-                                   Text="{Binding EffectivePolicyNote}" />
+                                   Margin="0,2,0,0"
+                                   Text="{Binding EnforcementNote}" />
+                        <TextBlock Style="{StaticResource DcCaption}"
+                                   Margin="0,6,0,0"
+                                   Text="{Binding EnforcementUpdatedText}" />
                     </StackPanel>
                 </Border>
 
-                <!-- 4. Configuration: zebra rows, four of them, then "Show N more settings". -->
-                <Border Style="{StaticResource DcCard}" Margin="{StaticResource DcCardGap}">
-                    <StackPanel>
-                        <ctl:DcCardHeader Symbol="Options24" Section="Setup" Content="{Binding ConfigurationTitle}" />
-                        <Border CornerRadius="{DynamicResource DcRadiusS}" ClipToBounds="True">
-                            <ItemsControl ItemsSource="{Binding ConfigurationRows}"
-                                          Grid.IsSharedSizeScope="True"
-                                          AutomationProperties.Name="Configuration">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border Style="{StaticResource OverviewZebraRow}">
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" MinWidth="150" SharedSizeGroup="ConfigLabel" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0"
-                                                           Style="{StaticResource DcBody}"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           TextWrapping="NoWrap"
-                                                           Margin="0,0,12,0"
-                                                           Text="{Binding Label}" />
-                                                <StackPanel Grid.Column="1">
-                                                    <TextBlock Style="{StaticResource DcToneText}"
-                                                               FontSize="{DynamicResource DcFontSize}"
-                                                               FontWeight="Normal"
-                                                               TextWrapping="Wrap"
-                                                               Tag="{Binding ToneKey}"
-                                                               AutomationProperties.HelpText="{Binding Detail}"
-                                                               Text="{Binding Value}" />
-                                                    <!-- The outage behaviour behind a fail mode, one case per line, collapsed but on screen and keyboard-reachable. -->
-                                                    <Expander Margin="0,2,0,0"
-                                                              Header="Outage behaviour"
-                                                              AutomationProperties.Name="Outage behaviour"
-                                                              Visibility="{Binding HasDetail, Converter={StaticResource BoolToVisibility}}">
-                                                        <TextBlock Style="{StaticResource DcTextSecondary}"
-                                                                   Margin="0,2,0,0"
-                                                                   TextWrapping="Wrap"
-                                                                   Text="{Binding Detail}" />
-                                                    </Expander>
-                                                </StackPanel>
-                                            </Grid>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </Border>
-                        <ui:Button Content="{Binding ConfigurationMoreText}"
-                                   Appearance="Transparent" BorderThickness="0"
-                                   Foreground="{DynamicResource DcAccentBrush}"
-                                   Margin="0,4,0,0"
-                                   Padding="6,3,6,3"
-                                   Command="{Binding ToggleConfigurationCommand}"
-                                   Visibility="{Binding HasConfigurationOverflow, Converter={StaticResource BoolToVisibility}}"
-                                   AutomationProperties.HelpText="Shows every setting, or only the first four." />
-                        <TextBlock Style="{StaticResource DcCaption}"
-                                   Margin="0,4,0,0"
-                                   Text="{Binding ConfigurationSourceNote}" />
-                    </StackPanel>
-                </Border>
-
-                <!-- 4b. Admission overrides (CUST-375): the install gate's per-type, per-severity actions from config.yaml. Hidden when there are none. -->
-                <Border Style="{StaticResource DcCard}"
-                        Margin="{StaticResource DcCardGap}"
-                        Visibility="{Binding ShowAdmissionOverrides, Converter={StaticResource BoolToVisibility}}">
-                    <StackPanel>
-                        <ctl:DcCardHeader Symbol="ShieldKeyhole24" Section="Setup" Content="Admission overrides" />
-                        <Border CornerRadius="{DynamicResource DcRadiusS}" ClipToBounds="True">
-                            <ItemsControl ItemsSource="{Binding AdmissionOverrideRows}"
-                                          Grid.IsSharedSizeScope="True"
-                                          AutomationProperties.Name="Admission overrides">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border Style="{StaticResource OverviewZebraRow}">
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" MinWidth="150" SharedSizeGroup="AdmissionoverridesLabel" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0"
-                                                           Style="{StaticResource DcBody}"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           TextWrapping="NoWrap"
-                                                           Margin="0,0,12,0"
-                                                           Text="{Binding Label}" />
-                                                <TextBlock Grid.Column="1"
-                                                           Style="{StaticResource DcToneText}"
-                                                           FontSize="{DynamicResource DcFontSize}"
-                                                           FontWeight="Normal"
-                                                           TextWrapping="Wrap"
-                                                           Tag="{Binding ToneKey}"
-                                                           Text="{Binding Value}" />
-                                            </Grid>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </Border>
-                        <TextBlock Style="{StaticResource DcCaption}"
-                                   Margin="0,4,0,0"
-                                   Text="From admission.*.actions in config.yaml. A type or severity not listed inherits the defaults." />
-                    </StackPanel>
-                </Border>
-
-                <!-- 4c. Operator lists (CUST-375): block and allow lists from config.yaml asset_policy, counted per asset type. Hidden when empty. -->
-                <Border Style="{StaticResource DcCard}"
-                        Margin="{StaticResource DcCardGap}"
-                        Visibility="{Binding ShowOperatorLists, Converter={StaticResource BoolToVisibility}}">
-                    <StackPanel>
-                        <ctl:DcCardHeader Symbol="ShieldProhibited24" Section="Govern" Content="Operator lists" />
-                        <Border CornerRadius="{DynamicResource DcRadiusS}" ClipToBounds="True">
-                            <ItemsControl ItemsSource="{Binding OperatorListRows}"
-                                          Grid.IsSharedSizeScope="True"
-                                          AutomationProperties.Name="Operator lists">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border Style="{StaticResource OverviewZebraRow}">
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" MinWidth="150" SharedSizeGroup="OperatorlistsLabel" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0"
-                                                           Style="{StaticResource DcBody}"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           TextWrapping="NoWrap"
-                                                           Margin="0,0,12,0"
-                                                           Text="{Binding Label}" />
-                                                <TextBlock Grid.Column="1"
-                                                           Style="{StaticResource DcToneText}"
-                                                           FontSize="{DynamicResource DcFontSize}"
-                                                           FontWeight="Normal"
-                                                           TextWrapping="Wrap"
-                                                           Tag="{Binding ToneKey}"
-                                                           Text="{Binding Value}" />
-                                            </Grid>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </Border>
-                        <TextBlock Style="{StaticResource DcCaption}"
-                                   Margin="0,4,0,0"
-                                   TextWrapping="Wrap"
-                                   Text="{Binding OperatorListsNote}" />
-                        <ui:Button Content="Open Tools"
-                                   Appearance="Transparent" BorderThickness="0"
-                                   Foreground="{DynamicResource DcAccentBrush}"
-                                   Margin="0,4,0,0"
-                                   Padding="6,3,6,3"
-                                   Command="{Binding OpenOperatorListsCommand}"
-                                   AutomationProperties.HelpText="Opens the Tools panel, where the lists are shown in full." />
-                    </StackPanel>
-                </Border>
-
-                <!-- 5. Connectors: a table whose rows are the scope selector. -->
+                <!-- 3. Connectors: a table whose rows are the scope selector. -->
                 <Border Style="{StaticResource DcCard}" Margin="{StaticResource DcCardGap}">
                     <StackPanel Grid.IsSharedSizeScope="True">
                         <ctl:DcCardHeader Symbol="PlugConnected24" Section="Discover" Content="Connectors" />
@@ -1187,575 +677,1112 @@
                     </StackPanel>
                 </Border>
 
-                <!--
-                    6. Observability destinations, and the gateway's event-history failure when it reports one. With the compiled plan (CUST-272) the card is the
-                    TUI's: the Local SQLite line, a Policy column, and under each destination a line of facts (buckets, redaction, queue, limits, last result,
-                    endpoint host); without it, the table /health alone gives, and a note saying why.
-                -->
-                <Border Style="{StaticResource DcCard}" Margin="{StaticResource DcCardGap}">
-                    <StackPanel Grid.IsSharedSizeScope="True">
-                        <StackPanel.Resources>
-                            <!-- A fact's value: one line in the primary colour, the tone's colour for a warning; the full text is the tooltip. -->
-                            <Style x:Key="ObservabilityFactValue" TargetType="TextBlock" BasedOn="{StaticResource DcToneText}">
-                                <Setter Property="FontSize" Value="12" />
-                                <Setter Property="FontWeight" Value="Normal" />
-                                <Setter Property="Foreground" Value="{DynamicResource DcTextPrimaryBrush}" />
-                                <Setter Property="TextWrapping" Value="NoWrap" />
-                                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-                                <Setter Property="MaxWidth" Value="520" />
-                            </Style>
-                        </StackPanel.Resources>
-
-                        <ctl:DcCardHeader Symbol="Rss24" Section="Observe" Content="Observability destinations" />
-
-                        <ui:InfoBar Margin="0,0,0,8"
-                                    IsClosable="False"
-                                    Severity="Error"
-                                    Title="Event history is failing"
-                                    IsOpen="{Binding HasEventHistoryFailure}"
-                                    Message="{Binding EventHistoryFailure}" />
-
-                        <!--
-                            Agent360 (CUST-354): the per-agent Grafana dashboard of the local observability stack. The button is drawn only while the
-                            local Grafana answers; otherwise a hint says so and points to the Local OTel wizard. The note says when the plan narrows the route.
-                        -->
-                        <StackPanel Margin="6,0,0,10">
-                            <ui:Button Content="Open Agent360"
-                                       Appearance="Transparent" BorderThickness="0"
-                                       Foreground="{DynamicResource DcAccentBrush}"
-                                       HorizontalAlignment="Left"
-                                       Margin="-6,0,0,0"
-                                       Padding="6,3,6,3"
-                                       Command="{Binding OpenAgent360Command}"
-                                       Visibility="{Binding CanOpenAgent360, Converter={StaticResource BoolToVisibility}}"
-                                       AutomationProperties.Name="Open Agent360"
-                                       AutomationProperties.HelpText="Opens the Agent360 Grafana dashboard of the local observability stack in your browser." />
-                            <TextBlock Style="{StaticResource DcCaption}"
-                                       TextWrapping="Wrap"
-                                       Visibility="{Binding HasAgent360Hint, Converter={StaticResource BoolToVisibility}}"
-                                       Text="{Binding Agent360Hint}" />
-                            <TextBlock Style="{StaticResource DcToneText}"
-                                       Tag="Warn"
-                                       FontSize="12"
-                                       FontWeight="Normal"
-                                       TextWrapping="Wrap"
-                                       Visibility="{Binding HasAgent360Note, Converter={StaticResource BoolToVisibility}}"
-                                       Text="{Binding Agent360Note}" />
-                        </StackPanel>
-
-                        <!-- Local SQLite: the store the gateway always writes. Retention and the files are config.yaml's; the controller is the gateway's word. -->
-                        <StackPanel Margin="6,0,0,10"
-                                    Visibility="{Binding HasLocalStorage, Converter={StaticResource BoolToVisibility}}">
-                            <TextBlock Style="{StaticResource DcToneText}"
-                                       FontSize="{DynamicResource DcFontSize}"
-                                       FontWeight="Normal"
-                                       TextWrapping="Wrap"
-                                       Tag="{Binding LocalStorageToneKey}"
-                                       Text="{Binding LocalStorageSummary}" />
-                            <TextBlock Style="{StaticResource DcCaption}"
-                                       Margin="0,2,0,0"
-                                       Text="{Binding LocalStoragePaths}" />
-                        </StackPanel>
-
-                        <TextBlock Text="{Binding ObservabilityEmptyText}">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock" BasedOn="{StaticResource DcCaption}">
-                                    <Setter Property="Visibility" Value="Visible" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding HasObservabilityRows}" Value="True">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-
-                        <StackPanel Visibility="{Binding HasObservabilityRows, Converter={StaticResource BoolToVisibility}}">
-                            <Grid Margin="6,0,0,4">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" MinWidth="120" />
-                                    <ColumnDefinition Width="Auto" SharedSizeGroup="ObsTarget" />
-                                    <ColumnDefinition Width="Auto" SharedSizeGroup="ObsKind" />
-                                    <ColumnDefinition Width="Auto" SharedSizeGroup="ObsPolicy" />
-                                    <ColumnDefinition Width="Auto" SharedSizeGroup="ObsState" />
-                                    <ColumnDefinition Width="Auto" SharedSizeGroup="ObsSignals" />
-                                </Grid.ColumnDefinitions>
-                                <Border Grid.Column="0" Width="18" />
-                                <TextBlock Grid.Column="1" Style="{StaticResource OverviewColumnHead}" Text="Name" />
-                                <TextBlock Grid.Column="2" Style="{StaticResource OverviewColumnHead}" Text="Target" />
-                                <TextBlock Grid.Column="3" Style="{StaticResource OverviewColumnHead}" Text="Kind" />
-                                <TextBlock Grid.Column="4"
-                                           Style="{StaticResource OverviewColumnHead}"
-                                           Text="Policy"
-                                           Visibility="{Binding HasObservabilityPlan, Converter={StaticResource BoolToVisibility}}" />
-                                <TextBlock Grid.Column="5" Style="{StaticResource OverviewColumnHead}" Text="State" />
-                                <TextBlock Grid.Column="6" Style="{StaticResource OverviewColumnHead}" Text="Signals" />
-                            </Grid>
-                            <ItemsControl ItemsSource="{Binding ObservabilityRows}"
-                                          AutomationProperties.Name="Observability destinations">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Grid Margin="6,0,0,6" ToolTip="{Binding Detail}">
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto" />
-                                                <RowDefinition Height="Auto" />
-                                            </Grid.RowDefinitions>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="*" MinWidth="120" />
-                                                <ColumnDefinition Width="Auto" SharedSizeGroup="ObsTarget" />
-                                                <ColumnDefinition Width="Auto" SharedSizeGroup="ObsKind" />
-                                                <ColumnDefinition Width="Auto" SharedSizeGroup="ObsPolicy" />
-                                                <ColumnDefinition Width="Auto" SharedSizeGroup="ObsState" />
-                                                <ColumnDefinition Width="Auto" SharedSizeGroup="ObsSignals" />
-                                            </Grid.ColumnDefinitions>
-                                            <ctl:DcStatusGlyph Grid.Column="0"
-                                                               Tone="{Binding StateKey}"
-                                                               Margin="0,0,8,0"
-                                                               SlotHeight="18" />
-                                            <TextBlock Grid.Column="1"
-                                                       Style="{StaticResource OverviewCell}"
-                                                       Foreground="{DynamicResource DcTextPrimaryBrush}"
-                                                       FontWeight="SemiBold"
-                                                       Text="{Binding Name}" />
-                                            <TextBlock Grid.Column="2" Style="{StaticResource OverviewCell}" Text="{Binding Target}" />
-                                            <TextBlock Grid.Column="3" Style="{StaticResource OverviewCell}" Text="{Binding Kind}" />
-                                            <TextBlock Grid.Column="4"
-                                                       Style="{StaticResource OverviewCell}"
-                                                       Text="{Binding Policy}"
-                                                       Visibility="{Binding HasPlan, Converter={StaticResource BoolToVisibility}}" />
-                                            <TextBlock Grid.Column="5" Style="{StaticResource OverviewCell}" Tag="{Binding StateKey}" Text="{Binding State}" />
-                                            <TextBlock Grid.Column="6" Style="{StaticResource OverviewCell}" Margin="0" Text="{Binding Signals}" />
-
-                                            <!-- What the plan and the gateway say about the destination, a fact at a time; one that has nothing to say is not drawn. -->
-                                            <ItemsControl Grid.Row="1"
-                                                          Grid.Column="1"
-                                                          Grid.ColumnSpan="6"
-                                                          Margin="0,2,0,0"
-                                                          Focusable="False"
-                                                          IsTabStop="False"
-                                                          ItemsSource="{Binding Facts}"
-                                                          Visibility="{Binding HasFacts, Converter={StaticResource BoolToVisibility}}">
-                                                <ItemsControl.ItemsPanel>
-                                                    <ItemsPanelTemplate>
-                                                        <WrapPanel Orientation="Horizontal" />
-                                                    </ItemsPanelTemplate>
-                                                </ItemsControl.ItemsPanel>
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate>
-                                                        <StackPanel Orientation="Horizontal" Margin="0,0,18,0">
-                                                            <TextBlock Style="{StaticResource DcCaption}"
-                                                                       Margin="0,0,5,0"
-                                                                       TextWrapping="NoWrap"
-                                                                       Text="{Binding Label}" />
-                                                            <TextBlock Style="{StaticResource ObservabilityFactValue}"
-                                                                       Tag="{Binding ToneKey}"
-                                                                       ToolTip="{Binding Value}"
-                                                                       Text="{Binding Value}" />
-                                                        </StackPanel>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                        </Grid>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </StackPanel>
-
-                        <!-- Where the plan columns come from, or why there are none (the card then shows what the gateway reports). -->
-                        <TextBlock Margin="6,6,0,0"
-                                   Style="{StaticResource DcToneText}"
-                                   FontSize="12"
-                                   FontWeight="Normal"
-                                   TextWrapping="Wrap"
-                                   Tag="{Binding ObservabilityNoteToneKey}"
-                                   Text="{Binding ObservabilityNote}"
-                                   Visibility="{Binding HasObservabilityNote, Converter={StaticResource BoolToVisibility}}" />
-                    </StackPanel>
-                </Border>
-
-                <!-- 7. Activity, last 24 h: the numbers, the hourly chart, and the audit events by severity. -->
-                <Border Style="{StaticResource DcCard}" Margin="{StaticResource DcCardGap}">
-                    <StackPanel>
-                        <ctl:DcCardHeader Symbol="DataBarVertical24" Section="Observe" Content="Activity: last 24 h" />
-
-                        <ItemsControl ItemsSource="{Binding ActivitySummary}"
-                                      Margin="0,0,0,8"
-                                      AutomationProperties.Name="Activity summary">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <WrapPanel />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <StackPanel Margin="0,0,24,6">
-                                        <TextBlock Style="{StaticResource DcCaption}" Text="{Binding Label}" />
-                                        <TextBlock Style="{StaticResource DcBody}" FontWeight="SemiBold" Text="{Binding Value}" />
-                                    </StackPanel>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-
-                        <ctl:HourlyBarChart Height="150"
-                                            Buckets="{Binding HourlyBuckets}"
-                                            AutomationProperties.Name="Hook decisions per hour, last 24 hours"
-                                            Visibility="{Binding HasHourlyData, Converter={StaticResource BoolToVisibility}}" />
-                        <StackPanel Orientation="Horizontal"
-                                    Margin="0,4,0,0"
-                                    Visibility="{Binding HasHourlyData, Converter={StaticResource BoolToVisibility}}">
-                            <Border Style="{StaticResource DcToneDot}" Tag="Ok" Margin="0,0,6,0" />
-                            <TextBlock Style="{StaticResource DcCaption}" Margin="0,0,14,0" Text="allowed" />
-                            <Border Style="{StaticResource DcToneDot}" Tag="Critical" Margin="0,0,6,0" />
-                            <TextBlock Style="{StaticResource DcCaption}" Text="blocked" />
-                        </StackPanel>
-                        <TextBlock Style="{StaticResource DcCaption}"
-                                   Margin="0,4,0,0"
-                                   Text="{Binding ActivityNote}" />
-
-                        <TextBlock Style="{StaticResource DcBody}"
-                                   FontWeight="SemiBold"
-                                   Margin="0,14,0,6"
-                                   Text="Audit events by severity" />
-                        <!-- Equal-width tiles (112 px; the widest count seen - "139,825" at 24 px - fits) in a wrap panel: five tiles take one row
-                             at the 940 px minimum window, and a sixth wraps as a whole tile instead of squeezing the digits. The negative right
-                             margin cancels the last tile's gap so a full row ends flush with the card padding. -->
-                        <ItemsControl Margin="0,0,-8,4"
-                                      ItemsSource="{Binding SeverityTiles}"
-                                      AutomationProperties.Name="Audit events by severity, last 24 hours">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <WrapPanel />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Style="{StaticResource DcToneTile}"
-                                            Tag="{Binding SeverityKey}"
-                                            Width="112"
-                                            Padding="12,10,12,10"
-                                            Margin="0,0,8,8">
-                                        <StackPanel>
-                                            <TextBlock Style="{StaticResource DcValue}"
-                                                       Tag="{Binding SeverityKey}"
-                                                       Text="{Binding Value}" />
-                                            <!-- The severity glyph repeats the label in a shape (nothing under Default). -->
-                                            <StackPanel Orientation="Horizontal">
-                                                <ctl:DcSeverityGlyph Tone="{Binding SeverityKey}"
-                                                                     GlyphSize="12"
-                                                                     Gap="6"
-                                                                     Margin="0,2,0,0" />
-                                                <TextBlock Style="{StaticResource DcTileLabel}" Text="{Binding Label}" />
-                                            </StackPanel>
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                        <TextBlock Style="{StaticResource DcBody}" Text="{Binding AuditSummary}" />
-                        <TextBlock Style="{StaticResource DcCaption}"
-                                   Margin="0,4,0,0"
-                                   Text="{Binding AuditNote}" />
-                    </StackPanel>
-                </Border>
-
-                <!-- 8. Doctor beside the discovered AI agents. -->
+                <!-- 4. Services beside Scanners. The cells of a grid row are as tall as its taller card, so the two are equal height without measuring anything. -->
                 <Grid Margin="{StaticResource DcCardGap}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
 
-                    <!-- Doctor (health check). Results come from doctor_cache.json, never from a probe the panel starts by itself; the button
-                         runs 'defenseclaw doctor' on purpose. -->
-                    <Border Style="{StaticResource OverviewDoctorCard}">
+                    <!-- Services: dot, name, state word, detail. -->
+                    <Border Style="{StaticResource OverviewHeroServices}">
                         <StackPanel>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-
-                                <WrapPanel Grid.Column="0" VerticalAlignment="Center">
-                                    <ctl:DcCardHeader Symbol="Stethoscope24"
-                                                      Tint="Green"
-                                                      Margin="0,0,10,0"
-                                                      HorizontalAlignment="Left"
-                                                      VerticalAlignment="Center"
-                                                      Content="Doctor" />
-                                    <Border Style="{StaticResource DcBadge}"
-                                            Tag="Warn"
-                                            VerticalAlignment="Center"
-                                            ToolTip="These results are older than 15 minutes."
-                                            Visibility="{Binding DoctorIsStale, Converter={StaticResource BoolToVisibility}}">
-                                        <TextBlock Style="{StaticResource DcBadgeText}" Text="STALE" />
-                                    </Border>
-                                </WrapPanel>
-
-                                <StackPanel Grid.Column="1" Style="{StaticResource DcActionBar}">
-                                    <ui:ProgressRing Width="20"
-                                                     Height="20"
-                                                     IsIndeterminate="True"
-                                                     Visibility="{Binding IsDoctorRunning, Converter={StaticResource BoolToVisibility}}" />
-                                    <ui:Button Content="Cancel"
-                                               Icon="{ctl:DcSymbolIcon Dismiss24}"
-                                               Appearance="Secondary"
-                                               Command="{Binding CancelDoctorCommand}"
-                                               Visibility="{Binding IsDoctorRunning, Converter={StaticResource BoolToVisibility}}"
-                                               AutomationProperties.HelpText="Stop the doctor run and kill its process tree." />
-                                    <ui:Button x:Name="DoctorRunButton"
-                                               Content="Run doctor"
-                                               Icon="{ctl:DcSymbolIcon Stethoscope24}"
-                                               Command="{Binding RunDoctorCommand}"
-                                               ToolTip="Runs 'defenseclaw doctor': read-only probes, usually 10-30 seconds. Writes only its results cache."
-                                               AutomationProperties.HelpText="Runs defenseclaw doctor: read-only probes, usually 10 to 30 seconds. It writes only its results cache." />
-                                </StackPanel>
-                            </Grid>
-
-                            <!-- Live region: progress and outcome are announced without moving focus. -->
+                            <ctl:DcCardHeader Symbol="Layer24" Section="Overview" Content="Services" />
                             <TextBlock Style="{StaticResource DcCaption}"
-                                       Margin="0,8,0,0"
-                                       AutomationProperties.LiveSetting="Polite"
-                                       Text="{Binding DoctorRunMessage}"
-                                       Visibility="{Binding DoctorHasRunMessage, Converter={StaticResource BoolToVisibility}}" />
+                                       TextWrapping="Wrap"
+                                       Text="{Binding HealthTrustNote}" />
+                            <ItemsControl ItemsSource="{Binding ServiceRows}"
+                                          Grid.IsSharedSizeScope="True"
+                                          AutomationProperties.Name="Services">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,0,0,7">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" SharedSizeGroup="ServiceName" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <ctl:DcStatusGlyph Grid.Row="0"
+                                                               Grid.Column="0"
+                                                               Tone="{Binding StateKey}"
+                                                               SlotHeight="18"
+                                                               Margin="0,0,8,0"
+                                                               VerticalAlignment="Top" />
+                                            <TextBlock Grid.Row="0"
+                                                       Grid.Column="1"
+                                                       Style="{StaticResource DcBody}"
+                                                       FontWeight="SemiBold"
+                                                       TextWrapping="NoWrap"
+                                                       Margin="0,0,12,0"
+                                                       Text="{Binding Name}" />
+                                            <!-- Wraps (the state word is NoWrap everywhere else): the Sandbox card's is a sentence, "not supported on Windows". -->
+                                            <TextBlock Grid.Row="0"
+                                                       Grid.Column="2"
+                                                       Style="{StaticResource OverviewStateWord}"
+                                                       TextWrapping="Wrap"
+                                                       Tag="{Binding StateKey}"
+                                                       Text="{Binding StateText}" />
+                                            <TextBlock Grid.Row="1"
+                                                       Grid.Column="1"
+                                                       Grid.ColumnSpan="2"
+                                                       Style="{StaticResource DcCaption}"
+                                                       Margin="0,1,0,0"
+                                                       Visibility="{Binding HasSummary, Converter={StaticResource BoolToVisibility}}"
+                                                       Text="{Binding Summary}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
 
-                            <!-- Never run: a normal state on a fresh install, not a fault. -->
-                            <StackPanel Style="{StaticResource DcEmptyState}"
-                                        Visibility="{Binding DoctorIsEmpty, Converter={StaticResource BoolToVisibility}}">
-                                <ctl:DcSymbolIcon Style="{StaticResource DcEmptyIcon}" Symbol="Shield24" />
-                                <TextBlock Style="{StaticResource DcEmptyTitle}" Text="Doctor has not run yet" />
-                                <TextBlock Style="{StaticResource DcEmptyDetail}"
-                                           Text="doctor_cache.json does not exist. Run doctor to check credentials, endpoints and connector wiring." />
+                    <!-- Scanners: dot, name, state word at the right, the detail under the name. -->
+                    <Border Style="{StaticResource OverviewHeroScanners}">
+                        <StackPanel>
+                            <ctl:DcCardHeader Symbol="ScanText24" Section="Govern" Content="{Binding ScannersTitle}" />
+                            <TextBlock Style="{StaticResource DcCaption}"
+                                       TextWrapping="Wrap"
+                                       Text="{Binding HealthTrustNote}" />
+                            <ItemsControl ItemsSource="{Binding ScannerRows}"
+                                          AutomationProperties.Name="Scanners">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,0,0,7">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <ctl:DcStatusGlyph Grid.Row="0"
+                                                               Grid.Column="0"
+                                                               Tone="{Binding StateKey}"
+                                                               SlotHeight="18"
+                                                               Margin="0,0,8,0"
+                                                               VerticalAlignment="Top" />
+                                            <TextBlock Grid.Row="0"
+                                                       Grid.Column="1"
+                                                       Style="{StaticResource DcBody}"
+                                                       FontWeight="SemiBold"
+                                                       Text="{Binding Name}" />
+                                            <TextBlock Grid.Row="0"
+                                                       Grid.Column="2"
+                                                       Style="{StaticResource OverviewStateWord}"
+                                                       Tag="{Binding StateKey}"
+                                                       Margin="8,0,0,0"
+                                                       Text="{Binding StateText}" />
+                                            <TextBlock Grid.Row="1"
+                                                       Grid.Column="1"
+                                                       Grid.ColumnSpan="2"
+                                                       Style="{StaticResource DcCaption}"
+                                                       Margin="0,1,0,0"
+                                                       Visibility="{Binding HasDetail, Converter={StaticResource BoolToVisibility}}"
+                                                       Text="{Binding Detail}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- 5. Quick Actions: nothing runs until asked, and nothing that changes state runs without the review. -->
+                <Border Style="{StaticResource DcCard}" Margin="{StaticResource DcCardGap}">
+                    <StackPanel>
+                        <ctl:DcCardHeader Symbol="Flash24" Tint="Amber" Content="Quick Actions" />
+                        <WrapPanel>
+                            <ui:Button Content="Scan Skills"
+                                       Margin="0,0,8,8"
+                                       Icon="{ctl:DcSymbolIcon ScanText24}"
+                                       Command="{Binding ScanSkillsCommand}"
+                                       ToolTip="{Binding ScanSkillsTip}"
+                                       ToolTipService.ShowOnDisabled="True"
+                                       AutomationProperties.HelpText="Runs defenseclaw skill scan --all after you confirm it. The scan records results and findings." />
+                            <ui:Button Content="Open Inventory"
+                                       Margin="0,0,8,8"
+                                       Icon="{ctl:DcSymbolIcon BookDatabase24}"
+                                       Command="{Binding OpenInventoryCommand}"
+                                       ToolTip="Open the Inventory panel."
+                                       AutomationProperties.HelpText="Opens the Inventory panel." />
+                            <ui:Button Content="{Binding GatewayActionLabel}"
+                                       Margin="0,0,8,8"
+                                       Icon="{ctl:DcSymbolIcon ArrowClockwise24}"
+                                       Command="{Binding RunGatewayActionCommand}"
+                                       ToolTip="{Binding GatewayActionTip}"
+                                       ToolTipService.ShowOnDisabled="True"
+                                       AutomationProperties.HelpText="Starts or restarts the gateway after you confirm the command." />
+                            <ui:Button Content="Run Doctor"
+                                       Margin="0,0,8,8"
+                                       Icon="{ctl:DcSymbolIcon Stethoscope24}"
+                                       Command="{Binding RunDoctorCommand}"
+                                       ToolTip="Runs 'defenseclaw doctor': read-only probes, usually 10-30 seconds."
+                                       AutomationProperties.HelpText="Runs defenseclaw doctor: read-only probes, usually 10 to 30 seconds. It writes only its results cache." />
+
+                            <!-- The TUI's buttons by text (CUST-274). Each is drawn only while it applies; the review (or, for the keys, the console) comes first. -->
+                            <ui:Button Content="Enable AI discovery"
+                                       Margin="0,0,8,8"
+                                       Icon="{ctl:DcSymbolIcon Power24}"
+                                       Command="{Binding EnableAiDiscoveryCommand}"
+                                       ToolTip="{Binding EnableAiDiscoveryTip}"
+                                       ToolTipService.ShowOnDisabled="True"
+                                       Visibility="{Binding ShowEnableAiDiscovery, Converter={StaticResource BoolToVisibility}}"
+                                       AutomationProperties.HelpText="Runs defenseclaw agent discovery enable --yes after you confirm. Turns AI discovery on in config.yaml, restarts the gateway and asks for a first scan." />
+                            <ui:Button Content="Scan AI discovery"
+                                       Margin="0,0,8,8"
+                                       Icon="{ctl:DcSymbolIcon Sparkle24}"
+                                       Command="{Binding ScanAiDiscoveryCommand}"
+                                       ToolTip="{Binding ScanAiDiscoveryTip}"
+                                       ToolTipService.ShowOnDisabled="True"
+                                       Visibility="{Binding ShowScanAiDiscovery, Converter={StaticResource BoolToVisibility}}"
+                                       AutomationProperties.HelpText="Runs defenseclaw agent discovery scan after you confirm: one AI discovery scan now." />
+                            <ui:Button Content="Fill missing keys"
+                                       Margin="0,0,8,8"
+                                       Icon="{ctl:DcSymbolIcon Key24}"
+                                       Command="{Binding FillKeysInConsoleCommand}"
+                                       ToolTip="{Binding FillMissingKeysTip}"
+                                       ToolTipService.ShowOnDisabled="True"
+                                       Visibility="{Binding ShowFillMissingKeys, Converter={StaticResource BoolToVisibility}}"
+                                       AutomationProperties.HelpText="Opens a console running defenseclaw keys fill-missing --yes. Type each unset key at its hidden prompt there." />
+                            <ui:Button Content="{Binding NotificationsLabel}"
+                                       Margin="0,0,8,8"
+                                       Icon="{ctl:DcSymbolIcon Alert24}"
+                                       Command="{Binding ToggleNotificationsCommand}"
+                                       ToolTip="{Binding NotificationsTip}"
+                                       ToolTipService.ShowOnDisabled="True"
+                                       AutomationProperties.HelpText="Turns gateway desktop notifications on or off with defenseclaw setup notifications, after you confirm. Tray alerts are separate." />
+                            <ui:DropDownButton Content="Diagnostics"
+                                               Margin="0,0,8,8"
+                                               Icon="{ctl:DcSymbolIcon MoreHorizontal24}"
+                                               AutomationProperties.Name="Diagnostics"
+                                               AutomationProperties.HelpText="A menu of read-only checks, gateway stop and restart, which ask first, and the command palette.">
+                                <ui:DropDownButton.Flyout>
+                                    <ContextMenu>
+                                        <MenuItem Header="Validate configuration"
+                                                  ToolTip="defenseclaw config validate"
+                                                  Command="{Binding PlacementTarget.DataContext.RunDiagnosticCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                  CommandParameter="{Binding PlacementTarget.DataContext.Diagnostics[0], RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                        <MenuItem Header="Check credentials"
+                                                  ToolTip="defenseclaw keys check"
+                                                  Command="{Binding PlacementTarget.DataContext.RunDiagnosticCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                  CommandParameter="{Binding PlacementTarget.DataContext.Diagnostics[1], RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                        <MenuItem Header="Gateway status"
+                                                  ToolTip="defenseclaw-gateway status"
+                                                  Command="{Binding PlacementTarget.DataContext.RunDiagnosticCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                  CommandParameter="{Binding PlacementTarget.DataContext.Diagnostics[2], RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                        <MenuItem Header="Show provenance"
+                                                  ToolTip="defenseclaw-gateway provenance show"
+                                                  Command="{Binding PlacementTarget.DataContext.RunDiagnosticCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                  CommandParameter="{Binding PlacementTarget.DataContext.Diagnostics[3], RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                        <MenuItem Header="List policies"
+                                                  ToolTip="defenseclaw policy list"
+                                                  Command="{Binding PlacementTarget.DataContext.RunDiagnosticCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                  CommandParameter="{Binding PlacementTarget.DataContext.Diagnostics[4], RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                        <Separator />
+                                        <MenuItem Header="Restart Gateway…"
+                                                  ToolTip="Asks for confirmation first."
+                                                  Command="{Binding PlacementTarget.DataContext.RestartGatewayCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                        <MenuItem Header="Stop Gateway…"
+                                                  ToolTip="Asks for confirmation first."
+                                                  Command="{Binding PlacementTarget.DataContext.StopGatewayCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                        <Separator />
+                                        <MenuItem Header="Open Command Palette"
+                                                  Command="{Binding PlacementTarget.DataContext.OpenCommandPaletteCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                    </ContextMenu>
+                                </ui:DropDownButton.Flyout>
+                            </ui:DropDownButton>
+                        </WrapPanel>
+
+                        <!--
+                            "Run gateway as administrator", under the buttons as on the Mac. Flipping it starts and stops nothing; the gateway actions above
+                            then read "Start / Restart Gateway as Administrator" and ask Windows for approval after their review. Disabled, with the reason
+                            as its status line, on a runtime without runtime monitoring (0.8.10) and on an account that is not a local administrator.
+                        -->
+                        <StackPanel Margin="0,4,0,8">
+                            <ui:ToggleSwitch Content="Run gateway as administrator"
+                                             IsChecked="{Binding AdminGateway.IsOn, Mode=TwoWay}"
+                                             IsEnabled="{Binding AdminGateway.CanToggle}"
+                                             ToolTip="{Binding AdminGateway.ToggleTip}"
+                                             ToolTipService.ShowOnDisabled="True"
+                                             AutomationProperties.Name="Run gateway as administrator"
+                                             AutomationProperties.HelpText="Runs your installed gateway with administrator rights, one Windows prompt per start. Turning it on or off starts and stops nothing." />
+                            <TextBlock Style="{StaticResource DcCaption}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,2,0,0"
+                                       Text="Runs the gateway as administrator, with one Windows prompt per start. Only runtime monitoring's agent-actions plane needs it." />
+                            <TextBlock Style="{StaticResource DcCaption}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,2,0,0"
+                                       Text="{Binding AdminGateway.StatusText}"
+                                       AutomationProperties.LiveSetting="Polite" />
+                            <TextBlock Style="{StaticResource DcCaption}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,2,0,0"
+                                       Text="{Binding AdminGateway.DetailText}"
+                                       Visibility="{Binding AdminGateway.HasDetail, Converter={StaticResource BoolToVisibility}}" />
+                            <WrapPanel Margin="0,6,0,0">
+                                <ui:Button Content="Repair ownership…"
+                                           Margin="0,0,8,0"
+                                           Icon="{ctl:DcSymbolIcon Wrench24}"
+                                           Command="{Binding AdminGateway.RepairOwnershipCommand}"
+                                           ToolTip="{Binding AdminGateway.ActionsTip}"
+                                           ToolTipService.ShowOnDisabled="True"
+                                           Visibility="{Binding AdminGateway.ShowRepair, Converter={StaticResource BoolToVisibility}}"
+                                           AutomationProperties.HelpText="Returns files in your .defenseclaw folder owned by Administrators to your account, after you confirm and approve the Windows prompt." />
+                                <ui:Button Content="Prepare administrator copy…"
+                                           Icon="{ctl:DcSymbolIcon ShieldKeyhole24}"
+                                           Command="{Binding AdminGateway.PrepareCopyCommand}"
+                                           ToolTip="{Binding AdminGateway.ActionsTip}"
+                                           ToolTipService.ShowOnDisabled="True"
+                                           Visibility="{Binding AdminGateway.ShowPrepare, Converter={StaticResource BoolToVisibility}}"
+                                           AutomationProperties.HelpText="Installs the helper and a copy of your installed gateway in Program Files, after you confirm and approve the Windows prompt." />
+                            </WrapPanel>
+                        </StackPanel>
+
+                        <!-- What a Diagnostics command did: a live region, so a screen reader hears the result without hunting for it. -->
+                        <StackPanel AutomationProperties.LiveSetting="Polite"
+                                    Visibility="{Binding HasDiagnosticMessage, Converter={StaticResource BoolToVisibility}}">
+                            <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                <Border Style="{StaticResource DcBadge}"
+                                        Margin="0,0,8,0"
+                                        VerticalAlignment="Center"
+                                        Tag="{Binding DiagnosticKey}">
+                                    <TextBlock Style="{StaticResource DcBadgeText}" Text="{Binding DiagnosticTitle}" />
+                                </Border>
+                                <ui:ProgressRing Width="18"
+                                                 Height="18"
+                                                 Margin="0,0,8,0"
+                                                 IsIndeterminate="True"
+                                                 Visibility="{Binding IsDiagnosticRunning, Converter={StaticResource BoolToVisibility}}" />
+                                <ui:Button Content="Cancel"
+                                           Appearance="Secondary"
+                                           Padding="8,2,8,2"
+                                           Command="{Binding CancelDiagnosticCommand}"
+                                           Visibility="{Binding IsDiagnosticRunning, Converter={StaticResource BoolToVisibility}}"
+                                           AutomationProperties.HelpText="Stop the command and kill its process tree." />
                             </StackPanel>
+                            <TextBlock Style="{StaticResource DcCaption}"
+                                       Margin="0,6,0,0"
+                                       Text="{Binding DiagnosticMessage}" />
+                            <ctl:DcCommandOutput Margin="0,6,0,0"
+                                                 MaxHeight="180"
+                                                 OutputName="Diagnostic output"
+                                                 Visibility="{Binding HasDiagnosticOutput, Converter={StaticResource BoolToVisibility}}"
+                                                 Text="{Binding DiagnosticOutput, Mode=OneWay}" />
+                            <ui:Button Content="View in Activity"
+                                       Appearance="Transparent" BorderThickness="0"
+                                       Foreground="{DynamicResource DcAccentBrush}"
+                                       Padding="6,3,6,3"
+                                       Command="{Binding OpenActivityCommand}"
+                                       AutomationProperties.HelpText="Opens Activity, which records every command this page ran with its full output." />
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource DcCaption}"
+                                   Margin="0,4,0,0"
+                                   Text="Actions that change state show the exact command and ask first. Diagnostics are read-only. Output is in Activity." />
+                    </StackPanel>
+                </Border>
 
-                            <!-- Cache exists but could not be read: a different state from never run. -->
-                            <ui:InfoBar Margin="0,10,0,0"
-                                        IsClosable="False"
-                                        Severity="Warning"
-                                        Title="Doctor results could not be read"
-                                        IsOpen="{Binding DoctorHasReadError}"
-                                        Message="{Binding DoctorReadError}" />
-
-                            <StackPanel Visibility="{Binding DoctorHasData, Converter={StaticResource BoolToVisibility}}">
-                                <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                                    <ctl:DcStatusGlyph Tone="{Binding DoctorStateKey}"
-                                                       Margin="0,0,10,0" />
-                                    <TextBlock Style="{StaticResource DcBody}"
-                                               FontWeight="SemiBold"
-                                               Text="{Binding DoctorVerdict}" />
-                                    <TextBlock Style="{StaticResource DcCaption}"
-                                               Margin="10,0,0,0"
-                                               VerticalAlignment="Center"
-                                               Text="{Binding DoctorAsOfText}" />
-                                </StackPanel>
-
-                                <ItemsControl Margin="0,10,0,0"
-                                              ItemsSource="{Binding DoctorTiles}"
-                                              AutomationProperties.Name="Doctor check counts">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <WrapPanel />
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Style="{StaticResource DcToneTile}"
-                                                    Tag="{Binding SeverityKey}"
-                                                    MinWidth="72"
-                                                    Padding="12,8,12,8"
-                                                    Margin="0,0,8,8">
-                                                <StackPanel>
-                                                    <TextBlock Style="{StaticResource DcValue}"
-                                                               Tag="{Binding SeverityKey}"
-                                                               Text="{Binding Value}" />
+                <!-- 6. Activity, last 24 h: the numbers, the hourly chart, and the audit events by severity. Open until closed. -->
+                <ToggleButton Style="{StaticResource OverviewDisclosureHeader}"
+                              DataContext="{Binding ActivitySection}"
+                              IsChecked="{Binding IsExpanded, Mode=TwoWay}"
+                              AutomationProperties.Name="{Binding AutomationName}"
+                              AutomationProperties.HelpText="Shows or hides this section." />
+                <StackPanel Visibility="{Binding ActivitySection.IsExpanded, Converter={StaticResource BoolToVisibility}}">
+                    <Border Style="{StaticResource DcCard}" Margin="{StaticResource DcCardGap}">
+                        <StackPanel>
+                            <ctl:DcCardHeader Symbol="DataBarVertical24" Section="Observe" Content="Activity: last 24 h" />
+    
+                            <ItemsControl ItemsSource="{Binding ActivitySummary}"
+                                          Margin="0,0,0,8"
+                                          AutomationProperties.Name="Activity summary">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="0,0,24,6">
+                                            <TextBlock Style="{StaticResource DcCaption}" Text="{Binding Label}" />
+                                            <TextBlock Style="{StaticResource DcBody}" FontWeight="SemiBold" Text="{Binding Value}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+    
+                            <ctl:HourlyBarChart Height="150"
+                                                Buckets="{Binding HourlyBuckets}"
+                                                AutomationProperties.Name="Hook decisions per hour, last 24 hours"
+                                                Visibility="{Binding HasHourlyData, Converter={StaticResource BoolToVisibility}}" />
+                            <StackPanel Orientation="Horizontal"
+                                        Margin="0,4,0,0"
+                                        Visibility="{Binding HasHourlyData, Converter={StaticResource BoolToVisibility}}">
+                                <Border Style="{StaticResource DcToneDot}" Tag="Ok" Margin="0,0,6,0" />
+                                <TextBlock Style="{StaticResource DcCaption}" Margin="0,0,14,0" Text="allowed" />
+                                <Border Style="{StaticResource DcToneDot}" Tag="Critical" Margin="0,0,6,0" />
+                                <TextBlock Style="{StaticResource DcCaption}" Text="blocked" />
+                            </StackPanel>
+                            <TextBlock Style="{StaticResource DcCaption}"
+                                       Margin="0,4,0,0"
+                                       Text="{Binding ActivityNote}" />
+    
+                            <TextBlock Style="{StaticResource DcBody}"
+                                       FontWeight="SemiBold"
+                                       Margin="0,14,0,6"
+                                       Text="Audit events by severity" />
+                            <!-- Equal-width tiles (112 px; the widest count seen - "139,825" at 24 px - fits) in a wrap panel: five tiles take one row
+                                 at the 940 px minimum window, and a sixth wraps as a whole tile instead of squeezing the digits. The negative right
+                                 margin cancels the last tile's gap so a full row ends flush with the card padding. -->
+                            <ItemsControl Margin="0,0,-8,4"
+                                          ItemsSource="{Binding SeverityTiles}"
+                                          AutomationProperties.Name="Audit events by severity, last 24 hours">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource DcToneTile}"
+                                                Tag="{Binding SeverityKey}"
+                                                Width="112"
+                                                Padding="12,10,12,10"
+                                                Margin="0,0,8,8">
+                                            <StackPanel>
+                                                <TextBlock Style="{StaticResource DcValue}"
+                                                           Tag="{Binding SeverityKey}"
+                                                           Text="{Binding Value}" />
+                                                <!-- The severity glyph repeats the label in a shape (nothing under Default). -->
+                                                <StackPanel Orientation="Horizontal">
+                                                    <ctl:DcSeverityGlyph Tone="{Binding SeverityKey}"
+                                                                         GlyphSize="12"
+                                                                         Gap="6"
+                                                                         Margin="0,2,0,0" />
                                                     <TextBlock Style="{StaticResource DcTileLabel}" Text="{Binding Label}" />
                                                 </StackPanel>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Style="{StaticResource DcBody}" Text="{Binding AuditSummary}" />
+                            <TextBlock Style="{StaticResource DcCaption}"
+                                       Margin="0,4,0,0"
+                                       Text="{Binding AuditNote}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
 
+                <!-- 7. Health checks and discovered agents: doctor beside the agents, then AI BOM coverage. The unreadable-results bar stays outside the fold. -->
+                <ToggleButton Style="{StaticResource OverviewDisclosureHeader}"
+                              DataContext="{Binding HealthSection}"
+                              IsChecked="{Binding IsExpanded, Mode=TwoWay}"
+                              AutomationProperties.Name="{Binding AutomationName}"
+                              AutomationProperties.HelpText="Shows or hides this section." />
+                <ui:InfoBar Margin="0,0,0,12"
+                            IsClosable="False"
+                            Severity="Warning"
+                            Title="Doctor results could not be read"
+                            IsOpen="{Binding DoctorHasReadError}"
+                            Message="{Binding DoctorReadError}" />
+                <StackPanel Visibility="{Binding HealthSection.IsExpanded, Converter={StaticResource BoolToVisibility}}">
+                    <Grid Margin="{StaticResource DcCardGap}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+    
+                        <!-- Doctor (health check). Results come from doctor_cache.json, never from a probe the panel starts by itself; the button
+                             runs 'defenseclaw doctor' on purpose. -->
+                        <Border Style="{StaticResource OverviewDoctorCard}">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+    
+                                    <WrapPanel Grid.Column="0" VerticalAlignment="Center">
+                                        <ctl:DcCardHeader Symbol="Stethoscope24"
+                                                          Tint="Green"
+                                                          Margin="0,0,10,0"
+                                                          HorizontalAlignment="Left"
+                                                          VerticalAlignment="Center"
+                                                          Content="Doctor" />
+                                        <Border Style="{StaticResource DcBadge}"
+                                                Tag="Warn"
+                                                VerticalAlignment="Center"
+                                                ToolTip="These results are older than 15 minutes."
+                                                Visibility="{Binding DoctorIsStale, Converter={StaticResource BoolToVisibility}}">
+                                            <TextBlock Style="{StaticResource DcBadgeText}" Text="STALE" />
+                                        </Border>
+                                    </WrapPanel>
+    
+                                    <StackPanel Grid.Column="1" Style="{StaticResource DcActionBar}">
+                                        <ui:ProgressRing Width="20"
+                                                         Height="20"
+                                                         IsIndeterminate="True"
+                                                         Visibility="{Binding IsDoctorRunning, Converter={StaticResource BoolToVisibility}}" />
+                                        <ui:Button Content="Cancel"
+                                                   Icon="{ctl:DcSymbolIcon Dismiss24}"
+                                                   Appearance="Secondary"
+                                                   Command="{Binding CancelDoctorCommand}"
+                                                   Visibility="{Binding IsDoctorRunning, Converter={StaticResource BoolToVisibility}}"
+                                                   AutomationProperties.HelpText="Stop the doctor run and kill its process tree." />
+                                        <ui:Button x:Name="DoctorRunButton"
+                                                   Content="Run doctor"
+                                                   Icon="{ctl:DcSymbolIcon Stethoscope24}"
+                                                   Command="{Binding RunDoctorCommand}"
+                                                   ToolTip="Runs 'defenseclaw doctor': read-only probes, usually 10-30 seconds. Writes only its results cache."
+                                                   AutomationProperties.HelpText="Runs defenseclaw doctor: read-only probes, usually 10 to 30 seconds. It writes only its results cache." />
+                                    </StackPanel>
+                                </Grid>
+    
+                                <!-- Live region: progress and outcome are announced without moving focus. -->
                                 <TextBlock Style="{StaticResource DcCaption}"
-                                           Margin="0,0,0,0"
-                                           Text="These results are older than 15 minutes (STALE). Run doctor to refresh them."
-                                           Visibility="{Binding DoctorIsStale, Converter={StaticResource BoolToVisibility}}" />
-
-                                <StackPanel Margin="0,12,0,0"
-                                            Visibility="{Binding DoctorHasProblems, Converter={StaticResource BoolToVisibility}}">
-                                    <ctl:DcCardHeader Symbol="ShieldError24" Tint="Red" Content="Failing and warning checks" />
-                                    <ItemsControl ItemsSource="{Binding DoctorChecks}"
-                                                  AutomationProperties.Name="Failing and warning doctor checks">
+                                           Margin="0,8,0,0"
+                                           AutomationProperties.LiveSetting="Polite"
+                                           Text="{Binding DoctorRunMessage}"
+                                           Visibility="{Binding DoctorHasRunMessage, Converter={StaticResource BoolToVisibility}}" />
+    
+                                <!-- Never run: a normal state on a fresh install, not a fault. -->
+                                <StackPanel Style="{StaticResource DcEmptyState}"
+                                            Visibility="{Binding DoctorIsEmpty, Converter={StaticResource BoolToVisibility}}">
+                                    <ctl:DcSymbolIcon Style="{StaticResource DcEmptyIcon}" Symbol="Shield24" />
+                                    <TextBlock Style="{StaticResource DcEmptyTitle}" Text="Doctor has not run yet" />
+                                    <TextBlock Style="{StaticResource DcEmptyDetail}"
+                                               Text="doctor_cache.json does not exist. Run doctor to check credentials, endpoints and connector wiring." />
+                                </StackPanel>
+    
+    
+                                <StackPanel Visibility="{Binding DoctorHasData, Converter={StaticResource BoolToVisibility}}">
+                                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                        <ctl:DcStatusGlyph Tone="{Binding DoctorStateKey}"
+                                                           Margin="0,0,10,0" />
+                                        <TextBlock Style="{StaticResource DcBody}"
+                                                   FontWeight="SemiBold"
+                                                   Text="{Binding DoctorVerdict}" />
+                                        <TextBlock Style="{StaticResource DcCaption}"
+                                                   Margin="10,0,0,0"
+                                                   VerticalAlignment="Center"
+                                                   Text="{Binding DoctorAsOfText}" />
+                                    </StackPanel>
+    
+                                    <ItemsControl Margin="0,10,0,0"
+                                                  ItemsSource="{Binding DoctorTiles}"
+                                                  AutomationProperties.Name="Doctor check counts">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
-                                                <Border Style="{StaticResource DcSubtleRow}" Margin="0,0,0,6">
-                                                    <Grid>
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="Auto" />
-                                                            <ColumnDefinition Width="*" />
-                                                        </Grid.ColumnDefinitions>
-                                                        <Border Grid.Column="0"
-                                                                Style="{StaticResource DcBadge}"
-                                                                Tag="{Binding StatusKey}"
-                                                                MinWidth="52"
-                                                                VerticalAlignment="Top"
-                                                                Margin="0,0,10,0">
-                                                            <TextBlock Style="{StaticResource DcBadgeText}" Text="{Binding StatusText}" />
-                                                        </Border>
-                                                        <StackPanel Grid.Column="1">
-                                                            <TextBlock Style="{StaticResource DcBody}"
-                                                                       FontWeight="SemiBold"
-                                                                       Text="{Binding Label}" />
-                                                            <TextBlock Style="{StaticResource DcCaption}"
-                                                                       Margin="0,2,0,0"
-                                                                       Text="{Binding Detail}"
-                                                                       Visibility="{Binding HasDetail, Converter={StaticResource BoolToVisibility}}" />
-                                                            <TextBox Style="{StaticResource DcMonoTextBox}"
-                                                                     Margin="0,4,0,0"
-                                                                     IsReadOnly="True"
-                                                                     TextWrapping="Wrap"
-                                                                     Text="{Binding RemediationText, Mode=OneWay}"
-                                                                     Visibility="{Binding HasRemediation, Converter={StaticResource BoolToVisibility}}" />
-                                                        </StackPanel>
-                                                    </Grid>
+                                                <Border Style="{StaticResource DcToneTile}"
+                                                        Tag="{Binding SeverityKey}"
+                                                        MinWidth="72"
+                                                        Padding="12,8,12,8"
+                                                        Margin="0,0,8,8">
+                                                    <StackPanel>
+                                                        <TextBlock Style="{StaticResource DcValue}"
+                                                                   Tag="{Binding SeverityKey}"
+                                                                   Text="{Binding Value}" />
+                                                        <TextBlock Style="{StaticResource DcTileLabel}" Text="{Binding Label}" />
+                                                    </StackPanel>
                                                 </Border>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
+    
                                     <TextBlock Style="{StaticResource DcCaption}"
-                                               Text="{Binding DoctorProblemsNote}" />
+                                               Margin="0,0,0,0"
+                                               Text="These results are older than 15 minutes (STALE). Run doctor to refresh them."
+                                               Visibility="{Binding DoctorIsStale, Converter={StaticResource BoolToVisibility}}" />
+    
+                                    <StackPanel Margin="0,12,0,0"
+                                                Visibility="{Binding DoctorHasProblems, Converter={StaticResource BoolToVisibility}}">
+                                        <ctl:DcCardHeader Symbol="ShieldError24" Tint="Red" Content="Failing and warning checks" />
+                                        <ItemsControl ItemsSource="{Binding DoctorChecks}"
+                                                      AutomationProperties.Name="Failing and warning doctor checks">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Style="{StaticResource DcSubtleRow}" Margin="0,0,0,6">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <Border Grid.Column="0"
+                                                                    Style="{StaticResource DcBadge}"
+                                                                    Tag="{Binding StatusKey}"
+                                                                    MinWidth="52"
+                                                                    VerticalAlignment="Top"
+                                                                    Margin="0,0,10,0">
+                                                                <TextBlock Style="{StaticResource DcBadgeText}" Text="{Binding StatusText}" />
+                                                            </Border>
+                                                            <StackPanel Grid.Column="1">
+                                                                <TextBlock Style="{StaticResource DcBody}"
+                                                                           FontWeight="SemiBold"
+                                                                           Text="{Binding Label}" />
+                                                                <TextBlock Style="{StaticResource DcCaption}"
+                                                                           Margin="0,2,0,0"
+                                                                           Text="{Binding Detail}"
+                                                                           Visibility="{Binding HasDetail, Converter={StaticResource BoolToVisibility}}" />
+                                                                <TextBox Style="{StaticResource DcMonoTextBox}"
+                                                                         Margin="0,4,0,0"
+                                                                         IsReadOnly="True"
+                                                                         TextWrapping="Wrap"
+                                                                         Text="{Binding RemediationText, Mode=OneWay}"
+                                                                         Visibility="{Binding HasRemediation, Converter={StaticResource BoolToVisibility}}" />
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <TextBlock Style="{StaticResource DcCaption}"
+                                                   Text="{Binding DoctorProblemsNote}" />
+                                    </StackPanel>
                                 </StackPanel>
                             </StackPanel>
-                        </StackPanel>
-                    </Border>
+                        </Border>
+    
+                        <!-- Discovered AI agents: the top eight, with the state tag and confidence; the full table is AI Discovery. -->
+                        <Border Style="{StaticResource OverviewAgentsCard}">
+                            <StackPanel>
+                                <ctl:DcCardHeader Symbol="Sparkle24" Section="Discover" Content="Discovered AI agents" />
+                                <TextBlock Style="{StaticResource DcCaption}"
+                                           Margin="0,0,0,8"
+                                           Text="{Binding AgentsSummary}" />
+                                <ItemsControl ItemsSource="{Binding AgentRows}"
+                                              Grid.IsSharedSizeScope="True"
+                                              AutomationProperties.Name="Discovered AI agents">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,0,0,5">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" SharedSizeGroup="AgentTag" />
+                                                    <ColumnDefinition Width="Auto" SharedSizeGroup="AgentName" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" SharedSizeGroup="AgentConf" />
+                                                    <ColumnDefinition Width="Auto" SharedSizeGroup="AgentSeen" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0"
+                                                           Style="{StaticResource OverviewMonoTag}"
+                                                           Tag="{Binding BadgeKey}"
+                                                           Margin="0,0,8,0"
+                                                           Text="{Binding Badge}" />
+                                                <TextBlock Grid.Column="1"
+                                                           Style="{StaticResource OverviewCell}"
+                                                           Foreground="{DynamicResource DcTextPrimaryBrush}"
+                                                           Text="{Binding Name}" />
+                                                <TextBlock Grid.Column="2"
+                                                           Style="{StaticResource OverviewCell}"
+                                                           Text="{Binding Vendor}" />
+                                                <TextBlock Grid.Column="3"
+                                                           Style="{StaticResource OverviewCell}"
+                                                           TextAlignment="Right"
+                                                           Foreground="{DynamicResource DcTextPrimaryBrush}"
+                                                           Text="{Binding Confidence}" />
+                                                <TextBlock Grid.Column="4"
+                                                           Style="{StaticResource OverviewCell}"
+                                                           Margin="0"
+                                                           Text="{Binding Seen}" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Style="{StaticResource DcCaption}"
+                                           Margin="0,0,0,0"
+                                           Text="{Binding AgentsNote}" />
+                                <TextBlock Style="{StaticResource DcCaption}"
+                                           Margin="0,2,0,0"
+                                           Text="{Binding AgentsOverflowText}" />
+                                <ui:Button Content="See all →"
+                                           Appearance="Secondary"
+                                           Margin="0,8,0,0"
+                                           Command="{Binding SeeAllAgentsCommand}"
+                                           Visibility="{Binding HasAgents, Converter={StaticResource BoolToVisibility}}"
+                                           AutomationProperties.HelpText="Opens the AI Discovery panel, with every signal." />
+    
+                                <!-- Runtime monitoring (CUST-348): the state of AI Discovery's runtime planes; DefenseClaw 1.0 only, absent on 0.8.10. -->
+                                <StackPanel Margin="0,12,0,0"
+                                            Visibility="{Binding ShowRuntimeMonitoring, Converter={StaticResource BoolToVisibility}}">
+                                    <TextBlock Style="{StaticResource DcCaption}"
+                                               TextWrapping="Wrap"
+                                               Text="{Binding RuntimeMonitoringText}" />
+                                    <TextBlock Style="{StaticResource DcCaption}"
+                                               Margin="0,4,0,0"
+                                               TextWrapping="Wrap"
+                                               Text="{Binding RuntimeMonitoringDegradedText}"
+                                               Visibility="{Binding HasRuntimeMonitoringDegraded, Converter={StaticResource BoolToVisibility}}" />
+                                    <ui:Button Content="Runtime monitoring →"
+                                               Appearance="Secondary"
+                                               Margin="0,6,0,0"
+                                               Command="{Binding OpenRuntimeMonitoringCommand}"
+                                               AutomationProperties.HelpText="Opens the Setup page's Runtime monitoring card: the state of each plane, what it needs, and the switches." />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
 
-                    <!-- Discovered AI agents: the top eight, with the state tag and confidence; the full table is AI Discovery. -->
-                    <Border Style="{StaticResource OverviewAgentsCard}">
+                    <!-- AI BOM coverage per connector, from the last AI BOM the Inventory page generated (never a scan of its own). -->
+                    <Border Style="{StaticResource DcCard}" Margin="{StaticResource DcCardGap}">
                         <StackPanel>
-                            <ctl:DcCardHeader Symbol="Sparkle24" Section="Discover" Content="Discovered AI agents" />
+                            <ctl:DcCardHeader Symbol="BookDatabase24" Section="Discover" Content="AI BOM coverage" />
                             <TextBlock Style="{StaticResource DcCaption}"
                                        Margin="0,0,0,8"
-                                       Text="{Binding AgentsSummary}" />
-                            <ItemsControl ItemsSource="{Binding AgentRows}"
+                                       Text="{Binding BomCoverageSummary}" />
+                            <ItemsControl ItemsSource="{Binding BomCoverageRows}"
                                           Grid.IsSharedSizeScope="True"
-                                          AutomationProperties.Name="Discovered AI agents">
+                                          AutomationProperties.Name="AI BOM coverage by connector">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <Grid Margin="0,0,0,5">
                                             <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto" SharedSizeGroup="AgentTag" />
-                                                <ColumnDefinition Width="Auto" SharedSizeGroup="AgentName" />
+                                                <ColumnDefinition Width="Auto" SharedSizeGroup="BomConnector" />
                                                 <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" SharedSizeGroup="AgentConf" />
-                                                <ColumnDefinition Width="Auto" SharedSizeGroup="AgentSeen" />
+                                                <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <TextBlock Grid.Column="0"
-                                                       Style="{StaticResource OverviewMonoTag}"
-                                                       Tag="{Binding BadgeKey}"
-                                                       Margin="0,0,8,0"
-                                                       Text="{Binding Badge}" />
+                                                       Style="{StaticResource OverviewCell}"
+                                                       Foreground="{DynamicResource DcTextPrimaryBrush}"
+                                                       Margin="0,0,16,0"
+                                                       Text="{Binding Connector}" />
                                             <TextBlock Grid.Column="1"
                                                        Style="{StaticResource OverviewCell}"
-                                                       Foreground="{DynamicResource DcTextPrimaryBrush}"
-                                                       Text="{Binding Name}" />
+                                                       Text="{Binding Counts}" />
                                             <TextBlock Grid.Column="2"
                                                        Style="{StaticResource OverviewCell}"
-                                                       Text="{Binding Vendor}" />
-                                            <TextBlock Grid.Column="3"
-                                                       Style="{StaticResource OverviewCell}"
-                                                       TextAlignment="Right"
-                                                       Foreground="{DynamicResource DcTextPrimaryBrush}"
-                                                       Text="{Binding Confidence}" />
-                                            <TextBlock Grid.Column="4"
-                                                       Style="{StaticResource OverviewCell}"
-                                                       Margin="0"
-                                                       Text="{Binding Seen}" />
+                                                       Tag="{Binding NoteKey}"
+                                                       Margin="12,0,0,0"
+                                                       Text="{Binding Note}" />
                                         </Grid>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                             <TextBlock Style="{StaticResource DcCaption}"
-                                       Margin="0,0,0,0"
-                                       Text="{Binding AgentsNote}" />
-                            <TextBlock Style="{StaticResource DcCaption}"
-                                       Margin="0,2,0,0"
-                                       Text="{Binding AgentsOverflowText}" />
-                            <ui:Button Content="See all →"
+                                       Text="{Binding BomCoverageNote}" />
+                            <ui:Button Content="Open Inventory →"
                                        Appearance="Secondary"
                                        Margin="0,8,0,0"
-                                       Command="{Binding SeeAllAgentsCommand}"
-                                       Visibility="{Binding HasAgents, Converter={StaticResource BoolToVisibility}}"
-                                       AutomationProperties.HelpText="Opens the AI Discovery panel, with every signal." />
-
-                            <!-- Runtime monitoring (CUST-348): the state of AI Discovery's runtime planes; DefenseClaw 1.0 only, absent on 0.8.10. -->
-                            <StackPanel Margin="0,12,0,0"
-                                        Visibility="{Binding ShowRuntimeMonitoring, Converter={StaticResource BoolToVisibility}}">
-                                <TextBlock Style="{StaticResource DcCaption}"
-                                           TextWrapping="Wrap"
-                                           Text="{Binding RuntimeMonitoringText}" />
-                                <TextBlock Style="{StaticResource DcCaption}"
-                                           Margin="0,4,0,0"
-                                           TextWrapping="Wrap"
-                                           Text="{Binding RuntimeMonitoringDegradedText}"
-                                           Visibility="{Binding HasRuntimeMonitoringDegraded, Converter={StaticResource BoolToVisibility}}" />
-                                <ui:Button Content="Runtime monitoring →"
-                                           Appearance="Secondary"
-                                           Margin="0,6,0,0"
-                                           Command="{Binding OpenRuntimeMonitoringCommand}"
-                                           AutomationProperties.HelpText="Opens the Setup page's Runtime monitoring card: the state of each plane, what it needs, and the switches." />
-                            </StackPanel>
+                                       Command="{Binding OpenInventoryCommand}"
+                                       AutomationProperties.HelpText="Opens the Inventory panel, where an AI BOM is generated." />
                         </StackPanel>
                     </Border>
-                </Grid>
+                </StackPanel>
 
-                <!-- 9. AI BOM coverage per connector, from the last AI BOM the Inventory page generated (never a scan of its own). -->
-                <Border Style="{StaticResource DcCard}" Margin="{StaticResource DcCardGap}">
-                    <StackPanel>
-                        <ctl:DcCardHeader Symbol="BookDatabase24" Section="Discover" Content="AI BOM coverage" />
-                        <TextBlock Style="{StaticResource DcCaption}"
-                                   Margin="0,0,0,8"
-                                   Text="{Binding BomCoverageSummary}" />
-                        <ItemsControl ItemsSource="{Binding BomCoverageRows}"
-                                      Grid.IsSharedSizeScope="True"
-                                      AutomationProperties.Name="AI BOM coverage by connector">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Grid Margin="0,0,0,5">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" SharedSizeGroup="BomConnector" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0"
-                                                   Style="{StaticResource OverviewCell}"
-                                                   Foreground="{DynamicResource DcTextPrimaryBrush}"
-                                                   Margin="0,0,16,0"
-                                                   Text="{Binding Connector}" />
-                                        <TextBlock Grid.Column="1"
-                                                   Style="{StaticResource OverviewCell}"
-                                                   Text="{Binding Counts}" />
-                                        <TextBlock Grid.Column="2"
-                                                   Style="{StaticResource OverviewCell}"
-                                                   Tag="{Binding NoteKey}"
-                                                   Margin="12,0,0,0"
-                                                   Text="{Binding Note}" />
-                                    </Grid>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                        <TextBlock Style="{StaticResource DcCaption}"
-                                   Text="{Binding BomCoverageNote}" />
-                        <ui:Button Content="Open Inventory →"
-                                   Appearance="Secondary"
-                                   Margin="0,8,0,0"
-                                   Command="{Binding OpenInventoryCommand}"
-                                   AutomationProperties.HelpText="Opens the Inventory panel, where an AI BOM is generated." />
-                    </StackPanel>
-                </Border>
+                <!-- 8. Configuration: the zebra settings, then effective policy, admission overrides and operator lists (CUST-375). -->
+                <ToggleButton Style="{StaticResource OverviewDisclosureHeader}"
+                              DataContext="{Binding ConfigurationSection}"
+                              IsChecked="{Binding IsExpanded, Mode=TwoWay}"
+                              AutomationProperties.Name="{Binding AutomationName}"
+                              AutomationProperties.HelpText="Shows or hides this section." />
+                <StackPanel Visibility="{Binding ConfigurationSection.IsExpanded, Converter={StaticResource BoolToVisibility}}">
+                    <Border Style="{StaticResource DcCard}" Margin="{StaticResource DcCardGap}">
+                        <StackPanel>
+                            <ctl:DcCardHeader Symbol="Options24" Section="Setup" Content="{Binding ConfigurationTitle}" />
+                            <Border CornerRadius="{DynamicResource DcRadiusS}" ClipToBounds="True">
+                                <ItemsControl ItemsSource="{Binding ConfigurationRows}"
+                                              Grid.IsSharedSizeScope="True"
+                                              AutomationProperties.Name="Configuration">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Style="{StaticResource OverviewZebraRow}">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" MinWidth="150" SharedSizeGroup="ConfigLabel" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0"
+                                                               Style="{StaticResource DcBody}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               TextWrapping="NoWrap"
+                                                               Margin="0,0,12,0"
+                                                               Text="{Binding Label}" />
+                                                    <StackPanel Grid.Column="1">
+                                                        <TextBlock Style="{StaticResource DcToneText}"
+                                                                   FontSize="{DynamicResource DcFontSize}"
+                                                                   FontWeight="Normal"
+                                                                   TextWrapping="Wrap"
+                                                                   Tag="{Binding ToneKey}"
+                                                                   AutomationProperties.HelpText="{Binding Detail}"
+                                                                   Text="{Binding Value}" />
+                                                        <!-- The outage behaviour behind a fail mode, one case per line, collapsed but on screen and keyboard-reachable. -->
+                                                        <Expander Margin="0,2,0,0"
+                                                                  Header="Outage behaviour"
+                                                                  AutomationProperties.Name="Outage behaviour"
+                                                                  Visibility="{Binding HasDetail, Converter={StaticResource BoolToVisibility}}">
+                                                            <TextBlock Style="{StaticResource DcTextSecondary}"
+                                                                       Margin="0,2,0,0"
+                                                                       TextWrapping="Wrap"
+                                                                       Text="{Binding Detail}" />
+                                                        </Expander>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Border>
+                            <ui:Button Content="{Binding ConfigurationMoreText}"
+                                       Appearance="Transparent" BorderThickness="0"
+                                       Foreground="{DynamicResource DcAccentBrush}"
+                                       Margin="0,4,0,0"
+                                       Padding="6,3,6,3"
+                                       Command="{Binding ToggleConfigurationCommand}"
+                                       Visibility="{Binding HasConfigurationOverflow, Converter={StaticResource BoolToVisibility}}"
+                                       AutomationProperties.HelpText="Shows every setting, or only the first four." />
+                            <TextBlock Style="{StaticResource DcCaption}"
+                                       Margin="0,4,0,0"
+                                       Text="{Binding ConfigurationSourceNote}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Effective policy (CUST-375): what the gateway resolved for this account and connector. Not drawn on a runtime without the route. -->
+                    <Border Style="{StaticResource DcCard}"
+                            Margin="{StaticResource DcCardGap}"
+                            Visibility="{Binding ShowEffectivePolicy, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel>
+                            <ctl:DcCardHeader Symbol="ShieldCheckmark24" Section="Setup" Content="{Binding EffectivePolicyTitle}" />
+                            <Border CornerRadius="{DynamicResource DcRadiusS}" ClipToBounds="True">
+                                <ItemsControl ItemsSource="{Binding EffectivePolicyRows}"
+                                              Grid.IsSharedSizeScope="True"
+                                              AutomationProperties.Name="Effective policy">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Style="{StaticResource OverviewZebraRow}">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" MinWidth="150" SharedSizeGroup="EffectivepolicyLabel" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0"
+                                                               Style="{StaticResource DcBody}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               TextWrapping="NoWrap"
+                                                               Margin="0,0,12,0"
+                                                               Text="{Binding Label}" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Style="{StaticResource DcToneText}"
+                                                               FontSize="{DynamicResource DcFontSize}"
+                                                               FontWeight="Normal"
+                                                               TextWrapping="Wrap"
+                                                               Tag="{Binding ToneKey}"
+                                                               Text="{Binding Value}" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Border>
+                            <TextBlock Style="{StaticResource DcCaption}"
+                                       Margin="0,4,0,0"
+                                       TextWrapping="Wrap"
+                                       Text="{Binding EffectivePolicyNote}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Admission overrides (CUST-375): the install gate's per-type, per-severity actions from config.yaml. Hidden when there are none. -->
+                    <Border Style="{StaticResource DcCard}"
+                            Margin="{StaticResource DcCardGap}"
+                            Visibility="{Binding ShowAdmissionOverrides, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel>
+                            <ctl:DcCardHeader Symbol="ShieldKeyhole24" Section="Setup" Content="Admission overrides" />
+                            <Border CornerRadius="{DynamicResource DcRadiusS}" ClipToBounds="True">
+                                <ItemsControl ItemsSource="{Binding AdmissionOverrideRows}"
+                                              Grid.IsSharedSizeScope="True"
+                                              AutomationProperties.Name="Admission overrides">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Style="{StaticResource OverviewZebraRow}">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" MinWidth="150" SharedSizeGroup="AdmissionoverridesLabel" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0"
+                                                               Style="{StaticResource DcBody}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               TextWrapping="NoWrap"
+                                                               Margin="0,0,12,0"
+                                                               Text="{Binding Label}" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Style="{StaticResource DcToneText}"
+                                                               FontSize="{DynamicResource DcFontSize}"
+                                                               FontWeight="Normal"
+                                                               TextWrapping="Wrap"
+                                                               Tag="{Binding ToneKey}"
+                                                               Text="{Binding Value}" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Border>
+                            <TextBlock Style="{StaticResource DcCaption}"
+                                       Margin="0,4,0,0"
+                                       Text="From admission.*.actions in config.yaml. A type or severity not listed inherits the defaults." />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Operator lists (CUST-375): block and allow lists from config.yaml asset_policy, counted per asset type. Hidden when empty. -->
+                    <Border Style="{StaticResource DcCard}"
+                            Margin="{StaticResource DcCardGap}"
+                            Visibility="{Binding ShowOperatorLists, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel>
+                            <ctl:DcCardHeader Symbol="ShieldProhibited24" Section="Govern" Content="Operator lists" />
+                            <Border CornerRadius="{DynamicResource DcRadiusS}" ClipToBounds="True">
+                                <ItemsControl ItemsSource="{Binding OperatorListRows}"
+                                              Grid.IsSharedSizeScope="True"
+                                              AutomationProperties.Name="Operator lists">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Style="{StaticResource OverviewZebraRow}">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" MinWidth="150" SharedSizeGroup="OperatorlistsLabel" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0"
+                                                               Style="{StaticResource DcBody}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               TextWrapping="NoWrap"
+                                                               Margin="0,0,12,0"
+                                                               Text="{Binding Label}" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Style="{StaticResource DcToneText}"
+                                                               FontSize="{DynamicResource DcFontSize}"
+                                                               FontWeight="Normal"
+                                                               TextWrapping="Wrap"
+                                                               Tag="{Binding ToneKey}"
+                                                               Text="{Binding Value}" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Border>
+                            <TextBlock Style="{StaticResource DcCaption}"
+                                       Margin="0,4,0,0"
+                                       TextWrapping="Wrap"
+                                       Text="{Binding OperatorListsNote}" />
+                            <ui:Button Content="Open Tools"
+                                       Appearance="Transparent" BorderThickness="0"
+                                       Foreground="{DynamicResource DcAccentBrush}"
+                                       Margin="0,4,0,0"
+                                       Padding="6,3,6,3"
+                                       Command="{Binding OpenOperatorListsCommand}"
+                                       AutomationProperties.HelpText="Opens the Tools panel, where the lists are shown in full." />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- 9. Observability destinations and local storage. The event-history failure bar stays outside the fold. -->
+                <ToggleButton Style="{StaticResource OverviewDisclosureHeader}"
+                              DataContext="{Binding ObservabilitySection}"
+                              IsChecked="{Binding IsExpanded, Mode=TwoWay}"
+                              AutomationProperties.Name="{Binding AutomationName}"
+                              AutomationProperties.HelpText="Shows or hides this section." />
+                <ui:InfoBar Margin="0,0,0,12"
+                            IsClosable="False"
+                            Severity="Error"
+                            Title="Event history is failing"
+                            IsOpen="{Binding HasEventHistoryFailure}"
+                            Message="{Binding EventHistoryFailure}" />
+                <StackPanel Visibility="{Binding ObservabilitySection.IsExpanded, Converter={StaticResource BoolToVisibility}}">
+                    <!--
+                        Observability destinations. With the compiled plan (CUST-272) the card is the
+                        TUI's: the Local SQLite line, a Policy column, and under each destination a line of facts (buckets, redaction, queue, limits, last result,
+                        endpoint host); without it, the table /health alone gives, and a note saying why.
+                    -->
+                    <Border Style="{StaticResource DcCard}" Margin="{StaticResource DcCardGap}">
+                        <StackPanel Grid.IsSharedSizeScope="True">
+                            <StackPanel.Resources>
+                                <!-- A fact's value: one line in the primary colour, the tone's colour for a warning; the full text is the tooltip. -->
+                                <Style x:Key="ObservabilityFactValue" TargetType="TextBlock" BasedOn="{StaticResource DcToneText}">
+                                    <Setter Property="FontSize" Value="12" />
+                                    <Setter Property="FontWeight" Value="Normal" />
+                                    <Setter Property="Foreground" Value="{DynamicResource DcTextPrimaryBrush}" />
+                                    <Setter Property="TextWrapping" Value="NoWrap" />
+                                    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                                    <Setter Property="MaxWidth" Value="520" />
+                                </Style>
+                            </StackPanel.Resources>
+    
+                            <ctl:DcCardHeader Symbol="Rss24" Section="Observe" Content="Observability destinations" />
+    
+                            <!--
+                                Agent360 (CUST-354): the per-agent Grafana dashboard of the local observability stack. The button is drawn only while the
+                                local Grafana answers; otherwise a hint says so and points to the Local OTel wizard. The note says when the plan narrows the route.
+                            -->
+                            <StackPanel Margin="6,0,0,10">
+                                <ui:Button Content="Open Agent360"
+                                           Appearance="Transparent" BorderThickness="0"
+                                           Foreground="{DynamicResource DcAccentBrush}"
+                                           HorizontalAlignment="Left"
+                                           Margin="-6,0,0,0"
+                                           Padding="6,3,6,3"
+                                           Command="{Binding OpenAgent360Command}"
+                                           Visibility="{Binding CanOpenAgent360, Converter={StaticResource BoolToVisibility}}"
+                                           AutomationProperties.Name="Open Agent360"
+                                           AutomationProperties.HelpText="Opens the Agent360 Grafana dashboard of the local observability stack in your browser." />
+                                <TextBlock Style="{StaticResource DcCaption}"
+                                           TextWrapping="Wrap"
+                                           Visibility="{Binding HasAgent360Hint, Converter={StaticResource BoolToVisibility}}"
+                                           Text="{Binding Agent360Hint}" />
+                                <TextBlock Style="{StaticResource DcToneText}"
+                                           Tag="Warn"
+                                           FontSize="12"
+                                           FontWeight="Normal"
+                                           TextWrapping="Wrap"
+                                           Visibility="{Binding HasAgent360Note, Converter={StaticResource BoolToVisibility}}"
+                                           Text="{Binding Agent360Note}" />
+                            </StackPanel>
+    
+                            <!-- Local SQLite: the store the gateway always writes. Retention and the files are config.yaml's; the controller is the gateway's word. -->
+                            <StackPanel Margin="6,0,0,10"
+                                        Visibility="{Binding HasLocalStorage, Converter={StaticResource BoolToVisibility}}">
+                                <TextBlock Style="{StaticResource DcToneText}"
+                                           FontSize="{DynamicResource DcFontSize}"
+                                           FontWeight="Normal"
+                                           TextWrapping="Wrap"
+                                           Tag="{Binding LocalStorageToneKey}"
+                                           Text="{Binding LocalStorageSummary}" />
+                                <TextBlock Style="{StaticResource DcCaption}"
+                                           Margin="0,2,0,0"
+                                           Text="{Binding LocalStoragePaths}" />
+                            </StackPanel>
+    
+                            <TextBlock Text="{Binding ObservabilityEmptyText}">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource DcCaption}">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasObservabilityRows}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+    
+                            <StackPanel Visibility="{Binding HasObservabilityRows, Converter={StaticResource BoolToVisibility}}">
+                                <Grid Margin="6,0,0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" MinWidth="120" />
+                                        <ColumnDefinition Width="Auto" SharedSizeGroup="ObsTarget" />
+                                        <ColumnDefinition Width="Auto" SharedSizeGroup="ObsKind" />
+                                        <ColumnDefinition Width="Auto" SharedSizeGroup="ObsPolicy" />
+                                        <ColumnDefinition Width="Auto" SharedSizeGroup="ObsState" />
+                                        <ColumnDefinition Width="Auto" SharedSizeGroup="ObsSignals" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Width="18" />
+                                    <TextBlock Grid.Column="1" Style="{StaticResource OverviewColumnHead}" Text="Name" />
+                                    <TextBlock Grid.Column="2" Style="{StaticResource OverviewColumnHead}" Text="Target" />
+                                    <TextBlock Grid.Column="3" Style="{StaticResource OverviewColumnHead}" Text="Kind" />
+                                    <TextBlock Grid.Column="4"
+                                               Style="{StaticResource OverviewColumnHead}"
+                                               Text="Policy"
+                                               Visibility="{Binding HasObservabilityPlan, Converter={StaticResource BoolToVisibility}}" />
+                                    <TextBlock Grid.Column="5" Style="{StaticResource OverviewColumnHead}" Text="State" />
+                                    <TextBlock Grid.Column="6" Style="{StaticResource OverviewColumnHead}" Text="Signals" />
+                                </Grid>
+                                <ItemsControl ItemsSource="{Binding ObservabilityRows}"
+                                              AutomationProperties.Name="Observability destinations">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="6,0,0,6" ToolTip="{Binding Detail}">
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" MinWidth="120" />
+                                                    <ColumnDefinition Width="Auto" SharedSizeGroup="ObsTarget" />
+                                                    <ColumnDefinition Width="Auto" SharedSizeGroup="ObsKind" />
+                                                    <ColumnDefinition Width="Auto" SharedSizeGroup="ObsPolicy" />
+                                                    <ColumnDefinition Width="Auto" SharedSizeGroup="ObsState" />
+                                                    <ColumnDefinition Width="Auto" SharedSizeGroup="ObsSignals" />
+                                                </Grid.ColumnDefinitions>
+                                                <ctl:DcStatusGlyph Grid.Column="0"
+                                                                   Tone="{Binding StateKey}"
+                                                                   Margin="0,0,8,0"
+                                                                   SlotHeight="18" />
+                                                <TextBlock Grid.Column="1"
+                                                           Style="{StaticResource OverviewCell}"
+                                                           Foreground="{DynamicResource DcTextPrimaryBrush}"
+                                                           FontWeight="SemiBold"
+                                                           Text="{Binding Name}" />
+                                                <TextBlock Grid.Column="2" Style="{StaticResource OverviewCell}" Text="{Binding Target}" />
+                                                <TextBlock Grid.Column="3" Style="{StaticResource OverviewCell}" Text="{Binding Kind}" />
+                                                <TextBlock Grid.Column="4"
+                                                           Style="{StaticResource OverviewCell}"
+                                                           Text="{Binding Policy}"
+                                                           Visibility="{Binding HasPlan, Converter={StaticResource BoolToVisibility}}" />
+                                                <TextBlock Grid.Column="5" Style="{StaticResource OverviewCell}" Tag="{Binding StateKey}" Text="{Binding State}" />
+                                                <TextBlock Grid.Column="6" Style="{StaticResource OverviewCell}" Margin="0" Text="{Binding Signals}" />
+    
+                                                <!-- What the plan and the gateway say about the destination, a fact at a time; one that has nothing to say is not drawn. -->
+                                                <ItemsControl Grid.Row="1"
+                                                              Grid.Column="1"
+                                                              Grid.ColumnSpan="6"
+                                                              Margin="0,2,0,0"
+                                                              Focusable="False"
+                                                              IsTabStop="False"
+                                                              ItemsSource="{Binding Facts}"
+                                                              Visibility="{Binding HasFacts, Converter={StaticResource BoolToVisibility}}">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate>
+                                                            <WrapPanel Orientation="Horizontal" />
+                                                        </ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <StackPanel Orientation="Horizontal" Margin="0,0,18,0">
+                                                                <TextBlock Style="{StaticResource DcCaption}"
+                                                                           Margin="0,0,5,0"
+                                                                           TextWrapping="NoWrap"
+                                                                           Text="{Binding Label}" />
+                                                                <TextBlock Style="{StaticResource ObservabilityFactValue}"
+                                                                           Tag="{Binding ToneKey}"
+                                                                           ToolTip="{Binding Value}"
+                                                                           Text="{Binding Value}" />
+                                                            </StackPanel>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+    
+                            <!-- Where the plan columns come from, or why there are none (the card then shows what the gateway reports). -->
+                            <TextBlock Margin="6,6,0,0"
+                                       Style="{StaticResource DcToneText}"
+                                       FontSize="12"
+                                       FontWeight="Normal"
+                                       TextWrapping="Wrap"
+                                       Tag="{Binding ObservabilityNoteToneKey}"
+                                       Text="{Binding ObservabilityNote}"
+                                       Visibility="{Binding HasObservabilityNote, Converter={StaticResource BoolToVisibility}}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
             </StackPanel>
         </ScrollViewer>
 

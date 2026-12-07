@@ -718,7 +718,7 @@ public sealed partial class SettingsPanelViewModel : PanelViewModelBase
         // sidebar moves or baselines in the background, CUST-265) while this page is open would write them: copying the store into the form
         // then would wipe what is half typed in a field that waits for its Apply (the archive path, the developer runtime). The appearance is on
         // this page (General) but follows the appearance service, not the store, so Ctrl+Shift+L while a field is half typed leaves it alone too.
-        if ((e.Sections & ~(AppSettingsSections.Palette | AppSettingsSections.Seen | AppSettingsSections.Appearance)) == AppSettingsSections.None)
+        if ((e.Sections & ~(AppSettingsSections.Palette | AppSettingsSections.Seen | AppSettingsSections.Appearance | AppSettingsSections.Disclosure)) == AppSettingsSections.None)
         {
             return;
         }

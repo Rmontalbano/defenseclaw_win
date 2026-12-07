@@ -17,8 +17,8 @@ using DefenseClaw.Core.Audit;
 namespace DefenseClaw.App.Tests.Overview;
 
 /// <summary>
-/// The Overview as a real view in the shell stand-in (CUST-209, CUST-205): the Mac's order, an equal-height hero row that is three across on a wide
-/// panel and two over one under 1000 DIPs, the four tiles as real buttons, and the connectors table whose rows select the scope. A PNG of each
+/// The Overview as a real view in the shell stand-in (CUST-209, CUST-205, CUST-474): Mac 1.1.40's order, the four tiles in one row of one card,
+/// Services beside Scanners, the four collapsible sections, the tiles as real buttons, and the connectors table whose rows select the scope. A PNG of each
 /// state is written when the <c>DC_RENDER_DIR</c> environment variable names a folder, and never otherwise.
 /// </summary>
 [Collection(UiCollection.Name)]
@@ -72,15 +72,15 @@ public sealed class OverviewLayoutTests
             }
         }
 
-        /// <summary>The card (the direct child of the two-row grid, <paramref name="gridColumns"/> wide, that lays cards out) whose header reads <paramref name="header"/>.</summary>
-        public FrameworkElement Card(string header, int gridColumns)
+        /// <summary>The card whose header reads <paramref name="header"/>: the first border above it that is laid out by a panel (a stack or a grid of cards).</summary>
+        public FrameworkElement Card(string header)
         {
             var title = VisualTree.Descendants<DcCardHeader>(Panel).First(h => Equals(h.Content, header));
             DependencyObject? current = title;
             while (current is not null)
             {
                 var parent = VisualTreeHelper.GetParent(current);
-                if (parent is Grid grid && grid.ColumnDefinitions.Count == gridColumns && grid.RowDefinitions.Count == 2)
+                if (current is Border && parent is Panel)
                 {
                     return (FrameworkElement)current;
                 }
@@ -88,8 +88,12 @@ public sealed class OverviewLayoutTests
                 current = parent;
             }
 
-            throw new InvalidOperationException($"'{header}' is not in a {gridColumns}-column grid.");
+            throw new InvalidOperationException($"'{header}' is not in a card.");
         }
+
+        /// <summary>The header toggle of a collapsible section.</summary>
+        public System.Windows.Controls.Primitives.ToggleButton Toggle(OverviewSection section) =>
+            VisualTree.Descendants<System.Windows.Controls.Primitives.ToggleButton>(Panel).Single(t => ReferenceEquals(t.DataContext, section));
 
         /// <summary>The header itself, for a card that is a stack child rather than a grid cell.</summary>
         public DcCardHeader Header(string header) => VisualTree.Descendants<DcCardHeader>(Panel).First(h => Equals(h.Content, header));
@@ -106,88 +110,138 @@ public sealed class OverviewLayoutTests
     }
 
     // ---- The Mac's order ----
-
     [Fact]
-    public void The_cards_are_in_the_macs_order_top_to_bottom()
+    public void The_cards_are_in_the_order_of_mac_1_1_40_top_to_bottom()
     {
         using var scene = Scene.Open(1400, 900);
 
         UiThread.Run(() =>
         {
             double y(string header) => scene.Origin(scene.Header(header)).Y;
+            double toggle(OverviewSection section) => scene.Origin(scene.Toggle(section)).Y;
 
+            var vm = scene.ViewModel;
+            var status = scene.Origin(VisualTree.Descendants<TextBlock>(scene.Panel).First(t => t.Text == vm.GatewayHeadline)).Y;
             var attention = y("What needs attention");
-            var hero = y("Services");
-            var actions = y("Quick Actions");
-            var configuration = y("Configuration");
+            var enforcement = y("Enforcement");
             var connectors = y("Connectors");
-            var observability = y("Observability destinations");
-            var activity = y("Activity: last 24 h");
-            var doctor = y("Doctor");
+            var services = y("Services");
+            var actions = y("Quick Actions");
+            var activity = toggle(vm.ActivitySection);
+            var health = toggle(vm.HealthSection);
+            var configuration = toggle(vm.ConfigurationSection);
+            var observability = toggle(vm.ObservabilitySection);
 
-            Assert.True(attention < hero, "Attention comes before the hero row");
-            Assert.True(hero < actions, "the hero row comes before Quick Actions");
-            Assert.True(actions < configuration);
-            Assert.True(configuration < connectors);
-            Assert.True(connectors < observability);
-            Assert.True(observability < activity);
-            Assert.True(activity < doctor);
+            Assert.True(status < attention, "the gateway status comes first");
+            Assert.True(attention < enforcement, "then what needs attention");
+            Assert.True(enforcement < connectors, "then the four enforcement tiles");
+            Assert.True(connectors < services, "then the connectors");
+            Assert.Equal(services, y("Scanners"), 0.5);
+            Assert.True(services < actions, "then services beside scanners, then Quick Actions");
+            Assert.True(actions < activity);
+            Assert.True(activity < health);
+            Assert.True(health < configuration);
+            Assert.True(configuration < observability);
+
+            // Activity is open at first; the other three are closed, so their cards take no room.
+            Assert.True(scene.Header("Activity: last 24 h").IsVisible);
+            Assert.False(scene.Header("Doctor").IsVisible);
+            Assert.False(scene.Header("Configuration").IsVisible);
+            Assert.False(scene.Header("Observability destinations").IsVisible);
 
             scene.Render("overview-1400x900-top");
         });
     }
 
     [Fact]
-    public void On_a_wide_panel_the_hero_row_is_services_scanners_enforcement_three_across_and_equally_tall()
+    public void Opened_each_section_holds_its_cards_and_effective_policy_and_admission_stay_inside_configuration()
     {
         using var scene = Scene.Open(1400, 900);
 
         UiThread.Run(() =>
         {
-            Assert.False(CompactLayout.GetIsCompact((DependencyObject)scene.Panel.Content));
+            var vm = scene.ViewModel;
+            foreach (var section in vm.Sections)
+            {
+                section.IsExpanded = true;
+            }
 
-            var services = scene.Card("Services", 6);
-            var scanners = scene.Card("Scanners", 6);
-            var enforcement = scene.Card("Enforcement", 6);
+            scene.Host.Relayout();
+            double y(string header) => scene.Origin(scene.Header(header)).Y;
+            double toggle(OverviewSection section) => scene.Origin(scene.Toggle(section)).Y;
 
-            Assert.Equal(scene.Origin(services).Y, scene.Origin(scanners).Y, 0.5);
-            Assert.Equal(scene.Origin(services).Y, scene.Origin(enforcement).Y, 0.5);
-            Assert.True(scene.Origin(services).X < scene.Origin(scanners).X);
-            Assert.True(scene.Origin(scanners).X < scene.Origin(enforcement).X);
+            Assert.InRange(y("Activity: last 24 h"), toggle(vm.ActivitySection), toggle(vm.HealthSection));
+            Assert.InRange(y("Doctor"), toggle(vm.HealthSection), toggle(vm.ConfigurationSection));
+            Assert.InRange(y("Discovered AI agents"), toggle(vm.HealthSection), toggle(vm.ConfigurationSection));
+            Assert.InRange(y("AI BOM coverage"), toggle(vm.HealthSection), toggle(vm.ConfigurationSection));
+            Assert.InRange(y("Configuration"), toggle(vm.ConfigurationSection), toggle(vm.ObservabilitySection));
+            Assert.InRange(y("Observability destinations"), toggle(vm.ObservabilitySection), double.MaxValue);
 
-            Assert.Equal(services.ActualHeight, scanners.ActualHeight, 0.5);
-            Assert.Equal(services.ActualHeight, enforcement.ActualHeight, 0.5);
+            // Effective policy, admission overrides and operator lists are drawn only when there is something to say; wherever they are, they are in Configuration's fold.
+            var fold = Fold(scene, vm.ConfigurationSection);
+            foreach (var header in new[] { "Admission overrides", "Operator lists" })
+            {
+                Assert.Same(fold, Fold(scene, scene.Header(header)));
+            }
 
-            // Three equal columns (the gaps are margins).
-            Assert.Equal(services.ActualWidth, scanners.ActualWidth, 13.0);
-            Assert.Equal(services.ActualWidth, enforcement.ActualWidth, 13.0);
+            Assert.Same(fold, Fold(scene, VisualTree.Descendants<DcCardHeader>(scene.Panel).Single(h => Equals(h.Content, vm.EffectivePolicyTitle))));
+
+            scene.Render("overview-1400x900-open");
         });
     }
 
-    [Fact]
-    public void Under_a_thousand_dips_enforcement_takes_the_row_under_services_and_scanners_which_share_one()
+    [Theory]
+    [InlineData(1400, 900)]
+    [InlineData(980, 692)]
+    [InlineData(940, 620)]
+    public void Services_and_scanners_sit_side_by_side_equally_tall_at_every_size(int width, int height)
     {
-        using var scene = Scene.Open(940, 620);
+        using var scene = Scene.Open(width, height);
 
         UiThread.Run(() =>
         {
-            Assert.True(scene.Panel.ActualWidth < 1000, $"the panel is {scene.Panel.ActualWidth} DIPs wide");
-
-            var services = scene.Card("Services", 6);
-            var scanners = scene.Card("Scanners", 6);
-            var enforcement = scene.Card("Enforcement", 6);
+            var services = scene.Card("Services");
+            var scanners = scene.Card("Scanners");
 
             Assert.Equal(scene.Origin(services).Y, scene.Origin(scanners).Y, 0.5);
+            Assert.True(scene.Origin(services).X < scene.Origin(scanners).X);
             Assert.Equal(services.ActualHeight, scanners.ActualHeight, 0.5);
-            Assert.Equal(services.ActualWidth, scanners.ActualWidth, 13.0);
+            Assert.Equal(services.ActualWidth, scanners.ActualWidth, 1.0);
+        });
+    }
 
-            Assert.True(
-                scene.Origin(enforcement).Y >= scene.Origin(services).Y + services.ActualHeight,
-                "Enforcement is under the other two");
-            Assert.Equal(scene.Origin(services).X, scene.Origin(enforcement).X, 0.5);
-            Assert.True(enforcement.ActualWidth > services.ActualWidth + scanners.ActualWidth, "and as wide as both");
+    [Theory]
+    [InlineData(1400, 900)]
+    [InlineData(980, 692)]
+    [InlineData(940, 620)]
+    public void Enforcement_is_one_full_width_card_whose_four_tiles_share_one_row(int width, int height)
+    {
+        using var scene = Scene.Open(width, height);
 
-            scene.Render("overview-940x620-top");
+        UiThread.Run(() =>
+        {
+            var enforcement = scene.Card("Enforcement");
+            var connectors = scene.Card("Connectors");
+            Assert.Equal(connectors.ActualWidth, enforcement.ActualWidth, 0.5);
+
+            var tiles = VisualTree.Descendants<Button>(scene.Panel).Where(b => b.DataContext is EnforcementTile).ToList();
+            Assert.Equal(4, tiles.Count);
+            var points = tiles.Select(scene.Origin).ToList();
+            Assert.All(points, p => Assert.Equal(points[0].Y, p.Y, 0.5));
+            for (var i = 1; i < points.Count; i++)
+            {
+                Assert.True(points[i].X > points[i - 1].X, "left to right");
+                Assert.Equal(tiles[0].ActualWidth, tiles[i].ActualWidth, 0.5);
+                Assert.Equal(tiles[0].ActualHeight, tiles[i].ActualHeight, 0.5);
+            }
+
+            // The row stays inside the card, and the page never scrolls sideways.
+            var right = scene.Origin(tiles[3]).X + tiles[3].ActualWidth;
+            Assert.True(right <= scene.Origin(enforcement).X + enforcement.ActualWidth, $"the last tile ends at {right}");
+            var scroll = VisualTree.Descendants<ScrollViewer>(scene.Panel).First();
+            Assert.True(scroll.ExtentWidth <= scroll.ViewportWidth + 0.5, $"extent {scroll.ExtentWidth} > viewport {scroll.ViewportWidth}");
+
+            scene.Render($"overview-{width}x{height}-top");
         });
     }
 
@@ -198,8 +252,10 @@ public sealed class OverviewLayoutTests
         {
             UiThread.Run(() =>
             {
-                var doctor = wide.Card("Doctor", 2);
-                var agents = wide.Card("Discovered AI agents", 2);
+                wide.ViewModel.HealthSection.IsExpanded = true;
+                wide.Host.Relayout();
+                var doctor = wide.Card("Doctor");
+                var agents = wide.Card("Discovered AI agents");
 
                 Assert.Equal(wide.Origin(doctor).Y, wide.Origin(agents).Y, 0.5);
                 Assert.True(wide.Origin(doctor).X < wide.Origin(agents).X);
@@ -209,13 +265,48 @@ public sealed class OverviewLayoutTests
         using var narrow = Scene.Open(940, 620);
         UiThread.Run(() =>
         {
-            var doctor = narrow.Card("Doctor", 2);
-            var agents = narrow.Card("Discovered AI agents", 2);
+            narrow.ViewModel.HealthSection.IsExpanded = true;
+            narrow.Host.Relayout();
+            var doctor = narrow.Card("Doctor");
+            var agents = narrow.Card("Discovered AI agents");
 
             Assert.True(narrow.Origin(agents).Y >= narrow.Origin(doctor).Y + doctor.ActualHeight);
             Assert.Equal(narrow.Origin(doctor).X, narrow.Origin(agents).X, 0.5);
         });
     }
+
+    /// <summary>The fold (the body under a section's header) that holds <paramref name="element"/>.</summary>
+    private static StackPanel Fold(Scene scene, DependencyObject element)
+    {
+        DependencyObject? current = element;
+        while (current is not null)
+        {
+            if (current is StackPanel { } panel && BindingOperations.GetBindingExpression(panel, VisibilityProperty) is { } binding &&
+                binding.ParentBinding.Path.Path.EndsWith("Section.IsExpanded", StringComparison.Ordinal))
+            {
+                return panel;
+            }
+
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        throw new InvalidOperationException($"{element} is not in a section of {scene.Panel}.");
+    }
+
+    /// <summary>The fold under <paramref name="section"/>'s header.</summary>
+    private static StackPanel Fold(Scene scene, OverviewSection section) =>
+        VisualTree.Descendants<StackPanel>(scene.Panel).Single(p =>
+            BindingOperations.GetBindingExpression(p, VisibilityProperty) is { } binding &&
+            binding.ParentBinding.Path.Path == section.Key switch
+            {
+                OverviewPanelViewModel.ActivitySectionKey => "ActivitySection.IsExpanded",
+                OverviewPanelViewModel.HealthSectionKey => "HealthSection.IsExpanded",
+                OverviewPanelViewModel.ConfigurationSectionKey => "ConfigurationSection.IsExpanded",
+                _ => "ObservabilitySection.IsExpanded",
+            });
+
+    private static readonly DependencyProperty VisibilityProperty = UIElement.VisibilityProperty;
+
 
     // ---- The tiles ----
 
@@ -260,26 +351,6 @@ public sealed class OverviewLayoutTests
                 Assert.Equal(expected[i].Panel, pending.PanelId);
                 Assert.True(expected[i].Payload(pending.Payload), $"{expected[i].Panel} payload was {pending.Payload}");
             }
-        });
-    }
-
-    [Fact]
-    public void The_tiles_lay_out_two_by_two()
-    {
-        using var scene = Scene.Open(1400, 900);
-
-        UiThread.Run(() =>
-        {
-            var tiles = VisualTree.Descendants<Button>(scene.Panel).Where(b => b.DataContext is EnforcementTile).ToList();
-            var points = tiles.Select(scene.Origin).ToList();
-
-            Assert.Equal(points[0].Y, points[1].Y, 0.5);
-            Assert.Equal(points[2].Y, points[3].Y, 0.5);
-            Assert.True(points[2].Y > points[0].Y);
-            Assert.Equal(points[0].X, points[2].X, 0.5);
-            Assert.Equal(points[1].X, points[3].X, 0.5);
-            Assert.Equal(tiles[0].ActualWidth, tiles[1].ActualWidth, 0.5);
-            Assert.Equal(tiles[0].ActualHeight, tiles[2].ActualHeight, 0.5);
         });
     }
 

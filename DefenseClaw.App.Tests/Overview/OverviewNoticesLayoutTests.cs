@@ -290,6 +290,9 @@ public sealed class OverviewNoticesLayoutTests
         {
             scene.ViewModel.ToggleAttentionCommand.Execute(null);
             scene.ViewModel.ToggleConfigurationCommand.Execute(null);
+
+            // The Configuration section is closed at first (CUST-474); open it so the rows are drawn and the secrets check below sees them.
+            scene.ViewModel.ConfigurationSection.IsExpanded = true;
             UiThread.Settle();
 
             var titles = scene.Texts("What needs attention").ToList();

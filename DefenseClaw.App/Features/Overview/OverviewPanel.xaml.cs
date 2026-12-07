@@ -35,12 +35,15 @@ public sealed partial class OverviewPanel : UserControl
 
     private void OnDoctorFocusRequested(object? sender, EventArgs e) => FocusDoctorIfAsked();
 
-    /// <summary>The palette's "Run doctor": bring the Doctor card's button into view and focus it. Presses nothing.</summary>
+    /// <summary>The palette's "Run doctor": open its section, bring the Doctor card's button into view and focus it. Presses nothing.</summary>
     private void FocusDoctorIfAsked()
     {
         if (DataContext is OverviewPanelViewModel { DoctorFocusPending: true } viewModel && IsLoaded)
         {
             viewModel.DoctorFocusPending = false;
+
+            // The view-model opened the Health section that holds the button; lay it out so the button can take focus.
+            UpdateLayout();
             DoctorRunButton.BringIntoView();
             _ = DoctorRunButton.Focus();
         }

@@ -233,6 +233,7 @@ public sealed partial class OverviewPanelViewModel
 
         var wanted = ConfigurationExpanded ? _allConfigurationRows : _allConfigurationRows.Take(ConfigurationRowsShown).ToList();
         SyncByEquality(ConfigurationRows, wanted, static row => row.Label);
+        RecountSectionWarnings();
     }
 
     /// <summary>The connectors on this install: the gateway's roster, then config.yaml's, then the ones <c>status --json</c> adds.</summary>

@@ -220,6 +220,7 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
         _hourlyReader = new HourlyActivityReader(Services.Paths.AuditDatabasePath);
         Review = new DiscoverActionReview(Services);
         BuildEnforcementCards();
+        InitSections();
 
         Apply(Services.Monitor.Current);
     }
