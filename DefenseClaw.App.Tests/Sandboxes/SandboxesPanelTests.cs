@@ -62,11 +62,11 @@ public sealed class SandboxesPanelTests : IDisposable
 
         Assert.NotNull(panel);
         Assert.Equal("Sandboxes", panel.Title);
-        Assert.Equal("Govern", panel.Group);
+        Assert.Equal("Protect", panel.Group);
         Assert.Null(panel.Requires);
         Assert.Equal(typeof(SandboxesPanel), panel.ViewType);
         Assert.Equal(SymbolRegular.Cube24, panel.Icon);
-        Assert.Equal(new[] { "skills", "mcps", "plugins", "tools", "policies", "routing", "sandboxes" }, catalog.InGroup("Govern").Select(p => p.Id).ToArray());
+        Assert.Equal(new[] { "policies", "sandboxes", "skills", "mcps", "plugins", "tools" }, catalog.InGroup("Protect").Select(p => p.Id).ToArray());
         Assert.Equal("Govern", DcSections.OfPanelId("sandboxes"));
         Assert.Equal("Govern", DcSections.OfPanelId("policies"));
 

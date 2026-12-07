@@ -25,6 +25,10 @@ namespace DefenseClaw.App.Services;
 /// A platform word the sidebar shows beside the title, or null (the default) for a panel the Mac app has too and that works here: "Windows" on
 /// the Windows-only Agents panel, "Linux/macOS" on Sandboxes, which the runtime does not offer on Windows (CUST-383).
 /// </param>
+/// <param name="RequiresText">
+/// What the panel's "Go to" row says while <paramref name="Requires"/> is missing, in place of the standard sentence: a version a person can check
+/// ("Needs DefenseClaw runtime 1.0.10 or later."). Null (the default) keeps the standard sentence.
+/// </param>
 public sealed record PanelDescriptor(
     string Id,
     string Title,
@@ -33,7 +37,8 @@ public sealed record PanelDescriptor(
     Type ViewType,
     Func<AppServices, PanelViewModelBase> ViewModelFactory,
     RuntimeCapability? Requires = null,
-    PanelTag? Tag = null);
+    PanelTag? Tag = null,
+    string? RequiresText = null);
 
 /// <summary>The sidebar's platform word for a panel (see <see cref="PanelDescriptor.Tag"/>).</summary>
 /// <param name="Text">The word on the entry: "Windows".</param>
@@ -81,20 +86,33 @@ public sealed class PanelCatalog : INavigationViewPageProvider
     /// does nothing, and <c>MainWindow</c> will not navigate to it (the Runtime panel, CUST-309, is the first to require anything).
     /// Sandboxes requires nothing on purpose: the runtime's sandboxes never run on Windows, so a gate would hide the one page that says so.
     /// </summary>
-    internal GateDecision Gate(PanelDescriptor panel) =>
-        RuntimeGate.Check(_services.Runtime.Capabilities, panel.Requires);
+    internal GateDecision Gate(PanelDescriptor panel)
+    {
+        var gate = RuntimeGate.Check(_services.Runtime.Capabilities, panel.Requires);
+        return gate.IsAvailable || panel.RequiresText is null ? gate : new GateDecision(false, panel.RequiresText);
+    }
 
     /// <summary>True when <paramref name="panel"/> is on offer right now (see <see cref="Gate"/>).</summary>
     internal bool IsOffered(PanelDescriptor panel) => Gate(panel).IsAvailable;
 
-    /// <summary>Sidebar groups, in display order.</summary>
+    /// <summary>
+    /// Sidebar groups, in display order: the Mac's (v1.1.40, <c>PanelID.sidebarGroups</c> in <c>App/AppState.swift</c>). The first, <see cref="TopGroup"/>,
+    /// has no heading: Overview sits above the named groups (CUST-383).
+    /// </summary>
     public static readonly IReadOnlyList<string> Groups = new[]
     {
+        TopGroup,
         "Monitor",
-        "Govern",
+        "Protect",
         "Discover",
-        "Configure",
+        "System",
     };
+
+    /// <summary>The unnamed group above the others (Overview). The sidebar and the Go menu show no heading for it.</summary>
+    public const string TopGroup = "";
+
+    /// <summary>The heading a group shows, or null for <see cref="TopGroup"/>, which has none.</summary>
+    public static string? HeadingOf(string group) => string.IsNullOrEmpty(group) ? null : group;
 
     private readonly AppServices _services;
     private readonly Dictionary<Type, FrameworkElement> _views = new();
@@ -129,48 +147,47 @@ public sealed class PanelCatalog : INavigationViewPageProvider
         // app, like the inbox it listens to.
         _services.Navigation.Requested += OnNavigationRequested;
 
-        // The order and the groups are the Mac's sidebar (v1.1.34, Features/MainWindow.swift), with the Windows extension (Agents) last in Discover
-        // (CUST-383). Moving a panel here moves its sidebar entry and its palette row, never its chord: those are pinned in ChordIds.
+        // The order, the groups and the titles are the Mac's sidebar (v1.1.40, PanelID.sidebarGroups and PanelID.title in App/AppState.swift), with the
+        // Windows extension (Agents) last in Discover (CUST-383). Ids never change: they are the deep links, the saved last panel and the unread keys.
+        // Moving a panel here moves its sidebar entry, its Go menu row and its palette row, never its chord: those are pinned in ChordIds.
         Panels = panels ?? new PanelDescriptor[]
         {
-            // Monitor
-            new("overview", "Overview", "Monitor", SymbolRegular.AppsListDetail24,
+            // Above the groups, with no heading.
+            new("overview", "Overview", TopGroup, SymbolRegular.AppsListDetail24,
                 typeof(OverviewPanel), s => new OverviewPanelViewModel(s)),
+
+            // Monitor
             new("alerts", "Alerts", "Monitor", SymbolRegular.AlertUrgent24,
                 typeof(AlertsPanel), s => new AlertsPanelViewModel(s)),
             new("logs", "Logs", "Monitor", SymbolRegular.DocumentBulletList24,
                 typeof(LogsPanel), s => new LogsPanelViewModel(s)),
             new("audit", "Audit", "Monitor", SymbolRegular.DatabaseSearch24,
                 typeof(AuditPanel), s => new AuditPanelViewModel(s)),
-            new("activity", "Activity", "Monitor", SymbolRegular.History32,
-                typeof(ActivityPanel), s => new ActivityPanelViewModel(s)),
 
-            // Govern
-            new("skills", "Skills", "Govern", SymbolRegular.PuzzlePiece24,
-                typeof(SkillsPanel), s => new SkillsPanelViewModel(s)),
-            new("mcps", "MCPs", "Govern", SymbolRegular.PlugConnected24,
-                typeof(McpsPanel), s => new McpsPanelViewModel(s)),
-            new("plugins", "Plugins", "Govern", SymbolRegular.PuzzleCube24,
-                typeof(PluginsPanel), s => new PluginsPanelViewModel(s)),
-            new("tools", "Tools", "Govern", SymbolRegular.WrenchScrewdriver24,
-                typeof(ToolsPanel), s => new ToolsPanelViewModel(s)),
-            new("policies", "Policies", "Govern", SymbolRegular.Gavel24,
+            // Protect
+            new("policies", "Policies", "Protect", SymbolRegular.Gavel24,
                 typeof(PoliciesPanel), s => new PoliciesPanelViewModel(s)),
-            new("routing", "Routing", "Govern", SymbolRegular.ArrowSplit24,
-                typeof(RoutingPanel), s => new RoutingPanelViewModel(s), RuntimeCapability.RoutingCli),
 
             // The Mac's Sandboxes slot. The runtime's sandboxes are Linux and macOS only (RuntimeCapabilityCatalog.IsUsableHere), so this page
             // only says so: it is always on offer, to explain, and has nothing that runs (CUST-296, sandbox execution, is canceled).
-            new("sandboxes", "Sandboxes", "Govern", SymbolRegular.Cube24,
+            new("sandboxes", "Sandboxes", "Protect", SymbolRegular.Cube24,
                 typeof(SandboxesPanel), s => new SandboxesPanelViewModel(s),
                 Tag: RuntimeCapabilityCatalog.IsUsableHere(RuntimeCapability.Sandbox) ? null : PanelTag.SandboxesElsewhere),
+            new("skills", "Skills", "Protect", SymbolRegular.PuzzlePiece24,
+                typeof(SkillsPanel), s => new SkillsPanelViewModel(s)),
+            new("mcps", "MCP Servers", "Protect", SymbolRegular.PlugConnected24,
+                typeof(McpsPanel), s => new McpsPanelViewModel(s)),
+            new("plugins", "Plugins", "Protect", SymbolRegular.PuzzleCube24,
+                typeof(PluginsPanel), s => new PluginsPanelViewModel(s)),
+            new("tools", "Tools", "Protect", SymbolRegular.WrenchScrewdriver24,
+                typeof(ToolsPanel), s => new ToolsPanelViewModel(s)),
 
             // Discover
             new("inventory", "Inventory", "Discover", SymbolRegular.BookDatabase24,
                 typeof(InventoryPanel), s => new InventoryPanelViewModel(s)),
             new("ai-discovery", "AI Discovery", "Discover", SymbolRegular.Bot24,
                 typeof(AiDiscoveryPanel), s => new AiDiscoveryPanelViewModel(s)),
-            new("ai-runtime", "Runtime", "Discover", SymbolRegular.Pulse24,
+            new("ai-runtime", "Runtime Sensors", "Discover", SymbolRegular.Pulse24,
                 typeof(AiRuntimePanel), s => new AiRuntimePanelViewModel(s), RuntimeCapability.AiRuntime),
             new("registries", "Registries", "Discover", SymbolRegular.Library24,
                 typeof(RegistriesPanel), s => new RegistriesPanelViewModel(s)),
@@ -179,8 +196,8 @@ public sealed class PanelCatalog : INavigationViewPageProvider
             new("agents", "Agents", "Discover", SymbolRegular.PeopleTeam24,
                 typeof(AgentsPanel), s => new AgentsPanelViewModel(s), RuntimeCapability.CorrelationApi, PanelTag.WindowsOnly),
 
-            // Configure
-            new("setup", "Setup", "Configure", SymbolRegular.Shield24,
+            // System
+            new("setup", "Setup", "System", SymbolRegular.Shield24,
                 typeof(SetupPanel), s => new SetupPanelViewModel(s)
                 {
                     // The "Guardrail controls" tile (CUST-222/225): HILT, block message and judge, in their own window.
@@ -192,6 +209,17 @@ public sealed class PanelCatalog : INavigationViewPageProvider
                     // The Observability, Webhook and Trusted binary paths tiles (CUST-270): a list-first window each, with the wizard behind its Add.
                     OpenResourceEditor = resource => DefenseClaw.App.Views.SetupResources.SetupResourceWindow.Open(s, resource, System.Windows.Application.Current?.MainWindow),
                 }),
+            new("routing", "Model Routing", "System", SymbolRegular.ArrowSplit24,
+                typeof(RoutingPanel), s => new RoutingPanelViewModel(s), RuntimeCapability.RoutingCli),
+
+            // Agent Substrate (CUST-477): copy-only terminal guidance for an organization's existing cluster. The runtime added `defenseclaw substrate`
+            // in 1.0.10 (cli/defenseclaw/commands/cmd_substrate.py). There is no Substrate capability yet; RoutingCli is the 1.0.10 version judgement
+            // the page waits for, and its "Go to" row names the version instead of the standard sentence.
+            new(SubstratePage.PanelId, SubstratePage.Title, "System", SymbolRegular.Server24,
+                typeof(SubstratePanel), s => new SubstratePanelViewModel(s), SubstratePage.Requires,
+                RequiresText: SubstratePage.RequiresText),
+            new("activity", "Activity", "System", SymbolRegular.History32,
+                typeof(ActivityPanel), s => new ActivityPanelViewModel(s)),
 
             // Footer: the app's own settings, below the groups (Ctrl+,).
             new("settings", "Settings", FooterGroup, SymbolRegular.Settings24,

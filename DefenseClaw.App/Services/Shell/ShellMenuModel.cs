@@ -45,8 +45,8 @@ internal sealed record ShellMenu(string Key, string Header, IReadOnlyList<ShellM
 }
 
 /// <summary>
-/// The main window's menu bar (CUST-384): the Mac's command menus (App, View, Monitor, Commands, Go, Help in <c>DefenseClawApp.swift</c>'s
-/// <c>.commands</c>) as Windows menus, each row an existing registry command looked up by id. The layout below says only which command goes where
+/// The main window's menu bar (CUST-384): the Mac's command menus (App, View, Go, Gateway, Actions, Help in <c>DefenseClawApp.swift</c>'s
+/// <c>.commands</c>, v1.1.40) as Windows menus, each row an existing registry command looked up by id. The layout below says only which command goes where
 /// and what the row is called; the Go menu is not a list at all - it is the sidebar, read from <see cref="PanelCatalog"/> group by group, so a panel
 /// that is added, moved or gated there is in the menu the same way.
 /// <para>
@@ -59,11 +59,11 @@ internal static class ShellMenuModel
 
     public const string ViewKey = "view";
 
-    public const string MonitorKey = "monitor";
-
-    public const string CommandsKey = "commands";
-
     public const string GoKey = "go";
+
+    public const string GatewayKey = "gateway";
+
+    public const string ActionsKey = "actions";
 
     public const string HelpKey = "help";
 
@@ -89,9 +89,14 @@ internal static class ShellMenuModel
         }),
         new(ViewKey, "_View", new Spec[]
         {
-            new Item("app.refresh-panel", "_Refresh panel"),
+            // The Mac's View items (Refresh, Command Palette, Next Connector Filter), then the gateway poll, which is a refresh too.
+            new Item("app.refresh-panel", "_Refresh"),
             new Item("app.refresh-gateway", "Refresh _gateway status"),
+            new Item(ShellCommandRegistry.PaletteId, "Command _palette…"),
+            new Item("app.cycle-connector", "_Next connector filter"),
             new Rule(),
+
+            // The Windows look and sidebar controls, in a section of their own.
             new Item("appearance.toggle", "_Toggle light/dark"),
             new Styles(StyleKey, "St_yle"),
             new Rule(),
@@ -100,21 +105,29 @@ internal static class ShellMenuModel
             new Item("appearance.system", "_Follow system light/dark"),
             new Item(ShellCommandRegistry.SidebarId, "Show sidebar _labels"),
         }),
-        new(MonitorKey, "_Monitor", new Spec[]
+        new(GoKey, "_Go", new Spec[] { new Destinations() }),
+
+        // The Mac's Gateway menu. Each lifecycle row is the palette's own (gateway.*), so it opens the same review of the exact command before anything
+        // runs, with the same installation and state checks; every one ends in "…" because of that review.
+        new(GatewayKey, "Gate_way", new Spec[]
+        {
+            new Item("gateway.start", "_Start gateway…"),
+            new Item("gateway.restart", "_Restart gateway…"),
+            new Item("gateway.stop", "S_top gateway…"),
+            new Rule(),
+            new Item(ShellCommandRegistry.GatewaySettingsId, "Gateway s_ettings…"),
+        }),
+
+        // The Mac's Actions menu: what was Monitor and Commands here.
+        new(ActionsKey, "_Actions", new Spec[]
         {
             new Item("app.run-doctor", "Run _health check…"),
             new Item("app.scan-ai", "_Scan AI components…"),
-            new Item("app.cycle-connector", "_Cycle connector filter"),
-        }),
-        new(CommandsKey, "_Commands", new Spec[]
-        {
-            new Item(ShellCommandRegistry.PaletteId, "Command _palette…"),
+            new Item("app.diagnose", "_Diagnose in background"),
             new Rule(),
             new Item("app.copy-last-output", "_Copy last command output"),
             new Item("app.export-last-output", "_Export last command output…"),
-            new Item("app.diagnose", "_Diagnose in background"),
         }),
-        new(GoKey, "_Go", new Spec[] { new Destinations() }),
         new(HelpKey, "_Help", new Spec[]
         {
             new Item("app.docs", "DefenseClaw _documentation"),
@@ -192,8 +205,9 @@ internal static class ShellMenuModel
         {
             if (!string.Equals(panel.Group, group, StringComparison.Ordinal))
             {
+                // The top group (Overview) has no heading: a plain separator, which Tidy drops at the top of the menu.
                 group = panel.Group;
-                yield return new ShellMenuSeparator(group);
+                yield return new ShellMenuSeparator(PanelCatalog.HeadingOf(group));
             }
 
             if (byId.TryGetValue(NavId(panel), out var command))

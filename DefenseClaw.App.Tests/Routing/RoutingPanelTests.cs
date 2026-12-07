@@ -693,17 +693,18 @@ public sealed class RoutingPanelTests : IDisposable
     [InlineData("1.0.10", true)]
     [InlineData("1.0.9", false)]
     [InlineData("0.8.10", false)]
-    public async Task Routing_sits_right_after_policies_in_govern_is_offered_with_the_routing_commands_and_takes_no_chord(string version, bool offered)
+    public async Task Model_routing_sits_after_setup_in_system_is_offered_with_the_routing_commands_and_takes_no_chord(string version, bool offered)
     {
         var services = await ServicesAsync(version, Hook);
         var catalog = new PanelCatalog(services);
         var panel = catalog.ById("routing")!;
 
-        Assert.Equal("Routing", panel.Title);
-        Assert.Equal("Govern", panel.Group);
+        // The sidebar title and group are the Mac's (v1.1.40, CUST-383): "Model Routing" in System. The id stays "routing".
+        Assert.Equal("Model Routing", panel.Title);
+        Assert.Equal("System", panel.Group);
         Assert.Equal(RuntimeCapability.RoutingCli, panel.Requires);
         Assert.Equal(typeof(RoutingPanel), panel.ViewType);
-        Assert.Equal(["skills", "mcps", "plugins", "tools", "policies", "routing", "sandboxes"], catalog.InGroup("Govern").Select(p => p.Id));
+        Assert.Equal(["setup", "routing", "substrate", "activity"], catalog.InGroup("System").Select(p => p.Id));
         Assert.Equal("Govern", DcSections.OfPanelId("routing"));
         Assert.Equal(panel.Icon, DcSections.IconOfPanelId("routing"));
 

@@ -112,8 +112,8 @@ public sealed class ShellMenuBarViewTests : IDisposable
             Assert.Empty(bar.MenuBar.InputBindings);
 
             var tops = bar.MenuBar.Items.OfType<MenuItem>().ToList();
-            Assert.Equal(new[] { "_File", "_View", "_Monitor", "_Commands", "_Go", "_Help" }, tops.Select(t => (string)t.Header));
-            Assert.Equal(new[] { "File", "View", "Monitor", "Commands", "Go", "Help" }, tops.Select(AutomationProperties.GetName));
+            Assert.Equal(new[] { "_File", "_View", "_Go", "Gate_way", "_Actions", "_Help" }, tops.Select(t => (string)t.Header));
+            Assert.Equal(new[] { "File", "View", "Go", "Gateway", "Actions", "Help" }, tops.Select(AutomationProperties.GetName));
 
             // The rows show the chord as text only; no row carries a command or a key binding of its own (the window's key handler owns every chord).
             foreach (var item in Items(bar.MenuBar))
@@ -164,7 +164,7 @@ public sealed class ShellMenuBarViewTests : IDisposable
             // The Go menu's group headings are separators: never a row to land on, named for a screen reader.
             var go = bar.TopLevel(ShellMenuModel.GoKey)!;
             var headings = go.Items.OfType<Separator>().Where(s => s.Tag is string).ToList();
-            Assert.Equal(PanelCatalog.Groups, headings.Select(s => (string)s.Tag));
+            Assert.Equal(PanelCatalog.Groups.Select(PanelCatalog.HeadingOf).OfType<string>(), headings.Select(s => (string)s.Tag));
             Assert.All(headings, s => Assert.False(s.Focusable));
             Assert.All(headings, s => Assert.Equal((string)s.Tag, AutomationProperties.GetName(s)));
         });
@@ -182,14 +182,14 @@ public sealed class ShellMenuBarViewTests : IDisposable
             var copy = Row(bar, "app.copy-last-output");
             Assert.False(copy.IsEnabled);
 
-            // Something ran: the next open of Commands says copy can act now - on the same item, so focus and the popup are undisturbed.
+            // Something ran: the next open of Actions says copy can act now - on the same item, so focus and the popup are undisturbed.
             var invocation = InvocationFactory.Create(argv: new[] { "doctor" });
             InvocationFactory.Append(invocation, "all checks passed");
             InvocationFactory.Finish(invocation, 0);
             _activity.Add(invocation);
 
             var reads = _reads;
-            Open(bar.TopLevel(ShellMenuModel.CommandsKey)!);
+            Open(bar.TopLevel(ShellMenuModel.ActionsKey)!);
             Assert.Equal(reads + 1, _reads);
             Assert.Same(copy, Row(bar, "app.copy-last-output"));
             Assert.True(copy.IsEnabled);
@@ -246,9 +246,9 @@ public sealed class ShellMenuBarViewTests : IDisposable
     {
         UiThread.Run(() =>
         {
-            // A sidebar with a page more in Govern (another change to the catalog, here a made-up Approvals page): the Go menu follows it on its next open.
+            // A sidebar with a page more in Protect (another change to the catalog, here a made-up Approvals page): the Go menu follows it on its next open.
             var panels = _catalog.Panels.ToList();
-            panels.Insert(panels.FindIndex(p => p.Id == "tools") + 1, new PanelDescriptor("approvals", "Approvals", "Govern", SymbolRegular.Gavel24, typeof(Grid), _ => throw new NotSupportedException()));
+            panels.Insert(panels.FindIndex(p => p.Id == "tools") + 1, new PanelDescriptor("approvals", "Approvals", "Protect", SymbolRegular.Gavel24, typeof(Grid), _ => throw new NotSupportedException()));
             var wider = new PanelCatalog(_services, panels);
 
             var current = _catalog;
@@ -315,7 +315,7 @@ public sealed class ShellMenuBarViewTests : IDisposable
                 Assert.True(bar.ActualHeight is >= 20 and <= 40, $"the bar is {bar.ActualHeight} DIP tall");
 
                 // The bar's menus are the File ... Help of the model, built from the window's own registry.
-                Assert.Equal(new[] { "File", "View", "Monitor", "Commands", "Go", "Help" }, bar.MenuBar.Items.OfType<MenuItem>().Select(AutomationProperties.GetName));
+                Assert.Equal(new[] { "File", "View", "Go", "Gateway", "Actions", "Help" }, bar.MenuBar.Items.OfType<MenuItem>().Select(AutomationProperties.GetName));
             });
         }
         finally
@@ -342,7 +342,7 @@ public sealed class ShellMenuBarViewTests : IDisposable
             var bar = Bar();
             using var host = new OffscreenHost(bar, 980, 40);
 
-            foreach (var key in new[] { ShellMenuModel.FileKey, ShellMenuModel.ViewKey, ShellMenuModel.CommandsKey, ShellMenuModel.GoKey })
+            foreach (var key in new[] { ShellMenuModel.FileKey, ShellMenuModel.ViewKey, ShellMenuModel.GoKey, ShellMenuModel.GatewayKey, ShellMenuModel.ActionsKey })
             {
                 var top = bar.TopLevel(key)!;
                 _ = top.ApplyTemplate();

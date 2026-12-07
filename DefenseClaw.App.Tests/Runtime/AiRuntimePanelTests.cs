@@ -1089,7 +1089,7 @@ public sealed class AiRuntimePanelTests : IDisposable
         var panel = catalog.ById("ai-runtime");
 
         Assert.NotNull(panel);
-        Assert.Equal("Runtime", panel.Title);
+        Assert.Equal("Runtime Sensors", panel.Title);
         Assert.Equal("Discover", panel.Group);
         Assert.Equal(RuntimeCapability.AiRuntime, panel.Requires);
         Assert.Equal(typeof(DefenseClaw.App.Views.Panels.AiRuntimePanel), panel.ViewType);

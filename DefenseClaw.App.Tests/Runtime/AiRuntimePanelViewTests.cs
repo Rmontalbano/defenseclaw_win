@@ -132,7 +132,7 @@ public sealed class AiRuntimePanelViewTests : IDisposable
             using (host)
             {
                 var toolbar = Assert.Single(VisualTree.Descendants<DcPageToolbar>(view));
-                Assert.Equal("Runtime", toolbar.Title);
+                Assert.Equal("Runtime Sensors", toolbar.Title);
                 Assert.Equal(vm.CaptionText, toolbar.Caption);
                 Assert.True(toolbar.HasSearch);
 
@@ -490,7 +490,7 @@ public sealed class AiRuntimePanelViewTests : IDisposable
                 var items = catalog.Panels.ToDictionary(p => p.Id, p => new DcNavigationItem { Content = p.Title }, StringComparer.Ordinal);
                 MainWindow.ApplyPanelGates(catalog, items);
 
-                var others = items.Where(kv => kv.Key is not ("ai-runtime" or "agents" or "routing")).Select(kv => kv.Value.Visibility).Distinct().ToArray();
+                var others = items.Where(kv => kv.Key is not ("ai-runtime" or "agents" or "routing" or "substrate")).Select(kv => kv.Value.Visibility).Distinct().ToArray();
                 return (items["ai-runtime"].Visibility, Assert.Single(others));
             });
         }

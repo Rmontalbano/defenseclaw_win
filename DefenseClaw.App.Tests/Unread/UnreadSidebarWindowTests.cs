@@ -247,7 +247,7 @@ public sealed class UnreadSidebarWindowTests : IDisposable
         Assert.Equal("1", LookAt(window, "AI Discovery").CapsuleText);
 
         // No other entry got a capsule from this: Alerts and Overview have their own, and the rest have none.
-        foreach (var title in new[] { "Logs", "Skills", "MCPs", "Plugins", "Tools", "Inventory", "Registries", "Setup", "Policies" })
+        foreach (var title in new[] { "Logs", "Skills", "MCP Servers", "Plugins", "Tools", "Inventory", "Registries", "Setup", "Policies" })
         {
             var look = LookAt(window, title);
             Assert.False(look.HasCapsule, title + " has a capsule");

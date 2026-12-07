@@ -119,20 +119,20 @@ public sealed class ShellMenuModelTests : IDisposable
         var commands = Registry();
         var menus = Menus(commands);
 
-        Assert.Equal(new[] { "File", "View", "Monitor", "Commands", "Go", "Help" }, menus.Select(m => m.Label));
+        Assert.Equal(new[] { "File", "View", "Go", "Gateway", "Actions", "Help" }, menus.Select(m => m.Label));
 
         Assert.Equal(
             new[] { ShellCommandRegistry.AboutId, "nav.settings", ShellCommandRegistry.AppUpdatesId, ShellCommandRegistry.RuntimeUpdatesId, ShellCommandRegistry.CloseToTrayId, ShellCommandRegistry.ExitId },
             Ids(Menu(menus, ShellMenuModel.FileKey)));
         Assert.Equal(
-            new[] { "app.refresh-panel", "app.refresh-gateway", "appearance.toggle" }
+            new[] { "app.refresh-panel", "app.refresh-gateway", ShellCommandRegistry.PaletteId, "app.cycle-connector", "appearance.toggle" }
                 .Concat(AppearanceCatalog.Styles.Select(ShellMenuModel.StyleId))
                 .Concat(new[] { "appearance.system", ShellCommandRegistry.SidebarId }),
             Ids(Menu(menus, ShellMenuModel.ViewKey)));
-        Assert.Equal(new[] { "app.run-doctor", "app.scan-ai", "app.cycle-connector" }, Ids(Menu(menus, ShellMenuModel.MonitorKey)));
+        Assert.Equal(new[] { "gateway.start", "gateway.restart", "gateway.stop", ShellCommandRegistry.GatewaySettingsId }, Ids(Menu(menus, ShellMenuModel.GatewayKey)));
         Assert.Equal(
-            new[] { ShellCommandRegistry.PaletteId, "app.copy-last-output", "app.export-last-output", "app.diagnose" },
-            Ids(Menu(menus, ShellMenuModel.CommandsKey)));
+            new[] { "app.run-doctor", "app.scan-ai", "app.diagnose", "app.copy-last-output", "app.export-last-output" },
+            Ids(Menu(menus, ShellMenuModel.ActionsKey)));
         Assert.Equal(new[] { "app.docs", "app.shortcuts" }, Ids(Menu(menus, ShellMenuModel.HelpKey)));
 
         // Every row is one of the registry's own objects: the menu shares its handler, its enabled state and its reason; it has none of its own.
@@ -152,7 +152,7 @@ public sealed class ShellMenuModelTests : IDisposable
         // One row per id across the palette and the menu bar's own: nothing the palette has is made a second time for the menus.
         Assert.Equal(all.Count, all.Select(c => c.Id).Distinct(StringComparer.Ordinal).Count());
         Assert.Equal(
-            new[] { ShellCommandRegistry.PaletteId, ShellCommandRegistry.AboutId, ShellCommandRegistry.AppUpdatesId, ShellCommandRegistry.CloseToTrayId, ShellCommandRegistry.ExitId, ShellCommandRegistry.SidebarId },
+            new[] { ShellCommandRegistry.PaletteId, ShellCommandRegistry.AboutId, ShellCommandRegistry.AppUpdatesId, ShellCommandRegistry.CloseToTrayId, ShellCommandRegistry.ExitId, ShellCommandRegistry.GatewaySettingsId, ShellCommandRegistry.SidebarId },
             menuOnly.Select(c => c.Id));
         Assert.Contains(palette, c => c.Id == ShellCommandRegistry.RuntimeUpdatesId);
 
@@ -175,10 +175,10 @@ public sealed class ShellMenuModelTests : IDisposable
         var menus = ShellMenuModel.Build(commands, Catalog);
 
         var view = Menu(menus, ShellMenuModel.ViewKey);
-        Assert.Equal(new[] { "app.refresh-panel", "app.refresh-gateway", ShellCommandRegistry.SidebarId }, Ids(view));
+        Assert.Equal(new[] { "app.refresh-panel", "app.refresh-gateway", ShellCommandRegistry.PaletteId, ShellCommandRegistry.SidebarId }, Ids(view));
         Assert.DoesNotContain(view.Entries, e => e is ShellSubmenu);
         Assert.Equal(1, view.Entries.Count(e => e is ShellMenuSeparator));
-        Assert.Equal(new[] { "app.run-doctor", "app.scan-ai" }, Ids(Menu(menus, ShellMenuModel.MonitorKey)));
+        Assert.Equal(new[] { "app.run-doctor", "app.scan-ai", "app.diagnose", "app.copy-last-output", "app.export-last-output" }, Ids(Menu(menus, ShellMenuModel.ActionsKey)));
     }
 
     // ------------------------------------------------------------------ the Go menu is the sidebar
@@ -189,7 +189,10 @@ public sealed class ShellMenuModelTests : IDisposable
         var go = Menu(Menus(), ShellMenuModel.GoKey);
 
         var headings = go.Entries.OfType<ShellMenuSeparator>().Select(s => s.Heading).OfType<string>().ToList();
-        Assert.Equal(PanelCatalog.Groups, headings);
+        // Overview, in the top group, has no heading: the menu opens on it, as the sidebar does.
+        Assert.Equal(new[] { "Monitor", "Protect", "Discover", "System" }, headings);
+        Assert.Equal(PanelCatalog.Groups.Select(PanelCatalog.HeadingOf).OfType<string>(), headings);
+        Assert.Equal("nav.overview", Assert.IsType<ShellMenuCommand>(go.Entries[0]).Id);
 
         Assert.Equal(
             Catalog.SidebarOrder.Concat(Catalog.FooterPanels).Select(p => "nav." + p.Id),
@@ -197,7 +200,7 @@ public sealed class ShellMenuModelTests : IDisposable
         Assert.Equal(Catalog.SidebarOrder.Concat(Catalog.FooterPanels).Select(p => p.Title), ShellMenuModel.Rows(go.Entries).Select(r => r.Label));
 
         // Each row sits under its own group's heading; the footer (Settings) under a plain separator after the last group.
-        string? group = null;
+        string? group = PanelCatalog.TopGroup;
         foreach (var entry in go.Entries)
         {
             switch (entry)
@@ -215,9 +218,11 @@ public sealed class ShellMenuModelTests : IDisposable
     [Fact]
     public void A_sidebar_that_changes_changes_the_Go_menu_with_it()
     {
-        // The shipped catalog (CUST-383, Routing CUST-464): Govern ends Tools, Policies, Routing, Sandboxes, and the Go menu shows it in that order.
+        // The shipped catalog (Mac 1.1.40, CUST-383): Protect is Policies, Sandboxes, Skills, MCP Servers, Plugins, Tools; System is Setup, Model Routing,
+        // Agent Substrate, Activity. The Go menu shows them in that order.
         var shipped = Menu(Menus(), ShellMenuModel.GoKey);
-        Assert.Equal(new[] { "nav.skills", "nav.mcps", "nav.plugins", "nav.tools", "nav.policies", "nav.routing", "nav.sandboxes" }, GroupIds(shipped, "Govern"));
+        Assert.Equal(new[] { "nav.policies", "nav.sandboxes", "nav.skills", "nav.mcps", "nav.plugins", "nav.tools" }, GroupIds(shipped, "Protect"));
+        Assert.Equal(new[] { "nav.setup", "nav.routing", "nav.substrate", "nav.activity" }, GroupIds(shipped, "System"));
 
         // Another change to the catalog (Agents moved up into Monitor): the Go menu is built from the catalog, so it follows.
         var panels = Catalog.Panels.ToList();
@@ -229,7 +234,7 @@ public sealed class ShellMenuModelTests : IDisposable
         var go = Menu(Menus(catalog: moved), ShellMenuModel.GoKey);
 
         Assert.Equal(moved.SidebarOrder.Concat(moved.FooterPanels).Select(p => "nav." + p.Id), Ids(go));
-        Assert.Equal("nav.agents", GroupIds(go, "Monitor").ElementAt(1));
+        Assert.Equal("nav.agents", GroupIds(go, "Monitor").First());
         Assert.DoesNotContain("nav.agents", GroupIds(go, "Discover"));
     }
 
@@ -257,8 +262,9 @@ public sealed class ShellMenuModelTests : IDisposable
             Assert.Equal(palette.DisabledReason, row.Command.DisabledReason);
         }
 
-        // A runtime that has not answered offers neither Runtime nor Agents: greyed out with the palette's sentence, and no chord (it would do nothing).
-        foreach (var id in new[] { "ai-runtime", "agents" })
+        // A runtime that has not answered offers neither Runtime Sensors, Agents, Model Routing nor Agent Substrate: greyed out with the palette's
+        // sentence, and no chord (it would do nothing). Agent Substrate's sentence names the version.
+        foreach (var id in new[] { "ai-runtime", "agents", "routing", "substrate" })
         {
             var row = go.Single(r => r.Id == "nav." + id);
             Assert.False(row.IsEnabled);
@@ -266,6 +272,7 @@ public sealed class ShellMenuModelTests : IDisposable
             Assert.Equal(Catalog.Gate(Catalog.ById(id)!).Reason, row.Detail);
         }
 
+        Assert.Equal(DefenseClaw.App.ViewModels.SubstratePage.RequiresText, go.Single(r => r.Id == "nav.substrate").Detail);
         Assert.Equal("Ctrl+1", go.Single(r => r.Id == "nav.overview").Gesture);
         Assert.Equal("Ctrl+,", go.Single(r => r.Id == "nav.settings").Gesture);
     }
@@ -451,6 +458,10 @@ public sealed class ShellMenuModelTests : IDisposable
         Choose("appearance.toggle");
         Assert.Equal("toggle", _appearance.Calls[^1]);
 
+        // Gateway settings: the Settings page on Connection, the Mac's selectedSettingsTab = .connection. A navigation; nothing runs.
+        Choose(ShellCommandRegistry.GatewaySettingsId);
+        Assert.Equal(new NavigationRequest("settings", new SettingsAreaLink(SettingsArea.Connection)), Services.Navigation.Pending);
+
         Assert.Empty(Services.Cli.Activity);
     }
 
@@ -515,7 +526,7 @@ public sealed class ShellMenuModelTests : IDisposable
     {
         var menus = Menus();
         var tops = menus.Select(m => ShellMenuModel.AccessKeyOf(m.Header)).ToList();
-        Assert.Equal(new char?[] { 'F', 'V', 'M', 'C', 'G', 'H' }, tops);
+        Assert.Equal(new char?[] { 'F', 'V', 'G', 'W', 'A', 'H' }, tops);
 
         void Check(string where, IReadOnlyList<ShellMenuEntry> entries, bool keyed)
         {

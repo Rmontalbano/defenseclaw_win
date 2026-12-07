@@ -46,6 +46,7 @@ public static class DcSections
         ("registries", typeof(RegistriesPanel), Discover, SymbolRegular.Library24),
         ("agents", typeof(AgentsPanel), Discover, SymbolRegular.PeopleTeam24),
         ("setup", typeof(SetupPanel), Setup, SymbolRegular.Shield24),
+        ("substrate", typeof(SubstratePanel), Setup, SymbolRegular.Server24),
         ("settings", typeof(SettingsPanel), Setup, SymbolRegular.Settings24),
     };
 

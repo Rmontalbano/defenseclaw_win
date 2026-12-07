@@ -166,18 +166,27 @@ public sealed class NavigationShellWindowTests : IDisposable
             Assert.Equal(
                 new[]
                 {
-                    "# Monitor", "Overview", "Alerts", "Logs", "Audit", "Activity",
-                    "# Govern", "Skills", "MCPs", "Plugins", "Tools", "Policies", "Routing", "Sandboxes",
-                    "# Discover", "Inventory", "AI Discovery", "Runtime", "Registries", "Agents",
-                    "# Configure", "Setup",
+                    "Overview",
+                    "# Monitor", "Alerts", "Logs", "Audit",
+                    "# Protect", "Policies", "Sandboxes", "Skills", "MCP Servers", "Plugins", "Tools",
+                    "# Discover", "Inventory", "AI Discovery", "Runtime Sensors", "Registries", "Agents",
+                    "# System", "Setup", "Model Routing", "Agent Substrate", "Activity",
                 },
                 entries);
 
-            // The runtime has the planes and the ledger, so every entry is on show but Routing, which follows routing commands (1.0.10); Settings stays pinned in the footer.
+            // The runtime has the planes and the ledger, so every entry is on show but Model Routing and Agent Substrate, which follow the 1.0.10 commands;
+            // Settings stays pinned in the footer.
             var routingShown = _services.Runtime.Capabilities.Has(DefenseClaw.Core.Runtime.RuntimeCapability.RoutingCli) ? Visibility.Visible : Visibility.Collapsed;
             Assert.All(
                 window.RootNavigation.MenuItems.OfType<DcNavigationItem>(),
-                entry => Assert.Equal(AutomationProperties.GetName(entry) == "Routing" ? routingShown : Visibility.Visible, entry.Visibility));
+                entry => Assert.Equal(AutomationProperties.GetName(entry) is "Model Routing" or "Agent Substrate" ? routingShown : Visibility.Visible, entry.Visibility));
+
+            // Overview, above the groups, has no heading; its help text names no group.
+            var overview = window.RootNavigation.MenuItems.OfType<DcNavigationItem>().First();
+            Assert.Same(overview, window.RootNavigation.MenuItems[0]);
+            Assert.Equal("Opens the Overview panel.", AutomationProperties.GetHelpText(overview));
+            var substrate = window.RootNavigation.MenuItems.OfType<DcNavigationItem>().Single(e => AutomationProperties.GetName(e) == "Agent Substrate");
+            Assert.Equal("Opens the Agent Substrate panel in the System group.", AutomationProperties.GetHelpText(substrate));
             Assert.Equal(new[] { "Settings" }, window.RootNavigation.FooterMenuItems.OfType<DcNavigationItem>().Select(AutomationProperties.GetName).ToArray());
         });
     }
@@ -319,9 +328,9 @@ public sealed class NavigationShellWindowTests : IDisposable
             Assert.Equal("Refresh gateway status", AutomationProperties.GetName(refresh));
             Assert.Null(refresh.Content);
 
-            // No 40 DIP toggle row above the first heading: "Monitor" sits within a few DIPs of the strip's rule, and the pane is the Mac's 218.
-            var monitor = window.RootNavigation.MenuItems.OfType<DcNavigationHeader>().First();
-            var under = Top(monitor, root) - (Top(strip, root) + strip.ActualHeight);
+            // No 40 DIP toggle row above the first entry: Overview (above the groups) sits within a few DIPs of the strip's rule, and the pane is the Mac's 218.
+            var first = (FrameworkElement)window.RootNavigation.MenuItems[0]!;
+            var under = Top(first, root) - (Top(strip, root) + strip.ActualHeight);
             Assert.InRange(under, 0, 12);
             Assert.Equal(218, window.RootNavigation.OpenPaneLength);
 

@@ -719,7 +719,7 @@ public sealed class TuiRegistryPaletteTests : IDisposable
 
     [Theory]
     [InlineData("skills", "Go to Skills")]
-    [InlineData("mcps", "Go to MCPs")]
+    [InlineData("mcp", "Go to MCP Servers")]
     [InlineData("plugins", "Go to Plugins")]
     [InlineData("alerts", "Go to Alerts")]
     [InlineData("setup", "Go to Setup")]

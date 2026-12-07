@@ -498,22 +498,27 @@ public partial class MainWindow : FluentWindow, IDashboardWindow
         foreach (var group in PanelCatalog.Groups)
         {
             // Tighter than WPF-UI's defaults (entries 34 px high instead of 40, headings with 5 px above their
-            // text instead of 12) so 13 panels + 4 headings need ~555 px instead of ~760. The header template
-            // applies its Margin twice (once as the element's margin, once on its inner grid), so a left margin
-            // of 7 puts the heading text 14 px in: on the entries' icon edge. The pane still scrolls (mouse
-            // wheel, keyboard focus, and a scroll thumb that stays visible — see TightenNavigationPane) when
-            // the window is short.
-            var header = new DcNavigationHeader { Text = group, Margin = new Thickness(7, 5, 0, 0) };
-            AutomationProperties.SetName(header, group);
-            AutomationProperties.SetHeadingLevel(header, AutomationHeadingLevel.Level2);
-            _navigationHeaders.Add(header);
-            _ = RootNavigation.MenuItems.Add(header);
+            // text instead of 12). The header template applies its Margin twice (once as the element's margin,
+            // once on its inner grid), so a left margin of 7 puts the heading text 14 px in: on the entries' icon
+            // edge. The pane scrolls (mouse wheel, keyboard focus, and a scroll thumb that stays visible — see
+            // TightenNavigationPane) when the window is too short for every entry. The top group (Overview) has
+            // no heading, as on the Mac.
+            if (PanelCatalog.HeadingOf(group) is { } heading)
+            {
+                var header = new DcNavigationHeader { Text = heading, Margin = new Thickness(7, 5, 0, 0) };
+                AutomationProperties.SetName(header, heading);
+                AutomationProperties.SetHeadingLevel(header, AutomationHeadingLevel.Level2);
+                _navigationHeaders.Add(header);
+                _ = RootNavigation.MenuItems.Add(header);
+            }
 
             foreach (var panel in _catalog.InGroup(group))
             {
                 // The chord is the panel's place in the chord order, not in the sidebar (see PanelCatalog.ChordOrder).
                 var chord = _catalog.ChordTextOf(panel);
-                var item = CreateNavigationItem(panel, chord, $"Opens the {panel.Title} panel in the {group} group.");
+                var item = CreateNavigationItem(panel, chord, PanelCatalog.HeadingOf(group) is { } named
+                    ? $"Opens the {panel.Title} panel in the {named} group."
+                    : $"Opens the {panel.Title} panel.");
 
                 // The count on Alerts and the caution mark on Overview (CUST-201); the view-model feeds them (UpdateNavigationBadges).
                 if (string.Equals(panel.Id, "alerts", StringComparison.Ordinal))

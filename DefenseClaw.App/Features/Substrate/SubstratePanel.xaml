@@ -1,0 +1,138 @@
+<UserControl x:Class="DefenseClaw.App.Views.Panels.SubstratePanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:ctl="clr-namespace:DefenseClaw.App.Views.Controls"
+             xmlns:vm="clr-namespace:DefenseClaw.App.ViewModels"
+             d:DataContext="{d:DesignInstance Type=vm:SubstratePanelViewModel}"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d">
+    <!--
+        The Agent Substrate page (CUST-477): what it is, the state this app can honestly say (the runtime version, nothing about sign-in or the cluster),
+        the requirements, and the runtime's terminal commands as copy-only text. Nothing here runs a command, contacts a cluster or reads a credential.
+        On the shared Dc* design system, no local colours.
+    -->
+    <UserControl.Resources>
+        <DataTemplate x:Key="SubstrateRequirementTemplate" DataType="{x:Type vm:SubstrateRequirement}">
+            <Grid Margin="0,0,0,8" AutomationProperties.Name="{Binding AutomationName}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Style="{StaticResource DcBody}" Text="{Binding Text}" />
+                <Border Grid.Column="1"
+                        Style="{StaticResource DcBadge}"
+                        Tag="{Binding MarkTone}"
+                        Margin="12,0,0,0"
+                        VerticalAlignment="Top">
+                    <TextBlock Style="{StaticResource DcBadgeText}" Text="{Binding Mark}" />
+                </Border>
+            </Grid>
+        </DataTemplate>
+
+        <!-- A command as text the person can select and copy. Nothing here runs it. -->
+        <DataTemplate x:Key="SubstrateCommandTemplate" DataType="{x:Type vm:SubstrateCommand}">
+            <StackPanel Margin="0,10,0,0" AutomationProperties.Name="{Binding AutomationName}">
+                <TextBlock Style="{StaticResource DcBody}" FontWeight="SemiBold" Text="{Binding Title}" />
+                <TextBlock Style="{StaticResource DcCaption}" Text="{Binding Detail}" />
+                <Grid Margin="0,4,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0" Style="{StaticResource DcCard}" Padding="10,6,10,6" VerticalAlignment="Center">
+                        <TextBox Style="{StaticResource DcMonoTextBox}"
+                                 TextWrapping="NoWrap"
+                                 HorizontalScrollBarVisibility="Auto"
+                                 Text="{Binding Command, Mode=OneWay}"
+                                 AutomationProperties.Name="Command to copy" />
+                    </Border>
+                    <ui:Button Grid.Column="1"
+                               Margin="8,0,0,0"
+                               Content="Copy"
+                               Icon="{ctl:DcSymbolIcon Copy24}"
+                               Command="{Binding DataContext.CopyCommandCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                               CommandParameter="{Binding Command}"
+                               AutomationProperties.Name="{Binding CopyName}"
+                               AutomationProperties.HelpText="Copies the command to the clipboard. It is not run." />
+                </Grid>
+            </StackPanel>
+        </DataTemplate>
+
+        <DataTemplate x:Key="SubstrateGroupTemplate" DataType="{x:Type vm:SubstrateCommandGroup}">
+            <Border Style="{StaticResource DcCard}" Margin="{StaticResource DcCardGap}">
+                <StackPanel>
+                    <ctl:DcCardHeader Symbol="Code24" Section="Setup" Content="{Binding Heading}" />
+                    <ItemsControl ItemsSource="{Binding Commands}"
+                                  ItemTemplate="{StaticResource SubstrateCommandTemplate}"
+                                  Focusable="False" />
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid Style="{StaticResource DcPage}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <ctl:DcPageToolbar x:Name="PageToolbar"
+                           Grid.Row="0"
+                           ctl:DcIcon.Symbol="Server24"
+                           ctl:DcIcon.Section="Setup"
+                           Title="{Binding Title}"
+                           TitleToolTip="{Binding Description}" />
+
+        <ScrollViewer Grid.Row="1" Style="{StaticResource DcPageScroll}">
+            <StackPanel>
+                <!-- The state: always neutral. The page cannot see sign-in or the cluster, and says so. -->
+                <Border Style="{StaticResource DcToneTile}" Tag="Neutral" Margin="{StaticResource DcCardGap}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource DcBody}" Text="{Binding IntroText}" />
+                        <TextBlock Style="{StaticResource DcBody}"
+                                   Margin="0,8,0,0"
+                                   FontWeight="SemiBold"
+                                   Text="{Binding StateTitle}"
+                                   AutomationProperties.HeadingLevel="Level2"
+                                   AutomationProperties.LiveSetting="Polite" />
+                        <TextBlock Style="{StaticResource DcCaption}" Margin="0,2,0,0" Text="{Binding StateDetail}" />
+                        <ui:Button Margin="0,10,0,0"
+                                   Content="Open Sandboxes"
+                                   Icon="{ctl:DcSymbolIcon Cube24}"
+                                   Command="{Binding OpenSandboxesCommand}"
+                                   AutomationProperties.Name="Open Sandboxes"
+                                   AutomationProperties.HelpText="Shows the Sandboxes page, about the local feature." />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource DcCard}" Margin="{StaticResource DcCardGap}">
+                    <StackPanel>
+                        <ctl:DcCardHeader Symbol="ClipboardTaskListLtr24" Section="Setup" Content="Requirements" />
+                        <ItemsControl ItemsSource="{Binding Requirements}"
+                                      ItemTemplate="{StaticResource SubstrateRequirementTemplate}"
+                                      Focusable="False"
+                                      Margin="0,8,0,0"
+                                      AutomationProperties.Name="Requirements" />
+                        <TextBlock Style="{StaticResource DcCaption}" Text="{Binding ClusterText}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- The commands: shown only while the runtime has them. -->
+                <StackPanel x:Name="Commands" Visibility="{Binding IsAvailable, Converter={StaticResource BoolToVisibility}}">
+                    <TextBlock Style="{StaticResource DcCaption}" Margin="0,0,0,8" Text="{Binding PlaceholderText}" />
+                    <TextBlock Style="{StaticResource DcCaption}"
+                               Margin="0,0,0,8"
+                               Text="{Binding CopyNote}"
+                               Visibility="{Binding HasCopyNote, Converter={StaticResource BoolToVisibility}}"
+                               AutomationProperties.LiveSetting="Polite" />
+                    <ItemsControl ItemsSource="{Binding CommandGroups}"
+                                  ItemTemplate="{StaticResource SubstrateGroupTemplate}"
+                                  Focusable="False"
+                                  AutomationProperties.Name="Terminal commands" />
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

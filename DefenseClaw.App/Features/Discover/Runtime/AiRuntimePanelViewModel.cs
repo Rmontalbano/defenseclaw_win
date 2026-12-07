@@ -122,7 +122,7 @@ public sealed partial class AiRuntimePanelViewModel : PanelViewModelBase
         };
     }
 
-    public override string Title => "Runtime";
+    public override string Title => "Runtime Sensors";
 
     public override string Description =>
         "What the runtime planes see on this machine: AI processes, network peers and agent actions.";

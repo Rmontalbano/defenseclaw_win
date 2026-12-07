@@ -463,8 +463,8 @@ public sealed class RuntimeSelectorTests : IDisposable
     public async Task The_command_palette_row_of_a_panel_that_needs_a_capability_is_disabled_until_the_runtime_has_it()
     {
         var services = Create(FixtureRunner("95159fd"));
-        var gated = new PanelDescriptor("acp", "ACP Guard", "Configure", SymbolRegular.ShieldSettings24, typeof(object), _ => null!, RuntimeCapability.AcpGuard);
-        var plain = new PanelDescriptor("plain", "Plain", "Configure", SymbolRegular.ShieldSettings24, typeof(object), _ => null!);
+        var gated = new PanelDescriptor("acp", "ACP Guard", "System", SymbolRegular.ShieldSettings24, typeof(object), _ => null!, RuntimeCapability.AcpGuard);
+        var plain = new PanelDescriptor("plain", "Plain", "System", SymbolRegular.ShieldSettings24, typeof(object), _ => null!);
         var catalog = new PanelCatalog(services, new[] { plain, gated });
 
         var before = ShellCommandRegistry.BuildPanelCommands(catalog, _ => { });
@@ -490,8 +490,8 @@ public sealed class RuntimeSelectorTests : IDisposable
 
         Assert.NotEmpty(commands);
         var needsMore = catalog.Panels.Where(p => p.Requires is not null).Select(p => "nav." + p.Id).ToArray();
-        // The Routing page (CUST-464) needs RoutingCli (1.0.10+); it sits in Govern after Policies, so it comes first.
-        Assert.Equal(new[] { "nav.routing", "nav.ai-runtime", "nav.agents" }, needsMore);
+        // Model Routing (CUST-464) and Agent Substrate (CUST-477) need a 1.0.10 runtime (RoutingCli); since Mac 1.1.40 they sit in System, after Discover.
+        Assert.Equal(new[] { "nav.ai-runtime", "nav.agents", "nav.routing", "nav.substrate" }, needsMore);
         Assert.All(commands.Where(c => !needsMore.Contains(c.Id)), command => Assert.True(command.IsEnabled, command.Title));
 
         // The one panel that needs a newer runtime (Runtime, CUST-309) is listed but disabled, with the standard sentence and no chord.

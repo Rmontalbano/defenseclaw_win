@@ -38,6 +38,9 @@ internal static partial class ShellCommandRegistry
     /// <summary>The id of "Exit": the app ends, tray icon and all, through the tray's Exit path.</summary>
     public const string ExitId = "app.exit";
 
+    /// <summary>The id of "Gateway settings…": the Settings page on its Connection area.</summary>
+    public const string GatewaySettingsId = "app.gateway-settings";
+
     /// <summary>The id of "Show sidebar labels": opens or collapses the sidebar (its pane toggle).</summary>
     public const string SidebarId = "app.toggle-sidebar";
 
@@ -108,6 +111,19 @@ internal static partial class ShellCommandRegistry
             IsEnabled: true,
             DisabledReason: null,
             Run: window.Exit));
+
+        // The Gateway menu's "Gateway settings…" (the Mac's, which selects Settings ▸ Connection): the Settings page on its Connection area. A navigation
+        // with a payload, the same one the Overview's "Review Installation" sends; nothing is changed by it.
+        commands.Add(new ShellCommand(
+            Id: GatewaySettingsId,
+            Title: "Gateway settings",
+            Category: AppCategory,
+            Description: "Open Settings on Connection: gateway, installation, files and CLI.",
+            Shortcut: null,
+            Keywords: "gateway settings connection address port installation cli",
+            IsEnabled: true,
+            DisabledReason: null,
+            Run: () => actions.OpenPanel("settings", new SettingsAreaLink(SettingsArea.Connection))));
 
         // A check-mark row in the View menu: checked while the sidebar is open. The description says which way a click goes.
         var sidebarOpen = window.IsSidebarOpen();

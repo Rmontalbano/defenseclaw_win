@@ -52,7 +52,7 @@ public sealed partial class McpsPanelViewModel : GovernPanelViewModelBase
     {
     }
 
-    public override string Title => "MCPs";
+    public override string Title => "MCP Servers";
 
     public override string Description => "MCP servers configured for each connector, their scan results and enforcement decisions.";
 

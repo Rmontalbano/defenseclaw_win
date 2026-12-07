@@ -17,7 +17,7 @@ internal static partial class ShellCommandRegistry
 
     public const string GatewayCategory = "Gateway";
 
-    /// <summary>The chip on the Mac's Monitor / Commands menu entries (health check, scan, diagnose, copy / export output).</summary>
+    /// <summary>The chip on the palette rows the Mac lists in its Actions menu (health check, scan, diagnose, copy / export output).</summary>
     public const string MonitorCategory = "Monitor";
 
     /// <summary>The id of "Re-run last command" (CUST-264): the newest command in Activity, reviewed again and run.</summary>
@@ -55,9 +55,9 @@ internal static partial class ShellCommandRegistry
             Id: $"nav.{panel.Id}",
             Title: $"Go to {panel.Title}",
             Category: PanelCategory,
-            Description: $"{panel.Group} · opens the {panel.Title} panel",
+            Description: PanelCatalog.HeadingOf(panel.Group) is { } group ? $"{group} · opens the {panel.Title} panel" : $"Opens the {panel.Title} panel",
             Shortcut: chord,
-            Keywords: $"open navigate {panel.Id} {panel.Group}" + (string.Equals(panel.Id, "settings", StringComparison.Ordinal) ? " preferences options" : string.Empty),
+            Keywords: $"open navigate {panel.Id} {panel.Group}".TrimEnd() + (string.Equals(panel.Id, "settings", StringComparison.Ordinal) ? " preferences options" : string.Empty),
             IsEnabled: gate.IsAvailable,
             DisabledReason: gate.Reason,
             Run: () => navigateTo(panel));

@@ -5,7 +5,7 @@ using DefenseClaw.App.Services.Updates.SelfUpdate;
 namespace DefenseClaw.App.Services;
 
 /// <summary>
-/// The menu bar's part of the shell actions (CUST-384): the availability the Commands menu and the palette share for diagnose, copy and export,
+/// The menu bar's part of the shell actions (CUST-384): the availability the Actions menu and the palette share for diagnose, copy and export,
 /// this app's own update check, and About. Every action here is an existing path: the tray's update check, the runner's activity ring, the
 /// diagnose the palette already runs. Reading any of these states runs nothing.
 /// </summary>
