@@ -11,12 +11,12 @@
              xmlns:vc="clr-namespace:DefenseClaw.App.Views.ConfigEditor"
              xmlns:guardrail="clr-namespace:DefenseClaw.App.Views.Guardrail">
     <!--
-        The Setup page, in the Mac's order (CUST-385; Features/SetupView.swift at v1.1.34): "Setup Areas", the Redaction Policy entry, the area grid
-        (the Mac's 23 tiles, in its order, SetupAreas.All), then the config editor inline beneath it (ConfigEditorView over the app's one draft, which
-        the detached window shares). What only Windows has follows the Mac's tiles in a group of its own: the guardrail controls and runtime
-        monitoring tiles, and every setup target of the CLI no area reaches (cards generated from the CLI's own help at runtime, so adding a target
-        upstream needs no edit here). The readiness checklist, the connector roster, the guardrail quick controls and the credentials stay at the foot
-        of the page as its secondary content, each a disclosure that starts open.
+        The Setup page, in the Mac's order (CUST-385; Features/SetupView.swift at v1.1.40): "Setup Areas" and the search, the Mac's 23 tiles under its
+        headings (Essentials, Protection, Integrations; SetupAreas.Groups), the Policy and Runtime entries, then under a divider the config editor inline
+        (ConfigEditorView over the app's one draft, which the detached window shares). Below that, what only Windows has, in a group of its own: the
+        guardrail controls and runtime monitoring tiles, and every setup target of the CLI no area reaches (cards generated from the CLI's own help at
+        runtime, so adding a target upstream needs no edit here). The readiness checklist, the connector roster, the guardrail quick controls and the
+        credentials stay at the foot of the page as its secondary content, each a disclosure that starts open.
 
         Shared styling: DesignSystem\Themes\DefenseClaw.xaml (Dc*). Local resources are the visuals that exist in this panel only. Keyboard: Ctrl+F focuses the
         setup search (the config editor's own search when focus is in the editor), Esc closes the chooser and the reviews, F5 runs RefreshCommand
@@ -392,17 +392,6 @@
                                 Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" />
                 </Grid>
 
-                <!-- Redaction policy (CUST-295): the advanced editor of a runtime that has `setup redaction`; hidden entirely on 0.8.10, as it always was. -->
-                <ui:Button Margin="0,0,0,12"
-                           HorizontalAlignment="Left"
-                           Appearance="Secondary"
-                           Command="{Binding OpenRedactionTileCommand}"
-                           Visibility="{Binding HasRedactionTile, Converter={StaticResource BoolToVisibility}}"
-                           AutomationProperties.Name="Redaction policy"
-                           AutomationProperties.HelpText="Opens the redaction policy. Every change is previewed first."
-                           Icon="{ctl:DcSymbolIcon EyeOff24}"
-                           Content="Redaction policy: profiles, buckets, destinations and routes" />
-
                 <ui:InfoBar Margin="0,0,0,8"
                             IsClosable="False"
                             Severity="Error"
@@ -411,20 +400,43 @@
                             Message="{Binding LoadError}" />
 
                 <!--
-                    The area grid (the Mac's LazyVGrid, adaptive): 92 DIP tall tiles, 12 apart, at least 233 wide; as many columns as fit, then the columns share
-                    the whole width so the row is full (the right margin of -12 puts the last column's gutter outside the page edge). In the Mac's order.
+                    The area grid under the Mac 1.1.40 headings (Essentials, Protection, Integrations; SetupView.groupOrder). Each group is the Mac's LazyVGrid,
+                    adaptive: 92 DIP tall tiles, 12 apart, at least 233 wide; as many columns as fit, then the columns share the whole width so the row is full
+                    (the right margin of -12 puts the last column's gutter outside the page edge). A heading the search empties is hidden.
                 -->
-                <ItemsControl ItemsSource="{Binding Areas}"
-                              ItemTemplate="{StaticResource AreaTile}"
-                              Margin="0,0,-12,0"
+                <ItemsControl ItemsSource="{Binding AreaGroups}"
                               IsTabStop="False"
+                              Focusable="False"
                               KeyboardNavigation.TabNavigation="Continue"
                               AutomationProperties.Name="Setup areas">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <panels:AdaptiveTileGrid MinColumnWidth="245" />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type vm:SetupAreaGroupViewModel}">
+                            <StackPanel Margin="0,0,0,4" Visibility="{Binding IsShown, Converter={StaticResource BoolToVisibility}}">
+                                <TextBlock Margin="2,0,0,0"
+                                           AutomationProperties.HeadingLevel="Level3"
+                                           Style="{StaticResource DcCardTitle}"
+                                           Text="{Binding Title}" />
+                                <TextBlock Margin="2,2,0,8"
+                                           Style="{StaticResource DcCaption}"
+                                           TextWrapping="Wrap"
+                                           Text="{Binding Caption}"
+                                           Visibility="{Binding HasCaption, Converter={StaticResource BoolToVisibility}}" />
+                                <ItemsControl ItemsSource="{Binding Areas}"
+                                              ItemTemplate="{StaticResource AreaTile}"
+                                              Margin="0,0,-12,0"
+                                              IsTabStop="False"
+                                              Focusable="False"
+                                              KeyboardNavigation.TabNavigation="Continue"
+                                              AutomationProperties.Name="{Binding ListAutomationName}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <panels:AdaptiveTileGrid MinColumnWidth="245" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                </ItemsControl>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
                 </ItemsControl>
 
                 <!-- Empty and loading are states, not failures: say which one. -->
@@ -474,6 +486,87 @@
                     <TextBlock Style="{StaticResource DcEmptyDetail}"
                                Text="Nothing matches the search. In Connector Setup, the certification filter also hides connectors." />
                 </StackPanel>
+
+                <!--
+                    Policy and Runtime (Mac 1.1.40, SetupView.swift): Model Routing, Budgets & Usage; Guardrail Cascade & Runtime Controls; Agent Substrate;
+                    Redaction Policy. As on the Mac, shown while the search is empty. The first three open a page this app already has (navigation only: nothing
+                    runs, nothing changes); Redaction Policy opens its window, which previews every change. An entry the runtime cannot serve stays, disabled,
+                    and the line beside it says why.
+                -->
+                <StackPanel x:Name="PolicyAndRuntimeSection"
+                            Margin="0,0,0,8"
+                            Visibility="{Binding ShowPolicyAndRuntime, Converter={StaticResource BoolToVisibility}}">
+                    <TextBlock Margin="2,0,0,8"
+                               AutomationProperties.HeadingLevel="Level3"
+                               Style="{StaticResource DcCardTitle}"
+                               Text="Policy and Runtime" />
+                    <ItemsControl ItemsSource="{Binding PolicyEntries}"
+                                  Grid.IsSharedSizeScope="True"
+                                  IsTabStop="False"
+                                  Focusable="False"
+                                  KeyboardNavigation.TabNavigation="Continue"
+                                  AutomationProperties.Name="Policy and Runtime">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type vm:SetupPolicyEntryViewModel}">
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" SharedSizeGroup="PolicyEntryButton" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <ui:Button Grid.Column="0"
+                                               HorizontalAlignment="Stretch"
+                                               HorizontalContentAlignment="Left"
+                                               Appearance="Secondary"
+                                               IsEnabled="{Binding CanOpen}"
+                                               ToolTipService.ShowOnDisabled="True"
+                                               ToolTip="{Binding ToolTip}"
+                                               Command="{Binding DataContext.OpenPolicyEntryCommand, RelativeSource={RelativeSource AncestorType=panels:SetupPanel}}"
+                                               CommandParameter="{Binding}"
+                                               AutomationProperties.Name="{Binding LaunchAutomationName}"
+                                               AutomationProperties.HelpText="{Binding AutomationName}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <ctl:DcSymbolIcon Margin="0,0,8,0"
+                                                              VerticalAlignment="Center"
+                                                              Style="{StaticResource DcIconNav}"
+                                                              ctl:DcIcon.Section="Setup"
+                                                              Symbol="{Binding Icon}" />
+                                            <TextBlock VerticalAlignment="Center" Text="{Binding Title}" />
+                                        </StackPanel>
+                                    </ui:Button>
+                                    <TextBlock Grid.Column="1"
+                                               Margin="12,0,0,0"
+                                               VerticalAlignment="Center"
+                                               Style="{StaticResource DcCaption}"
+                                               TextWrapping="Wrap"
+                                               Text="{Binding Detail}" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+
+                <Separator Margin="0,8,0,16" />
+
+                <!--
+                    Config Editor (the Mac's, under a divider): the app's one config.yaml draft, which the detached window shares (ConfigEditorSession). It reads
+                    the file the first time it comes on screen - a read only, nothing is written - and the draft stays when the page is left.
+                -->
+                <StackPanel x:Name="ConfigEditorSection" Margin="0,0,0,8">
+                    <TextBlock Margin="0"
+                               AutomationProperties.HeadingLevel="Level2"
+                               Style="{StaticResource DcSectionHeader}"
+                               Text="Config Editor" />
+                    <TextBlock Margin="0,2,0,10"
+                               Style="{StaticResource DcCaption}"
+                               TextWrapping="Wrap"
+                               Text="Edit config.yaml by section. Saving shows a diff, backs up the file and validates it." />
+                    <vc:ConfigEditorView x:Name="InlineEditor"
+                                         IsInline="True"
+                                         Session="{Binding ConfigEditor}"
+                                         FooterNote="Open in window shows this same draft." />
+                </StackPanel>
+
+                <Separator Margin="0,8,0,16" />
 
                 <!--
                     On Windows: what this app has beyond the Mac's areas. Its own tiles first (the guardrail controls window, runtime monitoring), then every
@@ -581,29 +674,6 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                 </StackPanel>
-
-                <Separator Margin="0,8,0,16" />
-
-                <!--
-                    Config Editor (the Mac's, under a divider): the app's one config.yaml draft, which the detached window shares (ConfigEditorSession). It reads
-                    the file the first time it comes on screen - a read only, nothing is written - and the draft stays when the page is left.
-                -->
-                <StackPanel x:Name="ConfigEditorSection" Margin="0,0,0,8">
-                    <TextBlock Margin="0"
-                               AutomationProperties.HeadingLevel="Level2"
-                               Style="{StaticResource DcSectionHeader}"
-                               Text="Config Editor" />
-                    <TextBlock Margin="0,2,0,10"
-                               Style="{StaticResource DcCaption}"
-                               TextWrapping="Wrap"
-                               Text="Edit config.yaml by section. Saving shows a diff, backs up the file and validates it." />
-                    <vc:ConfigEditorView x:Name="InlineEditor"
-                                         IsInline="True"
-                                         Session="{Binding ConfigEditor}"
-                                         FooterNote="Open in window shows this same draft." />
-                </StackPanel>
-
-                <Separator Margin="0,8,0,16" />
 
                 <!-- On this machine: the Windows hub's own cards, kept as the page's secondary content (each folds; all start open). -->
                 <TextBlock Margin="0,0,0,8"

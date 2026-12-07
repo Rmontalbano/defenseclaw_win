@@ -92,6 +92,33 @@ public static class SetupAreas
         new SetupAreaSpec("acp-guard", "ACP Guard", "Observe or enforce policy on editor-to-agent ACP traffic, or enroll with administrator-provisioned policy and token files.", SetupAreaRoute.AcpGuard, Array.Empty<string>(), Capability: RuntimeCapability.AcpGuard),
     };
 
+    /// <summary>
+    /// The Mac's grouping of the grid (Mac 1.1.40, CUST-385): <c>SetupView.groupOrder</c> in <c>Features/SetupView.swift</c>, its titles, captions and ids in its
+    /// order. Layout only: <see cref="All"/> stays the catalog, and an area no group names lands in <see cref="MoreGroupTitle"/> so it is never hidden.
+    /// </summary>
+    public static IReadOnlyList<SetupAreaGroupSpec> Groups { get; } = new[]
+    {
+        new SetupAreaGroupSpec(
+            "Essentials",
+            "What most installs need: agents, keys, the model, and the gateway.",
+            new[] { "connector", "credentials", "llm", "guardrail", "gateway" }),
+        new SetupAreaGroupSpec(
+            "Protection",
+            "Scanners, enforcement actions, sandboxing, and discovery.",
+            new[] { "skill-scanner", "mcp-scanner", "guardrail-actions", "sandbox", "acp-guard", "ai-discovery", "trusted-paths", "token-rotation" }),
+        new SetupAreaGroupSpec(
+            "Integrations",
+            "Send findings and telemetry elsewhere, or add external catalogs and providers.",
+            new[]
+            {
+                "ai-defense", "splunk", "splunk-dashboards", "galileo", "local-observability", "observability", "webhooks", "notification-routing", "registries",
+                "custom-providers",
+            }),
+    };
+
+    /// <summary>The Mac's heading for areas no group names (none today).</summary>
+    public const string MoreGroupTitle = "More";
+
     /// <summary>Why the Sandbox tile offers nothing here: the runtime's OpenShell sandboxes target Linux and macOS (<see cref="RuntimeCapability.Sandbox"/>).</summary>
     public const string SandboxReason =
         "Sandboxes run on Linux and macOS only.";

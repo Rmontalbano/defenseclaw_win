@@ -216,7 +216,9 @@ public class SetupTileGridTests
                 vm.ShowCards(Sample);
                 shell.Host.Relayout();
 
-                var grid = Assert.Single(VisualTree.Descendants<AdaptiveTileGrid>(shell.Page!));
+                // Mac 1.1.40: one adaptive grid per heading (Essentials, Protection, Integrations).
+                var grids = VisualTree.Descendants<AdaptiveTileGrid>(shell.Page!).Where(g => g.IsVisible).ToArray();
+                Assert.Equal(vm.AreaGroups.Count, grids.Length);
                 var tiles = Tiles(shell);
                 Assert.Equal(SetupAreas.All.Count, tiles.Length);
 
@@ -225,30 +227,36 @@ public class SetupTileGridTests
                 Assert.Single(widths);
                 Assert.True(widths[0] >= 233, $"tile width {widths[0]}");
 
-                // Per row: the tiles are side by side, and a full row ends at the grid's right edge (less the 12 DIP gutter the tile keeps itself).
-                var placed = tiles
-                    .Select(t => (Tile: t, Origin: t.TranslatePoint(new Point(), grid)))
-                    .ToArray();
-                var columns = placed.GroupBy(p => Math.Round(p.Origin.Y)).First().Count();
-                foreach (var row in placed.GroupBy(p => Math.Round(p.Origin.Y)))
+                var reading = new List<object>();
+                foreach (var grid in grids)
                 {
-                    var ordered = row.OrderBy(p => p.Origin.X).ToArray();
-                    for (var i = 1; i < ordered.Length; i++)
+                    // Per row: the tiles are side by side, and a full row ends at the grid's right edge (less the 12 DIP gutter the tile keeps itself).
+                    var placed = VisualTree.Descendants<System.Windows.Controls.Button>(grid)
+                        .Where(b => b.IsVisible && b.DataContext is SetupAreaViewModel)
+                        .Select(t => (Tile: t, Origin: t.TranslatePoint(new Point(), grid)))
+                        .ToArray();
+                    var columns = placed.GroupBy(p => Math.Round(p.Origin.Y)).Max(r => r.Count());
+                    foreach (var row in placed.GroupBy(p => Math.Round(p.Origin.Y)))
                     {
-                        var gap = ordered[i].Origin.X - (ordered[i - 1].Origin.X + ordered[i - 1].Tile.ActualWidth);
-                        Assert.Equal(12, gap, 1.0);
+                        var ordered = row.OrderBy(p => p.Origin.X).ToArray();
+                        for (var i = 1; i < ordered.Length; i++)
+                        {
+                            var gap = ordered[i].Origin.X - (ordered[i - 1].Origin.X + ordered[i - 1].Tile.ActualWidth);
+                            Assert.Equal(12, gap, 1.0);
+                        }
+
+                        if (ordered.Length == columns && columns == AdaptiveTileGrid.ColumnsFor(grid.ActualWidth, 245))
+                        {
+                            var last = ordered[^1];
+                            Assert.Equal(grid.ActualWidth, last.Origin.X + last.Tile.ActualWidth + 12, 1.0);
+                        }
                     }
 
-                    if (ordered.Length == columns)
-                    {
-                        var last = ordered[^1];
-                        Assert.Equal(grid.ActualWidth, last.Origin.X + last.Tile.ActualWidth + 12, 1.0);
-                    }
+                    reading.AddRange(placed.OrderBy(p => Math.Round(p.Origin.Y)).ThenBy(p => p.Origin.X).Select(p => p.Tile.DataContext!));
                 }
 
-                // The Mac's order is the order on screen: row by row, left to right.
-                var reading = placed.OrderBy(p => Math.Round(p.Origin.Y)).ThenBy(p => p.Origin.X).Select(p => p.Tile.DataContext).ToArray();
-                Assert.Equal(vm.Areas.Where(a => a.IsShown).Cast<object>().ToArray(), reading);
+                // The Mac's order is the order on screen: heading by heading, row by row, left to right.
+                Assert.Equal(vm.AreaGroups.SelectMany(g => g.Areas).Where(a => a.IsShown).Cast<object>().ToArray(), reading.ToArray());
 
                 // The page does not scroll sideways.
                 var scroller = VisualTree.Descendants<ScrollViewer>(shell.Page!).FirstOrDefault(sv => sv.ScrollableHeight > 0);

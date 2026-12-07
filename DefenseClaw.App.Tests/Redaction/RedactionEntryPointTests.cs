@@ -11,7 +11,7 @@ namespace DefenseClaw.App.Tests.Redaction;
 
 /// <summary>
 /// The ways into the redaction window (CUST-295): Setup's tile and Logs' button. Both follow the runtime check and nothing else: shown while
-/// the connected runtime has <c>setup redaction</c>, absent (not just disabled) on 0.8.10 and while the runtime has not been probed, and
+/// the connected runtime has <c>setup redaction</c>, not offered on 0.8.10 and while the runtime has not been probed (Setup's Policy and Runtime entry stays, disabled, and says why, as on the Mac 1.1.40; Logs' button is absent), and
 /// following a runtime that is learned or upgraded while the panel is on screen. The help text comes from the same fixtures the Core suite
 /// uses; no process is started.
 /// </summary>
@@ -74,7 +74,7 @@ public sealed class RedactionEntryPointTests : IDisposable
 
     private static System.Windows.Controls.Button[] RedactionButtons(FrameworkElement page) =>
         VisualTree.Descendants<System.Windows.Controls.Button>(page)
-            .Where(b => b.IsVisible && AutomationProperties.GetName(b) == "Redaction policy")
+            .Where(b => b.IsVisible && b.IsEnabled && AutomationProperties.GetName(b) is "Redaction policy" or "Open Redaction Policy")
             .ToArray();
 
     // ------------------------------------------------------------------ the gate
@@ -131,14 +131,19 @@ public sealed class RedactionEntryPointTests : IDisposable
 
                 if (shown)
                 {
-                    Assert.True(tiles[0].Command.CanExecute(null));
-                    tiles[0].Command.Execute(null);
+                    Assert.True(tiles[0].Command.CanExecute(tiles[0].CommandParameter));
+                    tiles[0].Command.Execute(tiles[0].CommandParameter);
                     Assert.Equal(1, opened);
                     Assert.True(tiles[0].IsTabStop && tiles[0].Focusable);
                 }
                 else
                 {
                     Assert.False(vm.OpenRedactionTileCommand.CanExecute(null));
+
+                    // Setup's entry stays in Policy and Runtime, disabled, and the line beside it says why (Mac 1.1.40 disables it too).
+                    var entry = vm.PolicyEntries.Single(e => e.Id == "redaction");
+                    Assert.False(entry.CanOpen);
+                    Assert.Equal(SetupPolicyAndRuntime.RedactionMissing, entry.Detail);
                 }
             });
         }

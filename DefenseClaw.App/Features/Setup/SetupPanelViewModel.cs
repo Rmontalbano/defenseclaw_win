@@ -142,6 +142,9 @@ public sealed partial class SetupPanelViewModel : PanelViewModelBase, IAcceptsNa
 
         // The credential read feeds the "Required Credentials" row.
         Credentials.Loaded += (_, _) => Readiness.Rebuild();
+
+        // The Policy and Runtime entries say what they open, or why not, from the first frame (Mac 1.1.40, CUST-385). A read of what is known; nothing runs.
+        RefreshPolicyEntries();
     }
 
     /// <summary>The Credentials card (<c>keys list --json</c>, <c>keys check</c>, <c>keys set</c> typed in the app or in a console window).</summary>
@@ -247,6 +250,7 @@ public sealed partial class SetupPanelViewModel : PanelViewModelBase, IAcceptsNa
         OpenRedactionTileCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(HasRuntimeMonitoringTile));
         OpenRuntimeMonitoringTileCommand.NotifyCanExecuteChanged();
+        RefreshPolicyEntries();
     }
 
     /// <summary>

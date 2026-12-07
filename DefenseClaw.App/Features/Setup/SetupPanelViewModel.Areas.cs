@@ -12,10 +12,11 @@ using DefenseClaw.Core.Setup;
 namespace DefenseClaw.App.ViewModels;
 
 /// <summary>
-/// The Setup page in the Mac's order (CUST-385; <c>Features/SetupView.swift</c> at v1.1.34): "Setup Areas", the Redaction Policy entry, the area grid
-/// (<see cref="Areas"/>, <see cref="SetupAreas.All"/>), then the config editor inline beneath it (<see cref="ConfigEditor"/>, the app's one draft). What only
-/// Windows has follows the Mac's tiles in a group of its own (<see cref="ExtraGroups"/>), and the readiness checklist, the connector roster, the guardrail quick
-/// controls and the credentials stay on the page as its secondary content.
+/// The Setup page in the Mac's order (CUST-385; <c>Features/SetupView.swift</c> at v1.1.40): the area grid under the Mac's headings (<see cref="AreaGroups"/>:
+/// Essentials, Protection, Integrations, over <see cref="Areas"/>), the Policy and Runtime entries (<see cref="PolicyEntries"/>), then under a divider the
+/// config editor inline (<see cref="ConfigEditor"/>, the app's one draft). What only Windows has follows below it in a group of its own
+/// (<see cref="ExtraGroups"/>), and the readiness checklist, the connector roster, the guardrail quick controls and the credentials stay on the page as its
+/// secondary content.
 /// <para>
 /// Nothing here is a new flow. A tile opens what the app already had: a catalog wizard (with its list-first editor or routing dialog where it has one), the
 /// Connector Setup chooser over the connector wizards, the batch dialog and <c>setup remove</c>, a card further down the page, or the AI Discovery panel's tuning.
@@ -59,6 +60,57 @@ public sealed partial class SetupPanelViewModel
 
     /// <summary>The Mac's area tiles, in its order (<see cref="SetupAreas.All"/>). Always all of them: a tile that cannot work here stays, disabled, with its reason.</summary>
     public ObservableCollection<SetupAreaViewModel> Areas { get; } = new(SetupAreas.All.Select(spec => new SetupAreaViewModel(spec)));
+
+    private IReadOnlyList<SetupAreaGroupViewModel>? _areaGroups;
+
+    /// <summary>
+    /// The grid as the Mac 1.1.40 lays it out (<see cref="SetupAreas.Groups"/>): Essentials, Protection, Integrations, each over the same tile objects as
+    /// <see cref="Areas"/>. A heading the search empties is hidden.
+    /// </summary>
+    public IReadOnlyList<SetupAreaGroupViewModel> AreaGroups => _areaGroups ??= SetupAreaGroupViewModel.Build(Areas, SetupAreas.Groups);
+
+    /// <summary>The Policy and Runtime entries (<see cref="SetupPolicyAndRuntime.All"/>), in the Mac's order.</summary>
+    public ObservableCollection<SetupPolicyEntryViewModel> PolicyEntries { get; } = new(SetupPolicyAndRuntime.All.Select(spec => new SetupPolicyEntryViewModel(spec)));
+
+    /// <summary>The Policy and Runtime section is on screen: as on the Mac, only while the setup search is empty.</summary>
+    public bool ShowPolicyAndRuntime => SearchText.Trim().Length == 0;
+
+    /// <summary>
+    /// A Policy and Runtime entry was pressed: the page it names (navigation only, nothing runs or changes), or the redaction window. Does nothing for an
+    /// entry that cannot be opened.
+    /// </summary>
+    [RelayCommand]
+    private void OpenPolicyEntry(SetupPolicyEntryViewModel? entry)
+    {
+        if (entry is null || !entry.CanOpen)
+        {
+            return;
+        }
+
+        switch (entry.Spec.Route)
+        {
+            case SetupPolicyRoute.Panel when entry.Spec.PanelId is { Length: > 0 } panel:
+                RequestNavigation(panel);
+                break;
+
+            case SetupPolicyRoute.Redaction:
+                OpenRedactionTileCommand.Execute(null);
+                break;
+        }
+    }
+
+    /// <summary>Works out each Policy and Runtime entry again from the runtime (and, for Redaction Policy, the shell's wiring). Cheap and idempotent.</summary>
+    private void RefreshPolicyEntries()
+    {
+        foreach (var entry in PolicyEntries)
+        {
+            var available = Services.Runtime.Check(entry.Spec.Capability).IsAvailable;
+            var canOpen = available && (entry.Spec.Route != SetupPolicyRoute.Redaction || HasRedactionTile);
+            _ = entry.Apply(canOpen, available ? null : entry.Spec.RequiresText);
+        }
+
+        OnPropertyChanged(nameof(ShowPolicyAndRuntime));
+    }
 
     /// <summary>The catalog's other targets (no Mac area routes to them), grouped as the hub always grouped them, under the Windows tiles.</summary>
     public ObservableCollection<WizardGroupViewModel> ExtraGroups { get; } = new();
@@ -218,6 +270,13 @@ public sealed partial class SetupPanelViewModel
             _ = area.Apply(StateFor(area.Spec));
             area.IsShown = area.Matches(needle, connectors);
         }
+
+        foreach (var group in AreaGroups)
+        {
+            group.IsShown = group.Areas.Any(a => a.IsShown);
+        }
+
+        RefreshPolicyEntries();
 
         // The chooser: every connector wizard (not `setup remove`, which is its own button), the certification filter applied as it always was.
         var choices = connectors

@@ -415,6 +415,75 @@ public sealed class ConfigEditorSessionTests : IDisposable
     private static double Top(FrameworkElement element, FrameworkElement root) => element.TranslatePoint(new Point(0, 0), root).Y;
 
     [Fact]
+    public void Under_the_Mac_1_1_40_headings_the_inline_editor_and_the_window_keep_one_draft_and_one_watcher()
+    {
+        using var services = Services();
+        var session = ConfigEditorSession.For(services);
+        session.Editor.FormSourceOverride = _ => Task.FromResult(Masked);
+
+        // The minimum window size (980 x 692 DIP).
+        var shell = UiThread.Run(() =>
+        {
+            var s = new PanelShell(services, 980, 692);
+            _ = s.Show<SetupPanel>();
+            return s;
+        });
+        try
+        {
+            var vm = UiThread.Run(() => (SetupPanelViewModel)shell.ViewModel);
+            UiThread.WaitFor(() => session.Editor.HasLoadStarted && !session.Editor.IsLoading, "the inline editor loaded the draft");
+            var edited = Raw.Replace("api_port: 18970", "api_port: 18972", StringComparison.Ordinal);
+
+            UiThread.Run(() =>
+            {
+                shell.Host.Relayout();
+                var page = shell.Page!;
+
+                // One inline editor, beneath Policy and Runtime, on the session's draft.
+                var inline = Assert.Single(VisualTree.Descendants<ConfigEditorView>(page));
+                Assert.Same(session.Editor, inline.ViewModel);
+                Assert.True(Top(VisualTree.Find<TextBlock>(page, t => t.Text == "Policy and Runtime")!, page) < Top(inline, page));
+                inline.RawEditor.Text = edited;
+
+                // The search hides Policy and Runtime and the emptied headings; the inline editor stays, with its draft.
+                vm.SearchText = "splunk";
+                shell.Host.Relayout();
+                Assert.True(inline.IsVisible);
+                Assert.Same(inline, Assert.Single(VisualTree.Descendants<ConfigEditorView>(page)));
+                Assert.Equal(edited, inline.RawEditor.Text);
+                vm.SearchText = string.Empty;
+                Assert.Equal(1, session.AttachedViewCount);
+                Assert.Equal(1, WatchersOf(services, session.Editor));
+            });
+
+            // The window is a second view of the same draft: still one watcher.
+            var (window, detached, host) = Detached(services);
+            try
+            {
+                UiThread.Run(() =>
+                {
+                    host.Relayout();
+                    Assert.Equal(edited, detached.RawEditor.Text);
+                    Assert.Equal(2, session.AttachedViewCount);
+                    Assert.Equal(1, WatchersOf(services, session.Editor));
+                });
+            }
+            finally
+            {
+                Close(window);
+                UiThread.Run(host.Dispose);
+            }
+
+            Assert.Equal(1, WatchersOf(services, session.Editor));
+            Assert.True(session.Editor.IsRawModified);
+        }
+        finally
+        {
+            UiThread.Run(shell.Dispose);
+        }
+    }
+
+    [Fact]
     public void Opening_the_Setup_page_runs_nothing_that_changes_anything_scans_nothing_and_writes_no_config()
     {
         using var services = Services();
@@ -445,6 +514,11 @@ public sealed class ConfigEditorSessionTests : IDisposable
             Assert.Contains(ran, argv => argv.SequenceEqual(ConfigEditorWindowViewModel.SourceArgv)); // the editor read the runtime's view
             Assert.All(ran, argv => Assert.Equal(CommandTier.ReadOnly, CommandTiers.Classify(argv)));
             Assert.DoesNotContain(ran, argv => argv.Any(a => a.Contains("scan", StringComparison.OrdinalIgnoreCase)));
+
+            // Mac 1.1.40's Policy and Runtime entries are on the page and asked nothing of the CLI: no routing, tokenomics or substrate command ran.
+            Assert.Equal(4, vm.PolicyEntries.Count);
+            Assert.DoesNotContain(ran, argv => argv.FirstOrDefault() is "routing" or "substrate" or "tokenomics");
+            Assert.DoesNotContain(ran, argv => argv.Contains("--enable") || argv.Contains("enable") || argv.Contains("disable"));
             Assert.Equal(before, File.ReadAllBytes(services.Paths.ConfigFilePath));
             Assert.False(services.RestartQueue.IsPending);
             Assert.False(session.Editor.IsRawModified);
