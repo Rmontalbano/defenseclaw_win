@@ -25,17 +25,17 @@
         none, a runtime line on a signal that has no process - so a DefenseClaw 0.8.10 install gets exactly what its files and database hold.
     -->
     <UserControl.Resources>
-        <!-- The page: the whole width until a model is selected; then it makes room for the inspector, or, on a narrow panel, steps aside. -->
+        <!-- The page: the whole width until a model or a skill is selected; then it makes room for the inspector, or, on a narrow panel, steps aside. -->
         <Style x:Key="AiPageScroll" TargetType="ScrollViewer" BasedOn="{StaticResource DcPageScroll}">
             <Setter Property="Grid.Column" Value="0" />
             <Setter Property="Grid.ColumnSpan" Value="2" />
             <Style.Triggers>
-                <DataTrigger Binding="{Binding HasModelSelection}" Value="True">
+                <DataTrigger Binding="{Binding HasInspectorSelection}" Value="True">
                     <Setter Property="Grid.ColumnSpan" Value="1" />
                 </DataTrigger>
                 <MultiDataTrigger>
                     <MultiDataTrigger.Conditions>
-                        <Condition Binding="{Binding HasModelSelection}" Value="True" />
+                        <Condition Binding="{Binding HasInspectorSelection}" Value="True" />
                         <Condition Binding="{Binding Path=(panels:CompactLayout.IsCompact), RelativeSource={RelativeSource Self}}" Value="True" />
                     </MultiDataTrigger.Conditions>
                     <Setter Property="Visibility" Value="Collapsed" />
@@ -261,7 +261,7 @@
                     <ctl:DcSegmented x:Name="ViewSwitch"
                                      SelectedValue="{Binding ActiveView, Mode=TwoWay}"
                                      AutomationProperties.Name="Discovery view"
-                                     AutomationProperties.HelpText="Products lists the AI tools, agents and SDKs found. Models lists the local AI models found, with their own filters.">
+                                     AutomationProperties.HelpText="Products lists AI tools, agents and SDKs. Models lists local AI models. Skills lists skill folders and plugin skills.">
                         <ctl:DcSegment Value="products"
                                        Content="Products"
                                        Count="{Binding ProductCount}"
@@ -270,12 +270,16 @@
                                        Content="Models"
                                        Count="{Binding ModelCount}"
                                        ToolTip="Local AI models: model files on disk and what a local model server lists" />
+                        <ctl:DcSegment Value="skills"
+                                       Content="Skills"
+                                       Count="{Binding SkillCount}"
+                                       ToolTip="Skill folders and plugin skills the latest scan found. Read only." />
                     </ctl:DcSegmented>
 
                     <ui:TextBox x:Name="SearchBox"
                                 Width="300"
-                                PlaceholderText="Search products and models…  (Ctrl+F)"
-                                AutomationProperties.Name="Search products and models"
+                                PlaceholderText="Search products, models and skills…  (Ctrl+F)"
+                                AutomationProperties.Name="Search products, models and skills"
                                 Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" />
                 </WrapPanel>
 
@@ -592,6 +596,95 @@
                     </ui:DataGrid>
                 </Border>
 
+                <!--
+                    Skills (Mac 1.1.40): read only, built from the skill_entry evidence the signals already carry. No action on a skill, no
+                    SKILL.md read, no scan when the view is chosen. The lines above the table say what the data cannot: a runtime too old to
+                    send metadata, rows without it, and signals the runtime marked partial.
+                -->
+                <StackPanel Visibility="{Binding IsSkillsView, Converter={StaticResource BoolToVisibility}}">
+                    <TextBlock Style="{StaticResource DcCaption}"
+                               Margin="0,0,0,6"
+                               TextWrapping="Wrap"
+                               Text="Author, description and version are unverified skill claims. Hashes identify content and do not certify safety." />
+                    <TextBlock Style="{StaticResource DcCaption}"
+                               Margin="0,0,0,6"
+                               TextWrapping="Wrap"
+                               Text="{Binding SkillLimitNote}"
+                               Visibility="{Binding HasSkillLimitNote, Converter={StaticResource BoolToVisibility}}" />
+                    <TextBlock Style="{StaticResource DcCaption}"
+                               Margin="0,0,0,6"
+                               TextWrapping="Wrap"
+                               Text="{Binding SkillMetadataNote}"
+                               Visibility="{Binding HasSkillMetadataNote, Converter={StaticResource BoolToVisibility}}" />
+                    <StackPanel Orientation="Horizontal"
+                                Margin="0,0,0,6"
+                                Visibility="{Binding HasSkillCoverageNote, Converter={StaticResource BoolToVisibility}}">
+                        <ctl:DcStatusGlyph Tone="Warn" ShowDot="False" GlyphSize="12" Gap="5" VerticalAlignment="Center" />
+                        <TextBlock Style="{StaticResource DcCaption}"
+                                   TextWrapping="Wrap"
+                                   VerticalAlignment="Center"
+                                   Text="{Binding SkillCoverageNote}" />
+                    </StackPanel>
+                    <TextBlock Style="{StaticResource DcResultCaption}"
+                               Margin="0,0,12,8"
+                               Text="{Binding SkillCaption}"
+                               Visibility="{Binding ShowSkillTable, Converter={StaticResource BoolToVisibility}}"
+                               AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+
+                <Border Style="{StaticResource DcCardFlush}"
+                        Margin="{StaticResource DcCardGap}"
+                        Visibility="{Binding ShowSkillTable, Converter={StaticResource BoolToVisibility}}">
+                    <ui:DataGrid x:Name="SkillList"
+                                 Style="{StaticResource DcDataGrid}"
+                                 MaxHeight="520"
+                                 ItemsSource="{Binding SkillsView}"
+                                 SelectedItem="{Binding SelectedSkill, Mode=TwoWay}"
+                                 SelectionMode="Single"
+                                 VirtualizingPanel.ScrollUnit="Pixel"
+                                 PreviewMouseWheel="OnModelListWheel"
+                                 AutomationProperties.Name="Discovered skills"
+                                 AutomationProperties.HelpText="The skills found. Select one for its details. Read only.">
+                        <ui:DataGrid.Columns>
+                            <DataGridTextColumn Width="1.6*" MinWidth="120" Header="Name"
+                                                SortMemberPath="Name"
+                                                ElementStyle="{StaticResource DcCellText}"
+                                                Binding="{Binding Name}" />
+                            <DataGridTextColumn Width="1.2*" MinWidth="96" Header="Product"
+                                                SortMemberPath="Product"
+                                                ElementStyle="{StaticResource DcCellText}"
+                                                Binding="{Binding Product}" />
+                            <DataGridTextColumn Width="0.9*" MinWidth="80" Header="Scope"
+                                                SortMemberPath="ScopeDisplay"
+                                                ElementStyle="{StaticResource DcCellTextQuiet}"
+                                                Binding="{Binding ScopeDisplay}" />
+                            <DataGridTextColumn Width="1.4*" MinWidth="110" Header="Content"
+                                                SortMemberPath="ContentDisplay"
+                                                ElementStyle="{StaticResource DcCellTextQuiet}"
+                                                Binding="{Binding ContentDisplay}" />
+                            <DataGridTextColumn Width="0.8*" MinWidth="70" Header="Version"
+                                                SortMemberPath="VersionDisplay"
+                                                ElementStyle="{StaticResource DcCellTextQuiet}"
+                                                Binding="{Binding VersionDisplay}" />
+                            <DataGridTextColumn Width="1.2*" MinWidth="90" Header="Plugin"
+                                                SortMemberPath="PluginDisplay"
+                                                ElementStyle="{StaticResource DcCellTextQuiet}"
+                                                Binding="{Binding PluginDisplay}" />
+                            <DataGridTemplateColumn Width="1*" MinWidth="96" Header="Discovery state" SortMemberPath="StateWeight">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ctl:DcStatePill Margin="0,0,8,0"
+                                                         HorizontalAlignment="Left"
+                                                         Text="{Binding StateText}"
+                                                         Tone="{Binding StateKey}"
+                                                         Visibility="{Binding HasState, Converter={StaticResource BoolToVisibility}}" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </ui:DataGrid.Columns>
+                    </ui:DataGrid>
+                </Border>
+
                 <!-- Empty: discovery off / no scan yet / the latest scan found none (of the view on screen) -->
                 <Border Style="{StaticResource DcCard}"
                         Margin="{StaticResource DcCardGap}"
@@ -844,6 +937,51 @@
                         <TextBlock Style="{StaticResource DcCaption}"
                                    Text="{Binding ObservationOverflow}"
                                    Visibility="{Binding HasObservationOverflow, Converter={StaticResource BoolToVisibility}}" />
+                    </StackPanel>
+                </DataTemplate>
+            </ctl:DcInspector.ContentTemplate>
+        </ctl:DcInspector>
+
+        <!-- Skill inspector: opens while a skill is selected. Facts only: no action on the skill. -->
+        <ctl:DcInspector x:Name="SkillInspector"
+                         Title="Skill details"
+                         IsOpen="{Binding HasSkillSelection}"
+                         CloseCommand="{Binding ClearSkillSelectionCommand}"
+                         CloseAutomationName="Close skill details"
+                         AutomationProperties.Name="Skill details"
+                         Content="{Binding SelectedSkill}">
+            <ctl:DcInspector.Badges>
+                <ctl:DcStatePill Text="{Binding SelectedSkill.StateText}"
+                                 Tone="{Binding SelectedSkill.StateKey}"
+                                 Visibility="{Binding SelectedSkill.HasState, Converter={StaticResource BoolToVisibility}}" />
+            </ctl:DcInspector.Badges>
+            <ctl:DcInspector.ContentTemplate>
+                <DataTemplate>
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource DcSectionHeader}" Margin="0" TextWrapping="Wrap" Text="{Binding Name}" />
+                        <TextBlock Style="{StaticResource DcCaption}" Margin="0,4,0,0" TextWrapping="Wrap" Text="{Binding Summary}" />
+                        <TextBlock Style="{StaticResource DcCaption}"
+                                   Margin="0,8,0,0"
+                                   TextWrapping="Wrap"
+                                   Text="Hashes identify content. They do not certify safety." />
+
+                        <ctl:DcCardHeader Margin="0,14,0,4" Symbol="Info24" Section="Discover" Content="Details" />
+                        <ItemsControl Focusable="False"
+                                      ItemsSource="{Binding Details}"
+                                      AutomationProperties.Name="Skill details list">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,0,0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="150" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Style="{StaticResource DcCaption}" Margin="0,0,10,0" TextWrapping="Wrap" Text="{Binding Label}" />
+                                        <TextBlock Grid.Column="1" Style="{StaticResource DcBody}" TextWrapping="Wrap" Text="{Binding Value}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                     </StackPanel>
                 </DataTemplate>
             </ctl:DcInspector.ContentTemplate>

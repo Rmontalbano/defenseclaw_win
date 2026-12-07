@@ -25,6 +25,12 @@ public sealed record DiscoveryEvidenceItem(string Type, string? Basename, double
 {
     /// <summary>What a runtime 1.0.11 says about a skill (<c>skill_entry</c> evidence); null when it sent none.</summary>
     public DiscoverySkillFacts? Skill { get; init; }
+
+    /// <summary>The hashed path of a <c>skill_entry</c> (<c>path_hash</c>), part of its identity in the Skills view; null for other evidence.</summary>
+    public string? PathHash { get; init; }
+
+    /// <summary>Who put a <c>skill_entry</c> there (<c>origin</c>: <c>user</c> or <c>bundled</c>, or <c>bundled</c> from <c>bundled: true</c>); null for other evidence.</summary>
+    public string? Origin { get; init; }
 }
 
 /// <summary>
@@ -80,6 +86,21 @@ public sealed record DiscoverySignalRecord(
     public double? PresenceScore { get; init; }
 
     public string? PresenceBand { get; init; }
+
+    /// <summary>The connector the signal's product is (<c>supported_connector</c>); state file only.</summary>
+    public string? SupportedConnector { get; init; }
+
+    /// <summary>The OpenShell sandbox a sandbox scan found the signal in (<c>sandbox_name</c>); state file only.</summary>
+    public string? SandboxName { get; init; }
+
+    /// <summary>
+    /// The runtime says the evidence does not cover everything the detector saw (<c>partial</c>). Null when the source cannot say:
+    /// <c>inventory.db</c> keeps no such column.
+    /// </summary>
+    public bool? Partial { get; init; }
+
+    /// <summary>Why the evidence is partial (<c>coverage_reason</c>: <c>cap_exceeded</c>, <c>permission_denied</c> ...), as the runtime words it.</summary>
+    public string? CoverageReason { get; init; }
 
     /// <summary>The TUI's <c>sig_id</c>: the signature id, else the name, else the signal id.</summary>
     public string DisplayId =>
@@ -438,6 +459,7 @@ public sealed partial class AiDiscoveryPanelViewModel : PanelViewModelBase, IAcc
         CardsView.Filter = FilterCard;
         ModelsView = CollectionViewSource.GetDefaultView(_allModels);
         ModelsView.Filter = FilterModel;
+        InitializeSkills();
         Trust = CatalogTrust.Watching(services.Paths, readClause: "this panel was read");
         Review = new DiscoverActionReview(services) { RunGuard = ReasonToRefuseRun };
         Tuning = new AiDiscoveryTuningViewModel(services, applied: (result, argv) => AfterRunAsync(result, argv));
@@ -620,6 +642,7 @@ public sealed partial class AiDiscoveryPanelViewModel : PanelViewModelBase, IAcc
     {
         CardsView.Refresh();
         RefreshModels();
+        RefreshSkills();
         UpdateEmptyState();
     }
 
@@ -737,6 +760,7 @@ public sealed partial class AiDiscoveryPanelViewModel : PanelViewModelBase, IAcc
         _liveStatus = null;
 
         var (loaded, signalSource) = await LoadSignalsAsync(cancellationToken).ConfigureAwait(true);
+        NoteSkillSource(signalSource);
         var (signals, bandsSource) = await ApplyConfidenceBandsAsync(loaded, cancellationToken).ConfigureAwait(true);
 
         _loadedAt = DateTimeOffset.Now;

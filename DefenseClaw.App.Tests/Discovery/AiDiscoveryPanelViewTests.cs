@@ -93,8 +93,8 @@ public sealed class AiDiscoveryPanelViewTests
 
             var switcher = Named<DcSegmented>(view, "Discovery view");
             var segments = switcher.Items.OfType<DcSegment>().ToArray();
-            Assert.Equal(new[] { "Products", "Models" }, segments.Select(s => s.Content?.ToString()).ToArray());
-            Assert.Equal(new int?[] { 4, 3 }, segments.Select(s => s.Count).ToArray());
+            Assert.Equal(new[] { "Products", "Models", "Skills" }, segments.Select(s => s.Content?.ToString()).ToArray());
+            Assert.Equal(new int?[] { 4, 3, 0 }, segments.Select(s => s.Count).ToArray());
             Assert.Equal("products", switcher.SelectedValue);
             Assert.Equal("Products (4)", AutomationProperties.GetName(segments[0]));
 
@@ -303,7 +303,7 @@ public sealed class AiDiscoveryPanelViewTests
                 RenderTo.Png(host, "ai-discovery-models-classified");
 
                 // The inspector gains the lineage under a heading of its own, and the closed page gives the width back.
-                var inspector = VisualTree.Descendants<DcInspector>(view).Single();
+                var inspector = VisualTree.Descendants<DcInspector>(view).Single(i => i.Name == "ModelInspector");
                 vm.SelectedModel = vm.ModelsView.Cast<DiscoveryModelRow>().Single(m => m.ModelId == "Example-Chat-3B-Q4");
                 host.Relayout();
                 Settled(inspector);
@@ -382,7 +382,7 @@ public sealed class AiDiscoveryPanelViewTests
                 vm.ActiveView = AiDiscoveryPanelViewModel.ModelsViewKey;
                 host.Relayout();
 
-                var inspector = VisualTree.Descendants<DcInspector>(view).Single();
+                var inspector = VisualTree.Descendants<DcInspector>(view).Single(i => i.Name == "ModelInspector");
                 var page = (ScrollViewer)view.FindName("PageScroll");
                 Assert.False(inspector.IsOpen);
                 Assert.Equal(2, Grid.GetColumnSpan(page));
@@ -452,7 +452,7 @@ public sealed class AiDiscoveryPanelViewTests
                 Assert.True(view.IsCompact);
 
                 var page = (ScrollViewer)view.FindName("PageScroll");
-                var inspector = VisualTree.Descendants<DcInspector>(view).Single();
+                var inspector = VisualTree.Descendants<DcInspector>(view).Single(i => i.Name == "ModelInspector");
                 vm.SelectedModel = vm.ModelsView.Cast<DiscoveryModelRow>().First();
                 host.Relayout();
                 Settled(inspector);
@@ -487,7 +487,7 @@ public sealed class AiDiscoveryPanelViewTests
             host.Relayout();
             vm.SelectedModel = vm.ModelsView.Cast<DiscoveryModelRow>().Single(m => m.ModelId == "example-llm-7b-q4");
             host.Relayout();
-            Assert.True(VisualTree.Descendants<DcInspector>(view).Single().IsVisible);
+            Assert.True(VisualTree.Descendants<DcInspector>(view).Single(i => i.Name == "ModelInspector").IsVisible);
         });
 
         scene.Reload();
@@ -501,7 +501,7 @@ public sealed class AiDiscoveryPanelViewTests
 
                 Assert.Equal("example-llm-7b-q4", scene.ViewModel.SelectedModel?.ModelId);
                 Assert.Same(scene.ViewModel.SelectedModel, grid.SelectedItem);
-                Assert.True(VisualTree.Descendants<DcInspector>(view!).Single().IsVisible);
+                Assert.True(VisualTree.Descendants<DcInspector>(view!).Single(i => i.Name == "ModelInspector").IsVisible);
             }
         });
     }

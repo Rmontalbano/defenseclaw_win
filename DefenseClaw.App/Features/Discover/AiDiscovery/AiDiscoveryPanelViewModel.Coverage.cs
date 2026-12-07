@@ -498,9 +498,17 @@ public sealed partial class AiDiscoveryPanelViewModel
         HasNoComponents = false;
         HasNoModels = false;
         ShowModelTable = false;
+        HasNoSkills = false;
+        ShowSkillTable = false;
         ShowNoMatch = false;
         EmptyTitle = string.Empty;
         EmptyDetail = string.Empty;
+
+        if (IsSkillsView)
+        {
+            UpdateSkillsEmptyState();
+            return;
+        }
 
         if (IsModelsView)
         {

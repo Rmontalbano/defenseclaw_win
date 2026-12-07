@@ -185,7 +185,7 @@ public sealed partial class AiDiscoveryPanelViewModel
     private int _hiddenByScope;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsProductsView), nameof(IsModelsView))]
+    [NotifyPropertyChangedFor(nameof(IsProductsView), nameof(IsModelsView), nameof(IsSkillsView))]
     private string _activeView = ProductsViewKey;
 
     [ObservableProperty]
@@ -251,7 +251,7 @@ public sealed partial class AiDiscoveryPanelViewModel
     private string _modelCaption = string.Empty;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasModelSelection))]
+    [NotifyPropertyChangedFor(nameof(HasModelSelection), nameof(HasInspectorSelection))]
     private DiscoveryModelRow? _selectedModel;
 
     [ObservableProperty]
@@ -291,7 +291,7 @@ public sealed partial class AiDiscoveryPanelViewModel
         : "Set the modality and confidence filters back to all.";
 
     /// <summary>The view on screen has nothing at all to list: one empty-state card says why.</summary>
-    public bool ShowEmpty => HasNoComponents || HasNoModels;
+    public bool ShowEmpty => HasNoComponents || HasNoModels || HasNoSkills;
 
     public ICollectionView ModelsView { get; }
 
@@ -326,8 +326,9 @@ public sealed partial class AiDiscoveryPanelViewModel
 
     partial void OnActiveViewChanged(string value)
     {
-        // Each view has its own selection; leaving the Models view closes its inspector.
+        // Each view has its own selection; leaving a view closes its inspector. Choosing a view only re-filters what was read: no scan, no request.
         SelectedModel = null;
+        SelectedSkill = null;
         UpdateEmptyState();
     }
 
@@ -383,6 +384,7 @@ public sealed partial class AiDiscoveryPanelViewModel
         CardsView.Refresh();
         ProductCount = _allCards.Count;
         SetModels(DiscoveryModelRow.Build(signals, now));
+        SetSkills(signals);
 
         var asOf = (_loadedAt ?? DateTimeOffset.Now).ToString("HH:mm", CultureInfo.InvariantCulture);
         StatusMessage = signals.Count == 0

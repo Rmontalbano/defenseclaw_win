@@ -358,14 +358,7 @@ internal static class DiscoverySignalParser
         {
             foreach (var item in evidenceArray.EnumerateArray())
             {
-                evidence.Add(new DiscoveryEvidenceItem(
-                    Text(item, "type") ?? "unknown",
-                    Text(item, "basename"),
-                    Number(item, "quality"),
-                    Text(item, "match_kind"))
-                {
-                    Skill = DiscoverySkillFacts.FromEvidence(item),
-                });
+                evidence.Add(Evidence(item));
             }
         }
 
@@ -390,6 +383,29 @@ internal static class DiscoverySignalParser
             Runtime = ParseRuntime(Object(element, "runtime")),
             LastActiveAt = Time(Text(element, "last_active_at")),
             ClaudeDesktop = ClaudeDesktopDiscovery.Parse(Object(element, ClaudeDesktopDiscovery.BlockKey)),
+            SupportedConnector = Text(element, "supported_connector"),
+            SandboxName = Text(element, "sandbox_name"),
+            Partial = element.TryGetProperty("partial", out var partial) && partial.ValueKind == JsonValueKind.True,
+            CoverageReason = Text(element, "coverage_reason"),
+        };
+    }
+
+    /// <summary>
+    /// One evidence item. A <c>skill_entry</c> also keeps its hashed path and its origin (the Skills view's identity and Origin field);
+    /// other evidence keeps neither. <c>raw_path</c> is never read.
+    /// </summary>
+    private static DiscoveryEvidenceItem Evidence(JsonElement item)
+    {
+        var type = Text(item, "type") ?? "unknown";
+        var skillEntry = string.Equals(type, DiscoverySkillInventory.EvidenceType, StringComparison.Ordinal);
+        return new DiscoveryEvidenceItem(type, Text(item, "basename"), Number(item, "quality"), Text(item, "match_kind"))
+        {
+            Skill = DiscoverySkillFacts.FromEvidence(item),
+            PathHash = skillEntry ? Text(item, "path_hash") : null,
+            Origin = !skillEntry ? null
+                : item.ValueKind == JsonValueKind.Object && item.TryGetProperty("bundled", out var bundled) && bundled.ValueKind == JsonValueKind.True
+                    ? "bundled"
+                    : Text(item, "origin"),
         };
     }
 
@@ -406,14 +422,7 @@ internal static class DiscoverySignalParser
                 {
                     foreach (var item in evidenceDocument.RootElement.EnumerateArray())
                     {
-                        evidence.Add(new DiscoveryEvidenceItem(
-                            Text(item, "type") ?? "unknown",
-                            Text(item, "basename"),
-                            Number(item, "quality"),
-                            Text(item, "match_kind"))
-                        {
-                            Skill = DiscoverySkillFacts.FromEvidence(item),
-                        });
+                        evidence.Add(Evidence(item));
                     }
                 }
             }

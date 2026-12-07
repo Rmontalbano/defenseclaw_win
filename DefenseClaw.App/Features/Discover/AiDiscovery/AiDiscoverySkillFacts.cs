@@ -9,7 +9,8 @@ public sealed record DiscoverySkillPlugin(string Id, string? Version, string? Au
 /// <summary>
 /// What a runtime 1.0.11 adds to a <c>skill_entry</c> evidence item (<c>skill</c>): where the skill lives, whether its content was hashed, and
 /// the one-line claims its SKILL.md makes about itself. Every field is optional and the text is the runtime's own, bounded and never reworded.
-/// The hash is kept only as a short display form. The sibling <c>raw_path</c> member is never read.
+/// The signal detail shows the hash in a short form; the Skills view's inspector shows it in full, with the manifest hash and size. A hash
+/// identifies content and says nothing about safety. The sibling <c>raw_path</c> member is never read, and no SKILL.md is ever opened.
 /// </summary>
 public sealed record DiscoverySkillFacts(
     string? ContentStatus,
@@ -29,10 +30,20 @@ public sealed record DiscoverySkillFacts(
     private const int StatusLimit = 32;
     private const int HashHexShown = 12;
 
+    /// <summary>The content hash in full (<c>sha256:</c> and 64 hex digits), or null when the runtime sent none or one of another shape.</summary>
+    public string? ContentHash { get; init; }
+
+    /// <summary>The SHA-256 of the folder's SKILL.md (<c>manifest_hash</c>), in full; null when the runtime sent none or one of another shape.</summary>
+    public string? ManifestHash { get; init; }
+
+    /// <summary>The size of SKILL.md in bytes (<c>manifest_size</c>); null when the runtime sent none.</summary>
+    public long? ManifestSize { get; init; }
+
     /// <summary>True when the object said anything the detail can show.</summary>
     public bool HasAny =>
         ContentStatus is not null || ShortHash is not null || Scope is not null || Location is not null
-        || Author is not null || Description is not null || Version is not null || Plugin is not null;
+        || Author is not null || Description is not null || Version is not null || Plugin is not null
+        || ManifestHash is not null || ManifestSize is not null;
 
     /// <summary>Reads an evidence item's <c>skill</c> member; null when it is not an object or has nothing usable.</summary>
     public static DiscoverySkillFacts? FromEvidence(JsonElement evidenceItem)
@@ -44,23 +55,55 @@ public sealed record DiscoverySkillFacts(
             return null;
         }
 
-        // A location is a home-relative path. Anything else could be an absolute path, so it is not shown.
+        // A location is a home-relative path. Anything else could be an absolute path, so it is not shown. A path that climbs out of the
+        // home (a ".." segment) is not one, and the runtime never sends one for a project skill, whose path stays on the machine.
+        var scope = Line(skill, "scope", StatusLimit);
         var location = Line(skill, "location", LocationLimit);
-        if (location is not null && !(location.StartsWith("~/", StringComparison.Ordinal) || location.StartsWith("~\\", StringComparison.Ordinal)))
+        if (location is not null
+            && (!(location.StartsWith("~/", StringComparison.Ordinal) || location.StartsWith("~\\", StringComparison.Ordinal))
+                || location.Split('/', '\\').Contains("..", StringComparer.Ordinal)
+                || string.Equals(scope, "project", StringComparison.OrdinalIgnoreCase)))
         {
             location = null;
         }
 
+        long? manifestSize = null;
+        if (skill.TryGetProperty("manifest_size", out var size) && size.ValueKind == JsonValueKind.Number && size.TryGetInt64(out var bytes) && bytes > 0)
+        {
+            manifestSize = bytes;
+        }
+
+        var contentHash = Line(skill, "content_hash", 128);
         var facts = new DiscoverySkillFacts(
             Line(skill, "content_status", StatusLimit),
-            ShortenHash(Line(skill, "content_hash", 128)),
-            Line(skill, "scope", StatusLimit),
+            ShortenHash(contentHash),
+            scope,
             location,
             Line(skill, "author", AuthorLimit),
             Line(skill, "description", DescriptionLimit),
             Line(skill, "version", VersionLimit),
-            ParsePlugin(skill));
+            ParsePlugin(skill))
+        {
+            ContentHash = FullHash(contentHash),
+            ManifestHash = FullHash(Line(skill, "manifest_hash", 128)),
+            ManifestSize = manifestSize,
+        };
         return facts.HasAny ? facts : null;
+    }
+
+    /// <summary>
+    /// A SHA-256 digest as the runtime writes it (<c>sha256:</c> and 64 hex digits; the bare 64 digits are taken too), lower-cased; null for
+    /// anything else, which is then shown as missing.
+    /// </summary>
+    internal static string? FullHash(string? hash)
+    {
+        if (hash is null)
+        {
+            return null;
+        }
+
+        var hex = hash.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) ? hash[7..] : hash;
+        return hex.Length == 64 && hex.All(Uri.IsHexDigit) ? "sha256:" + hex.ToLowerInvariant() : null;
     }
 
     private static DiscoverySkillPlugin? ParsePlugin(JsonElement skill)
@@ -171,6 +214,11 @@ public sealed record DiscoverySkillFacts(
         Add("Content", ContentText());
         return rows;
     }
+
+    /// <summary>The content status in words, without the hash ("Hashed", "Not hashed: too large"); null when the runtime said nothing about it.</summary>
+    internal string? ContentDisplay => ContentStatus is null
+        ? (ShortHash is null ? null : "Hashed")
+        : string.Equals(ContentStatus, "ok", StringComparison.OrdinalIgnoreCase) ? "Hashed" : ContentText();
 
     private string? ContentText()
     {

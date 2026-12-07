@@ -68,6 +68,11 @@ public partial class AiDiscoveryPanel : UserControl
             viewModel.ClearModelSelectionCommand.Execute(null);
             e.Handled = true;
         }
+        else if (e.Key == Key.Escape && !e.Handled && DataContext is AiDiscoveryPanelViewModel { HasSkillSelection: true } skills)
+        {
+            skills.ClearSkillSelectionCommand.Execute(null);
+            e.Handled = true;
+        }
     }
 
     /// <summary>
@@ -133,6 +138,17 @@ public partial class AiDiscoveryPanel : UserControl
                     new Action(() =>
                     {
                         UIElement? target = opened ? ModelInspector.CloseButton : ModelList;
+                        _ = target?.Focus();
+                    }));
+                break;
+
+            case nameof(AiDiscoveryPanelViewModel.HasSkillSelection) when IsCompact && sender is AiDiscoveryPanelViewModel skills:
+                var skillOpened = skills.HasSkillSelection;
+                _ = Dispatcher.BeginInvoke(
+                    DispatcherPriority.Input,
+                    new Action(() =>
+                    {
+                        UIElement? target = skillOpened ? SkillInspector.CloseButton : SkillList;
                         _ = target?.Focus();
                     }));
                 break;
