@@ -159,7 +159,7 @@ public sealed partial class RegistriesPanelViewModel : IAcceptsNavigation
     /// </summary>
     private void ApplyPendingFocus()
     {
-        if (_pendingFocus is not { } focus || !_allEntriesLoaded || _refreshing)
+        if (_pendingFocus is not { } focus || !_allEntriesLoaded || IsRefreshing)
         {
             return;
         }
@@ -353,8 +353,8 @@ public sealed partial class RegistriesPanelViewModel : IAcceptsNavigation
         catch (Exception ex)
         {
             Trace.TraceError($"Registry entries (all sources) read failed: {ex}");
+            // Not "loaded" (CUST-507): the counts stay what the last good read found (none before one), and a waiting link waits for a read that worked.
             EntriesNote = $"Could not read the cached entries: {ex.Message}";
-            _allEntriesLoaded = true;
             ApplyPendingFocus();
         }
 #pragma warning restore CA1031

@@ -640,8 +640,12 @@ public sealed partial class RegistriesPanelViewModel : PanelViewModelBase
     /// True from the moment a read of the sources starts until its entries have been read too (the selected source's and every source's, which
     /// the read ends with): what the Entries tab holds is then about to be replaced, so an "Open in Registries" link waits for it
     /// (<see cref="ApplyPendingFocus"/>) rather than answering from rows that are about to change.
+    /// A count, not a flag (CUST-507): a second read can start while the first is still reading entries, and the first ending must not say the
+    /// second is done.
     /// </summary>
-    private bool _refreshing;
+    private int _refreshCount;
+
+    private bool IsRefreshing => _refreshCount > 0;
 
     private async Task LoadAsync(CancellationToken cancellationToken)
     {
@@ -650,14 +654,14 @@ public sealed partial class RegistriesPanelViewModel : PanelViewModelBase
             return;
         }
 
-        _refreshing = true;
+        _refreshCount++;
         try
         {
             await LoadCoreAsync(cancellationToken).ConfigureAwait(true);
         }
         finally
         {
-            _refreshing = false;
+            _refreshCount--;
             ApplyPendingFocus();
         }
     }
@@ -668,7 +672,10 @@ public sealed partial class RegistriesPanelViewModel : PanelViewModelBase
         IsLoading = true;
         Trust.BeginRead();
         NotifyTrust();
-        CliErrorMessage = null;
+
+        // The previous read's error stays up until this read has an answer: clearing it first would show "No registry sources" during a retry
+        // (CUST-507).
+        string? error = null;
         var previousId = SelectedSource?.Id;
         var rows = new List<RegistrySourceRow>();
 
@@ -686,12 +693,12 @@ public sealed partial class RegistriesPanelViewModel : PanelViewModelBase
                 {
                     // FailureReason is not only "could not start": it also says "timed out after
                     // 120 s" and "cancelled", so the sentence must not claim a start failure.
-                    CliErrorMessage = $"'defenseclaw registry list' did not complete: {reason}";
+                    error = $"'defenseclaw registry list' did not complete: {reason}";
                 }
                 else if (invocation.ExitCode != 0)
                 {
                     var stderr = DiscoverCli.Stderr(invocation);
-                    CliErrorMessage = string.IsNullOrWhiteSpace(stderr)
+                    error = string.IsNullOrWhiteSpace(stderr)
                         ? $"'defenseclaw registry list' exited {invocation.ExitCode}."
                         : $"'defenseclaw registry list' exited {invocation.ExitCode}: {stderr}";
                 }
@@ -702,8 +709,10 @@ public sealed partial class RegistriesPanelViewModel : PanelViewModelBase
             }
             catch (CliNotFoundException ex)
             {
-                CliErrorMessage = $"'defenseclaw' was not found on PATH: {ex.Message}";
+                error = $"'defenseclaw' was not found on PATH: {ex.Message}";
             }
+
+            CliErrorMessage = error;
 
             // A failed read keeps the previous rows (stale but useful) instead of blanking the list.
             if (!HasCliError)
