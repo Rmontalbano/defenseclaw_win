@@ -168,6 +168,73 @@ public sealed class AlertCountsRuntimeTests : IDisposable
     }
 
     [Fact]
+    public async Task One_failed_refresh_keeps_a_young_list_counted_so_runtime_only_alerts_stay_on_the_badge()
+    {
+        Finding("f1", -10);
+        Runtime(("r1", "connector-hook", "HIGH", "codex"));
+        var built = Build();
+        Assert.Equal(2, (await CountAsync(built)).Total);
+
+        // A minute and a half on, one run fails: the list it kept is still younger than the limit, and the panel still merges it.
+        _time.Now = Base.AddSeconds(90);
+        _answer = new RuntimeAlertFetch(false, string.Empty, "the runtime's alert command timed out");
+        built.Runtime.Request(force: true);
+        await built.Runtime.Settled.WaitAsync(TestTimeouts.Ceiling);
+        Assert.NotNull(built.Runtime.Current.StaleReason);
+
+        await built.Counts.RefreshAsync();
+
+        Assert.Equal(2, built.Counts.Current.Total);
+        Assert.Contains(built.Counts.Current.Newest, i => i.Id == "r1");
+    }
+
+    [Fact]
+    public async Task A_forced_request_during_a_run_that_throws_gets_its_own_run_and_does_not_linger()
+    {
+        var posts = 0;
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirst = new TaskCompletionSource<RuntimeAlertFetch>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runs = 0;
+        var runtime = new RuntimeAlertsService(
+            () => true,
+            _ =>
+            {
+                if (Interlocked.Increment(ref runs) == 1)
+                {
+                    firstStarted.SetResult();
+                    return releaseFirst.Task;
+                }
+
+                return Task.FromResult(new RuntimeAlertFetch(true, "[]", null));
+            },
+            // The first run's notification throws (out of RunOnceAsync, into the run's outer catch); later ones do not.
+            post: action =>
+            {
+                if (Interlocked.Increment(ref posts) == 1)
+                {
+                    throw new InvalidOperationException("a dispatcher that refused the post");
+                }
+
+                action();
+            },
+            time: _time);
+
+        runtime.Request(force: true);
+        await firstStarted.Task.WaitAsync(TestTimeouts.Ceiling);
+        runtime.Request(force: true); // arrives while the first run is going
+        releaseFirst.SetResult(new RuntimeAlertFetch(true, Printed(("r1", "connector-hook", "HIGH", "codex")), null));
+        await WaitUntilAsync(() => Volatile.Read(ref runs) >= 2 && runtime.Settled.IsCompleted);
+
+        Assert.Equal(2, Volatile.Read(ref runs));
+
+        // The forced ask was answered, and nothing of it is left over: the next unforced request (once due) runs once.
+        _time.Now = Base.AddMinutes(5);
+        runtime.Request(force: false);
+        await runtime.Settled.WaitAsync(TestTimeouts.Ceiling);
+        Assert.Equal(3, Volatile.Read(ref runs));
+    }
+
+    [Fact]
     public async Task Without_the_capability_the_counts_are_the_databases_and_the_cli_is_never_asked()
     {
         Finding("f1", -10);

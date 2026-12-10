@@ -360,7 +360,9 @@ internal sealed class AlertCountsService : IDisposable
     /// <summary>
     /// The database's counts plus the runtime's alerts the database does not hold (enforcement and egress actions, hook blocks, health failures), by
     /// the Alerts list's own rule (<see cref="RuntimeAlertMerge"/>). Asks the shared list for a refresh (it starts a run at most once a minute, and only
-    /// with the capability) and uses what it has only while it is current: a failed or old list, or a runtime without the capability, changes nothing.
+    /// with the capability) and uses the last good list while it is younger than <see cref="RuntimeSnapshotMaxAge"/>: one failed refresh keeps it (the
+    /// Alerts panel keeps merging it too, under its stale banner), so runtime-only alerts do not leave the badge for an interval; a list never read, an old
+    /// one, or a runtime without the capability changes nothing.
     /// </summary>
     private async Task<AlertCounts> WithRuntimeAsync(AlertCounts database, CancellationToken cancellationToken)
     {
@@ -372,7 +374,6 @@ internal sealed class AlertCountsService : IDisposable
         _runtimeAlerts.Request(force: false);
         var state = _runtimeAlerts.Current;
         if (state.Rows.Count == 0 ||
-            state.StaleReason is not null ||
             state.FetchedAt is not { } fetchedAt ||
             _time.GetUtcNow() - fetchedAt > RuntimeSnapshotMaxAge)
         {

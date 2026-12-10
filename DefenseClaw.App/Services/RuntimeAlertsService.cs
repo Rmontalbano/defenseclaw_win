@@ -172,10 +172,23 @@ internal sealed class RuntimeAlertsService
 #pragma warning restore CA1031
         {
             Trace.TraceError($"runtime alerts: refresh failed: {ex}");
+            bool rerun;
             lock (_lock)
             {
-                _running = false;
-                _settled.TrySetResult();
+                // A forced ask that came during the failed run gets its own run now, as it would after a good one; the flag never
+                // outlives the run, so a later unforced run does not loop twice.
+                rerun = _forcedWhileRunning;
+                _forcedWhileRunning = false;
+                if (!rerun)
+                {
+                    _running = false;
+                    _settled.TrySetResult();
+                }
+            }
+
+            if (rerun)
+            {
+                _ = Task.Run(RunAsync);
             }
         }
     }
