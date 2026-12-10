@@ -596,7 +596,9 @@ public sealed partial class ConnectorBatchViewModel : SetupDialogViewModel
     private async Task AfterPlanAsync(DiscoverReviewResult result)
     {
         Services.ReloadConfig();
-        Seed(keepEdits: false);
+
+        // A run that did not succeed keeps the ticks and the mode the operator chose, measured against config.yaml as it is now (CUST-507).
+        Seed(keepEdits: !result.Succeeded);
 
         ResultKey = result.Succeeded ? "Ok" : "Bad";
         ResultText = result.Succeeded

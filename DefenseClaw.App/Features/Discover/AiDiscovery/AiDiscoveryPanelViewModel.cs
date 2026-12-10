@@ -463,6 +463,13 @@ public sealed partial class AiDiscoveryPanelViewModel : PanelViewModelBase, IAcc
         Trust = CatalogTrust.Watching(services.Paths, readClause: "this panel was read");
         Review = new DiscoverActionReview(services) { RunGuard = ReasonToRefuseRun };
         Tuning = new AiDiscoveryTuningViewModel(services, applied: (result, argv) => AfterRunAsync(result, argv));
+        Tuning.Review.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(DiscoverActionReview.IsRunning) or nameof(DiscoverActionReview.IsOpen))
+            {
+                NotifyTrust();
+            }
+        };
 
         // The old code toggled IsRunningDiscover around its own run; the shared review dialog owns the
         // run now, so mirror its state to keep NotRunningDiscover meaningful for any binding.
@@ -664,7 +671,7 @@ public sealed partial class AiDiscoveryPanelViewModel : PanelViewModelBase, IAcc
 
     public bool HasChangesBlockedReason => ChangesBlockedReason is not null;
 
-    private bool CanChangeData() => ChangesBlockedReason is null;
+    private bool CanChangeData() => ChangesBlockedReason is null && !IsTuningReviewBusy;
 
     protected override void OnInstallationChanged() => NotifyTrust();
 

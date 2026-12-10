@@ -11,7 +11,7 @@ public sealed partial class AiDiscoveryPanelViewModel
     /// </summary>
     public void Accept(object payload)
     {
-        if (payload is AiDiscoveryScan)
+        if (payload is AiDiscoveryScan && !IsTuningReviewBusy)
         {
             RunScan();
         }

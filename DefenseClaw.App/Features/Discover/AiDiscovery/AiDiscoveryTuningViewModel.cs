@@ -156,10 +156,10 @@ public sealed partial class AiDiscoveryTuningViewModel : SetupDialogViewModel
 
     private readonly List<TuningChange> _pending = new();
     private AiDiscoverySettings _original = AiDiscoverySettings.Defaults;
-    private IReadOnlyList<string> _planArgv = Array.Empty<string>();
-    private IReadOnlyList<TuningChange> _planChanges = Array.Empty<TuningChange>();
-    private AiDiscoverySettings _planFrom = AiDiscoverySettings.Defaults;
-    private AiDiscoverySettings _planTo = AiDiscoverySettings.Defaults;
+    /// <summary>What the last built plan applies; captured by the review it opens, so a later plan cannot change what that review reports (CUST-507).</summary>
+    private sealed record TuningRun(IReadOnlyList<string> Argv, IReadOnlyList<TuningChange> Changes, AiDiscoverySettings From, AiDiscoverySettings To);
+
+    private TuningRun? _planned;
     private HashSet<string>? _enableFlags;
     private HashSet<string>? _disableFlags;
     private HelpProbeResult _disableHelp = new(string.Empty, "not read");
@@ -755,10 +755,7 @@ public sealed partial class AiDiscoveryTuningViewModel : SetupDialogViewModel
             return null;
         }
 
-        _planArgv = argv;
-        _planChanges = _pending.ToArray();
-        _planFrom = _original;
-        _planTo = current;
+        _planned = new TuningRun(argv, _pending.ToArray(), _original, current);
 
         var turningOn = !_original.Enabled;
         var turningOff = !current.Enabled;
@@ -872,26 +869,25 @@ public sealed partial class AiDiscoveryTuningViewModel : SetupDialogViewModel
         }
 
         var plan = BuildPlan();
-        if (plan is null)
+        if (plan is null || _planned is not { } run)
         {
             return;
         }
 
         ResultText = string.Empty;
-        Review.OpenPlan(plan, AfterPlanAsync);
+        Review.OpenPlan(plan, result => AfterPlanAsync(result, run));
     }
 
     /// <summary>
     /// The command ran: read config.yaml again, start the form from what it says now, say what was applied, and let the panel read its own state.
     /// </summary>
-    private async Task AfterPlanAsync(DiscoverReviewResult result)
+    private async Task AfterPlanAsync(DiscoverReviewResult result, TuningRun run)
     {
-        var argv = _planArgv;
-        var changes = _planChanges;
-        var from = _planFrom;
-        var to = _planTo;
+        var (argv, changes, from, to) = run;
         Services.ReloadConfig();
-        Seed(keepEdits: false);
+
+        // A run that did not succeed keeps what the operator typed (a long scan-roots list), measured against config.yaml as it is now (CUST-507).
+        Seed(keepEdits: !result.Succeeded);
 
         ResultKey = result.Succeeded ? "Ok" : "Bad";
         if (result.Succeeded)

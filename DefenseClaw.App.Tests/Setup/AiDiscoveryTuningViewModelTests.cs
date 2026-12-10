@@ -408,6 +408,35 @@ public sealed class AiDiscoveryTuningViewModelTests : IDisposable
         Assert.DoesNotContain("Applied:", vm.ResultText, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_failed_run_keeps_what_was_typed_and_a_good_run_reports_the_plan_it_ran()
+    {
+        var applied = new List<string>();
+        var (vm, _, cli) = Dialog(applied: applied);
+        await Opened(vm);
+        vm.ScanInterval.Text = "10";
+        vm.ScanRoots.Text = "~/work" + Environment.NewLine + "~/lab";
+        vm.ReviewChangesCommand.Execute(null);
+
+        cli.Exit = 1;
+        await vm.Review.ConfirmCommand.ExecuteAsync(null);
+
+        // CUST-507: nothing was applied, so the form still holds the edits.
+        Assert.Equal("10", vm.ScanInterval.Text);
+        Assert.Contains("lab", vm.ScanRoots.Text, StringComparison.Ordinal);
+        Assert.True(vm.HasChanges);
+
+        vm.Review.DismissCommand.Execute(null);
+        cli.Exit = 0;
+        vm.ReviewChangesCommand.Execute(null);
+        await vm.Review.ConfirmCommand.ExecuteAsync(null);
+
+        Assert.Equal("Ok", vm.ResultKey);
+        Assert.StartsWith("Applied:", vm.ResultText, StringComparison.Ordinal);
+        Assert.Equal(2, applied.Count);
+        Assert.Contains("--scan-interval-min 10", applied[^1], StringComparison.Ordinal);
+    }
+
     // ---- warnings ----
 
     [Fact]

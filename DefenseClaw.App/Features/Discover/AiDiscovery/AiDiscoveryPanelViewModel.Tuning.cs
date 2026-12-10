@@ -15,4 +15,10 @@ public sealed partial class AiDiscoveryPanelViewModel
     private void OpenTuning() => Tuning.Open();
 
     private bool CanOpenTuning() => !Review.IsOpen && !Review.IsRunning;
+
+    /// <summary>
+    /// The tuning dialog's own review is open or running (CUST-507). The panel's commands wait for it, as Tune… waits for theirs: two reviewed
+    /// commands of this panel never run side by side.
+    /// </summary>
+    private bool IsTuningReviewBusy => Tuning.Review.IsOpen || Tuning.Review.IsRunning;
 }

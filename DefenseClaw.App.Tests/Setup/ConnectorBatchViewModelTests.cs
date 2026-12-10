@@ -312,4 +312,31 @@ public sealed class ConnectorBatchViewModelTests : IDisposable
         Assert.Equal("Bad", vm.ResultKey);
         Assert.StartsWith("Not applied.", vm.ResultText, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task A_failed_run_keeps_the_ticks_and_the_mode_and_a_good_run_starts_again_from_config()
+    {
+        var (vm, _, cli) = Dialog();
+        await Opened(vm);
+        Row(vm, "claudecode").IsOn = true;
+        vm.Mode = DefenseClaw.Core.Setup.ConnectorBatch.ActionMode;
+        vm.ReviewChangesCommand.Execute(null);
+
+        cli.Exit = 1;
+        await vm.Review.ConfirmCommand.ExecuteAsync(null);
+
+        // CUST-507: nothing was applied, so what the operator chose is still on the form, ready to try again.
+        Assert.True(Row(vm, "claudecode").IsOn);
+        Assert.Equal(DefenseClaw.Core.Setup.ConnectorBatch.ActionMode, vm.Mode);
+        Assert.True(vm.HasChanges);
+
+        vm.Review.DismissCommand.Execute(null);
+        cli.Exit = 0;
+        vm.ReviewChangesCommand.Execute(null);
+        await vm.Review.ConfirmCommand.ExecuteAsync(null);
+
+        // Config did not move in this script, so a good run starts the form again from config.yaml as before.
+        Assert.False(Row(vm, "claudecode").IsOn);
+        Assert.Equal(DefenseClaw.Core.Setup.ConnectorBatch.ObserveMode, vm.Mode);
+    }
 }
