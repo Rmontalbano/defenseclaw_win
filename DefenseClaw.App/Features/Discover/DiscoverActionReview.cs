@@ -138,6 +138,22 @@ public sealed partial class DiscoverActionReview : ObservableObject
     private Func<DiscoverReviewResult, Task>? _onFinished;
     private Action? _onCancelled;
 
+    /// <summary>Where the review is (CUST-507). The one source of <see cref="IsOpen"/>, <see cref="IsRunning"/> and <see cref="IsFinished"/>; see <see cref="MoveTo"/>.</summary>
+    private enum ReviewState
+    {
+        Closed,
+        Confirming,
+        Running,
+
+        /// <summary>The steps ran (all, or up to the first that failed).</summary>
+        Finished,
+
+        /// <summary>Confirmed, then refused before anything ran.</summary>
+        Refused,
+    }
+
+    private ReviewState _state = ReviewState.Closed;
+
     // Live output of the step that is running (CUST-382). The runner records the invocation as the step starts; a dispatcher timer pulls the new
     // lines from it (as the wizards do), so the runner's threads never touch the view-model.
     private readonly Queue<string> _liveTail = new();
@@ -246,7 +262,8 @@ public sealed partial class DiscoverActionReview : ObservableObject
     }
 
     /// <summary>
-    /// Opens the review. Ignored while a previous review is still running its commands.
+    /// Opens the review. Ignored while a previous review is still running its commands. A previous review that is still waiting for a decision
+    /// (or was refused) ran nothing: it is cancelled, and its <c>onCancelled</c> is called, before this one replaces it.
     /// </summary>
     /// <param name="onFinished">Called after the last step ran (or a step failed and the rest were skipped), with what happened.</param>
     /// <param name="onCancelled">Called when the operator dismisses the dialog without running anything.</param>
@@ -273,9 +290,14 @@ public sealed partial class DiscoverActionReview : ObservableObject
         string? acknowledgement = null)
     {
         ArgumentNullException.ThrowIfNull(steps);
-        if (steps.Count == 0 || IsRunning)
+        if (steps.Count == 0 || _state == ReviewState.Running)
         {
             return;
+        }
+
+        if (_state is ReviewState.Confirming or ReviewState.Refused)
+        {
+            CallCancelled();
         }
 
         _plan.Clear();
@@ -336,6 +358,7 @@ public sealed partial class DiscoverActionReview : ObservableObject
         ResultKey = "Neutral";
         IsFinished = false;
         IsRunning = false;
+        _state = ReviewState.Closed;
         IsAcknowledged = false;
         AcknowledgementText = string.IsNullOrWhiteSpace(acknowledgement) ? null : acknowledgement;
         CommandReview = new CommandReview
@@ -355,25 +378,47 @@ public sealed partial class DiscoverActionReview : ObservableObject
             RestartsGateway = restartsGateway,
             ConfirmLabel = primaryText ?? string.Empty,
         }.GuardedBy(_services.Installation);
+        MoveTo(ReviewState.Confirming);
+    }
+
+    /// <summary>The one transition point: the three public flags follow the state. Closing leaves the last result's flags as they were (the dialog is collapsed).</summary>
+    private void MoveTo(ReviewState next)
+    {
+        _state = next;
+        if (next == ReviewState.Closed)
+        {
+            IsOpen = false;
+            return;
+        }
+
+        IsRunning = next == ReviewState.Running;
+        IsFinished = next is ReviewState.Finished or ReviewState.Refused;
         IsOpen = true;
+    }
+
+    /// <summary>Calls the open review's <c>onCancelled</c> once: nothing it asked for ran.</summary>
+    private void CallCancelled()
+    {
+        var callback = _onCancelled;
+        _onCancelled = null;
+        callback?.Invoke();
     }
 
     /// <summary>Esc / Cancel / Close. Does nothing while commands are running (there is no way to stop them from here).</summary>
     [RelayCommand]
     private void Dismiss()
     {
-        if (IsRunning)
+        if (_state == ReviewState.Running)
         {
             return;
         }
 
-        var wasFinished = IsFinished;
-        IsOpen = false;
-        if (!wasFinished)
+        // Nothing ran when the review was still waiting or was refused at Confirm: that is a cancel.
+        var ranNothing = _state is ReviewState.Confirming or ReviewState.Refused;
+        MoveTo(ReviewState.Closed);
+        if (ranNothing)
         {
-            var callback = _onCancelled;
-            _onCancelled = null;
-            callback?.Invoke();
+            CallCancelled();
         }
     }
 
@@ -413,7 +458,7 @@ public sealed partial class DiscoverActionReview : ObservableObject
             return;
         }
 
-        IsRunning = true;
+        MoveTo(ReviewState.Running);
         ResultText = null;
         ResultOutput = null;
 
@@ -506,13 +551,21 @@ public sealed partial class DiscoverActionReview : ObservableObject
                     outcomes.Add(new DiscoverStepOutcome(i + 1, DiscoverStepState.Failed, row.CommandText, "a secret was in the arguments"));
                     succeeded = false;
                 }
+#pragma warning disable CA1031 // Any other fault ends the step as failed: the review must reach its report and the panel its re-read.
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    EndLive();
+                    row.SetStatus($"Did not complete: {ex.Message}", "Bad");
+                    outcomes.Add(new DiscoverStepOutcome(i + 1, DiscoverStepState.Failed, row.CommandText, "it did not complete"));
+                    succeeded = false;
+                }
+#pragma warning restore CA1031
             }
         }
         finally
         {
             EndLive();
-            IsRunning = false;
-            IsFinished = true;
+            MoveTo(ReviewState.Finished);
         }
 
         // A review of several steps says which ran and which did not (PlanReport); one step's own status line is the whole story.
@@ -562,7 +615,7 @@ public sealed partial class DiscoverActionReview : ObservableObject
         ResultKey = "Bad";
         ResultText = "Not run. " + reason + " Nothing was changed. The refusal is in Activity.";
         ResultOutput = null;
-        IsFinished = true;
+        MoveTo(ReviewState.Refused);
     }
 
     private static void AppendOutput(StringBuilder builder, int stepNumber, CliInvocation invocation, bool label)
