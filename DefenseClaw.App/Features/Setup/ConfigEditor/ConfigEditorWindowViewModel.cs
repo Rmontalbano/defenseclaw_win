@@ -482,94 +482,127 @@ public sealed partial class ConfigEditorWindowViewModel : ObservableObject, IDis
     /// For a reload nobody asked for (the file changed behind the editor): if unsaved edits appear while the file is
     /// being read, the load stands down — buffer, signature and banners untouched — instead of replacing them.
     /// </param>
-    private async Task LoadCoreAsync(CancellationToken cancellationToken, bool keepEditedBuffer)
+    private Task LoadCoreAsync(CancellationToken cancellationToken, bool keepEditedBuffer)
+    {
+        // One load at a time. A load asked for while one runs is not started beside it (two would race over the buffer, and the first to
+        // finish would clear IsLoading under the other) and not dropped: the running one reads the file once more when it ends. The rerun
+        // keeps edits only if every request asked it to; one Reload that discards them is enough to discard them.
+        if (_loadTask is { IsCompleted: false } running)
+        {
+            _reloadKeepsEdits = _reloadWanted ? _reloadKeepsEdits && keepEditedBuffer : keepEditedBuffer;
+            _reloadWanted = true;
+            return running;
+        }
+
+        return _loadTask = LoadLoopAsync(cancellationToken, keepEditedBuffer);
+    }
+
+    private Task? _loadTask;
+    private bool _reloadWanted;
+    private bool _reloadKeepsEdits;
+
+    private async Task LoadLoopAsync(CancellationToken cancellationToken, bool keepEditedBuffer)
     {
         IsLoading = true;
         try
         {
-            // Signature first, then the read: if the file changes in between, the text is
-            // newer than the signature and the next save reports drift (safe) instead of
-            // the text being older than the signature and hiding it.
-            var previousSignature = _loadedSignature;
-            _loadedSignature = _saveService.CaptureSignature();
-
-            // The file on disk is no longer the one our unvalidated save produced (someone
-            // else edited it, or it was restored) — its backup is not ours to offer.
-            if (_unvalidatedSignature is { } unvalidated && unvalidated != _loadedSignature)
+            await LoadOnceAsync(cancellationToken, keepEditedBuffer).ConfigureAwait(true);
+            while (_reloadWanted)
             {
-                UnvalidatedSignature = null;
-            }
-
-            string rawText;
-            try
-            {
-                rawText = File.Exists(_paths.ConfigFilePath)
-                    ? await DefenseClaw.Core.IO.SharedFile.ReadAllTextAsync(_paths.ConfigFilePath, cancellationToken).ConfigureAwait(true)
-                    : string.Empty;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                ApplyLoadFailure($"config.yaml could not be read: {ex.Message}", ConfigLoadProblem.FromRead(ex));
-                return;
-            }
-
-            if (keepEditedBuffer && HasUnsavedChanges)
-            {
-                // Typing that landed while the file was being read wins over a reload nobody asked for. The signature
-                // goes back too, so a Save still reports that the file moved.
-                _loadedSignature = previousSignature;
-                return;
-            }
-
-            LoadError = null;
-            LoadProblem = null;
-            LoadProblemActionMessage = null;
-            ClearRebaseState();
-
-            // Set before the assignment so the change hook compares against the file just read, and cleared
-            // again after it: an unchanged text raises no hook, so a sticky "modified" would otherwise survive.
-            _diskText = rawText;
-            SetRawTextWithoutRebuildFlag(rawText);
-            IsRawModified = false;
-            ClearExternalChange();
-
-            var parsed = false;
-            try
-            {
-                _document = ConfigStore.Parse(rawText, _paths.ConfigFilePath);
-                ParseError = null;
-                parsed = true;
-            }
-            catch (ConfigParseException ex)
-            {
-                _document = ConfigStore.Parse(string.Empty);
-                ParseError = ex.Message;
-                LoadProblem = ConfigLoadProblem.FromParse(ex);
-                ClearSections();
-            }
-
-            RefreshFormNotes();
-
-            // On a failed parse FORM has nothing (or something stale) to show for this RAW
-            // text; keep it marked stale so FORM edits stay refused until RAW parses.
-            NeedsFormRebuild = !parsed;
-
-            HasSecretReferences = SensitiveKeyClassifier.ContainsSensitiveReferences(rawText);
-
-            await FetchFormSourceAsync(cancellationToken).ConfigureAwait(true);
-
-            if (_formSourceYaml.Length == 0)
-            {
-                ClearSections();
-            }
-            else if (parsed)
-            {
-                RebuildForm();
+                _reloadWanted = false;
+                await LoadOnceAsync(CancellationToken.None, _reloadKeepsEdits).ConfigureAwait(true);
             }
         }
         finally
         {
+            _reloadWanted = false;
             IsLoading = false;
+        }
+    }
+
+    private async Task LoadOnceAsync(CancellationToken cancellationToken, bool keepEditedBuffer)
+    {
+        // Signature first, then the read: if the file changes in between, the text is
+        // newer than the signature and the next save reports drift (safe) instead of
+        // the text being older than the signature and hiding it.
+        var previousSignature = _loadedSignature;
+        _loadedSignature = _saveService.CaptureSignature();
+
+        // The file on disk is no longer the one our unvalidated save produced (someone
+        // else edited it, or it was restored) — its backup is not ours to offer.
+        if (_unvalidatedSignature is { } unvalidated && unvalidated != _loadedSignature)
+        {
+            UnvalidatedSignature = null;
+        }
+
+        string rawText;
+        try
+        {
+            rawText = File.Exists(_paths.ConfigFilePath)
+                ? await DefenseClaw.Core.IO.SharedFile.ReadAllTextAsync(_paths.ConfigFilePath, cancellationToken).ConfigureAwait(true)
+                : string.Empty;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ApplyLoadFailure($"config.yaml could not be read: {ex.Message}", ConfigLoadProblem.FromRead(ex));
+            return;
+        }
+
+        if (keepEditedBuffer && HasUnsavedChanges)
+        {
+            // Typing that landed while the file was being read wins over a reload nobody asked for. The signature
+            // goes back too, so a Save still reports that the file moved.
+            _loadedSignature = previousSignature;
+            return;
+        }
+
+        LoadError = null;
+        LoadProblem = null;
+        LoadProblemActionMessage = null;
+        ClearRebaseState();
+
+        // A save review open over the old buffer describes edits this load is about to drop: it closes with them.
+        CloseReview();
+
+        // Set before the assignment so the change hook compares against the file just read, and cleared
+        // again after it: an unchanged text raises no hook, so a sticky "modified" would otherwise survive.
+        _diskText = rawText;
+        SetRawTextWithoutRebuildFlag(rawText);
+        IsRawModified = false;
+        ClearExternalChange();
+
+        var parsed = false;
+        try
+        {
+            _document = ConfigStore.Parse(rawText, _paths.ConfigFilePath);
+            ParseError = null;
+            parsed = true;
+        }
+        catch (ConfigParseException ex)
+        {
+            _document = ConfigStore.Parse(string.Empty);
+            ParseError = ex.Message;
+            LoadProblem = ConfigLoadProblem.FromParse(ex);
+            ClearSections();
+        }
+
+        RefreshFormNotes();
+
+        // On a failed parse FORM has nothing (or something stale) to show for this RAW
+        // text; keep it marked stale so FORM edits stay refused until RAW parses.
+        NeedsFormRebuild = !parsed;
+
+        HasSecretReferences = SensitiveKeyClassifier.ContainsSensitiveReferences(rawText);
+
+        await FetchFormSourceAsync(cancellationToken).ConfigureAwait(true);
+
+        if (_formSourceYaml.Length == 0)
+        {
+            ClearSections();
+        }
+        else if (parsed)
+        {
+            RebuildForm();
         }
     }
 
@@ -585,6 +618,7 @@ public sealed partial class ConfigEditorWindowViewModel : ObservableObject, IDis
         LoadProblem = problem;
         LoadProblemActionMessage = null;
         ClearRebaseState();
+        CloseReview();
         FormNotes = Array.Empty<string>();
         ParseError = null;
 
@@ -657,6 +691,12 @@ public sealed partial class ConfigEditorWindowViewModel : ObservableObject, IDis
 
     private async Task ReloadCoreAsync(bool keepEditedBuffer = false)
     {
+        // The notice's Reload stays clickable while a save runs: the save lands first, then the file is read, never both over the buffer at once.
+        if (_activeSave is { IsCompleted: false } saving)
+        {
+            _ = await saving.ConfigureAwait(true);
+        }
+
         ShowDriftBanner = false;
         ShowSaveResultBanner = false;
         ShowOnDiskPreview = false;

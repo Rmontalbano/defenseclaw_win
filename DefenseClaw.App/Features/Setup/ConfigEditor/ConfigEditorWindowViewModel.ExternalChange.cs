@@ -184,6 +184,7 @@ public sealed partial class ConfigEditorWindowViewModel
 
     private bool _externalPlanReady;
     private bool _rebasing;
+    private bool _openingExternalReview;
 
     /// <summary>What the pre-rebase draft stands on, so Undo can put the draft back as it was.</summary>
     private sealed record PreRebase(string Draft);
@@ -221,14 +222,31 @@ public sealed partial class ConfigEditorWindowViewModel
     [RelayCommand]
     private async Task ReviewExternalChangeAsync()
     {
-        if (IsReviewingExternalChange || IsLoading || IsSaving || _resolvingUnsaved || _rebasing)
+        if (IsReviewingExternalChange || _openingExternalReview || IsReviewing || IsLoading || IsSaving || _resolvingUnsaved || _rebasing)
         {
             return;
         }
 
         CommitPendingEdits?.Invoke();
 
-        var read = await ReadDiskForRebaseAsync().ConfigureAwait(true);
+        // Taken before the read: a second click while the file is read is refused, and a load or save that starts meanwhile makes this read stale.
+        _openingExternalReview = true;
+        var baseline = _diskText;
+        (string? Text, FileSignature Signature, string? Failure) read;
+        try
+        {
+            read = await ReadDiskForRebaseAsync().ConfigureAwait(true);
+        }
+        finally
+        {
+            _openingExternalReview = false;
+        }
+
+        if (IsLoading || IsSaving || IsReviewing || _rebasing || !string.Equals(baseline, _diskText, StringComparison.Ordinal))
+        {
+            return;
+        }
+
         RebaseConflicts.Clear();
         _externalPlanReady = false;
 
