@@ -84,6 +84,8 @@ internal sealed class UpdateWatcher : IDisposable
     private readonly CancellationTokenSource _stop = new();
     private UpdateCheckResult _latest = UpdateCheckResult.NotCheckedYet;
     private Task<UpdateCheckResult>? _inFlight;
+    private bool _inFlightForced;
+    private Task<UpdateCheckResult>? _forcedFollowUp;
     private BannerState _published = BannerState.None;
     private string? _lastInstalled;
     private string? _lastFailure;
@@ -231,7 +233,7 @@ internal sealed class UpdateWatcher : IDisposable
 
     /// <summary>
     /// Checks now, through the same path and the same cache as the periodic check, and publishes the result. A check already running
-    /// is joined, not repeated. Never throws for a failed check (<see cref="Latest"/> is kept and <see cref="LastFailure"/> says why);
+    /// is joined, not repeated (a forced check asked for during a cached one runs, forced, after it). Never throws for a failed check (<see cref="Latest"/> is kept and <see cref="LastFailure"/> says why);
     /// only <paramref name="cancellationToken"/> cancels the wait, not the check itself.
     /// </summary>
     /// <param name="forceRefresh">Skip the 24 h cache and ask GitHub — for an explicit "check again" only; nothing automatic passes it.</param>
@@ -244,10 +246,34 @@ internal sealed class UpdateWatcher : IDisposable
                 return Task.FromResult(_latest);
             }
 
+            if (_inFlight is { } running)
+            {
+                // A forced check must not take a cached answer from a check that is not forced: it runs once that one ends.
+                if (forceRefresh && !_inFlightForced)
+                {
+                    _forcedFollowUp ??= Task.Run(() => ForcedAfterAsync(running));
+                    return _forcedFollowUp.WaitAsync(cancellationToken);
+                }
+
+                return running.WaitAsync(cancellationToken);
+            }
+
             // Task.Run so the check's own completion, which clears _inFlight under this lock, can only run after the assignment.
-            _inFlight ??= Task.Run(() => RunCheckAsync(forceRefresh));
+            _inFlightForced = forceRefresh;
+            _inFlight = Task.Run(() => RunCheckAsync(forceRefresh));
             return _inFlight.WaitAsync(cancellationToken);
         }
+    }
+
+    private async Task<UpdateCheckResult> ForcedAfterAsync(Task<UpdateCheckResult> running)
+    {
+        _ = await running.ConfigureAwait(false);
+        lock (_lock)
+        {
+            _forcedFollowUp = null;
+        }
+
+        return await CheckNowAsync(forceRefresh: true).ConfigureAwait(false);
     }
 
     /// <summary>

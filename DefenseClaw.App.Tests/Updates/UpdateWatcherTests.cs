@@ -388,13 +388,33 @@ public sealed class UpdateWatcherTests : IDisposable
         var first = rig.Watcher.CheckNowAsync();
         await Eventually(() => rig.Checks.Count == 1, "the first check to start");
         var second = rig.Watcher.CheckNowAsync();
-        var third = rig.Watcher.CheckNowAsync(forceRefresh: true);
 
         release.SetResult(Available());
-        _ = await Task.WhenAll(first, second, third);
+        _ = await Task.WhenAll(first, second);
 
         Assert.Equal(1, rig.Checks.Count);
         Assert.Equal(1, rig.Changes);
+    }
+
+    [Fact]
+    public async Task A_forced_check_during_a_cached_one_runs_forced_after_it_instead_of_taking_the_cached_answer()
+    {
+        var release = new TaskCompletionSource<UpdateCheckResult>();
+        var rig = NewRig(configure: c => c.Behavior = forced => forced ? Task.FromResult(Available()) : release.Task);
+
+        var periodic = rig.Watcher.CheckNowAsync();
+        await Eventually(() => rig.Checks.Count == 1, "the cached check to start");
+        var manual = rig.Watcher.CheckNowAsync(forceRefresh: true);
+        var manualAgain = rig.Watcher.CheckNowAsync(forceRefresh: true);
+        Assert.Equal(1, rig.Checks.Count);
+
+        release.SetResult(UpToDate());
+        _ = await periodic;
+        var answer = await manual;
+        _ = await manualAgain;
+
+        Assert.Equal([false, true], rig.Checks.Forced);
+        Assert.Equal(UpdateCheckState.UpdateAvailable, answer.State);
     }
 
     [Fact]
