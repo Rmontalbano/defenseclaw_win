@@ -44,7 +44,8 @@ public sealed class GatewayAutoStartNoticeEventArgs : EventArgs
 /// the setting is on; the state is <see cref="AppGatewayState.GatewayStopped"/> <i>because the port refused the connection</i>
 /// (<see cref="GatewaySnapshot.PortRefused"/>), so never on a timeout, a 401, a malformed <c>/health</c> (those are Degraded or an
 /// unreachable-but-not-refused stop) or a WSL relay holding the port; monitoring is not paused; the operator has not stopped the gateway
-/// themselves this session (<see cref="MarkUserStopped"/>); and <c>defenseclaw-gateway</c> was found.
+/// themselves this session (<see cref="MarkUserStopped"/>); and <c>defenseclaw-gateway</c> was found. The one exception: a decision that stood
+/// aside because another gateway action held the state is taken once more when that action ends (a declined Stop review must not cost the start).
 /// </para>
 /// <para>
 /// <b>The run is an ordinary CLI run:</b> <c>defenseclaw-gateway start</c>, the exact argv the Start action uses (<see cref="GatewayControl"/>),
@@ -70,11 +71,17 @@ internal sealed class GatewayAutoStart : IDisposable
     private readonly Action<Action> _post;
     private readonly Func<string?>? _installationBlockedReason;
     private readonly Func<IDisposable?>? _claim;
+    private readonly Func<bool>? _actionBusy;
+    private readonly Action<Action>? _subscribeActionEnded;
     private readonly CancellationTokenSource _stop = new();
     private readonly object _lock = new();
 
     private bool _started;
     private bool _decided;
+
+    /// <summary>The decision stood aside for a gateway action and waits for it to end; it is taken again once, then never.</summary>
+    private bool _deferred;
+    private bool _redecided;
     private bool _userStopped;
     private bool _disposed;
     private GatewayAutoStartOutcome _outcome;
@@ -92,7 +99,13 @@ internal sealed class GatewayAutoStart : IDisposable
     /// </param>
     /// <param name="claim">
     /// Takes the app's one gateway-action state (<see cref="GatewayLifecycle.TryBegin"/>) for the run, or returns null when another start, stop or
-    /// restart holds it; then the automatic start is skipped. Null (no lifecycle in this composition) runs without one.
+    /// restart holds it; then the automatic start stands aside. Null (no lifecycle in this composition) runs without one.
+    /// </param>
+    /// <param name="actionBusy">Whether a gateway action holds that state now (<see cref="GatewayLifecycle.IsRunning"/>).</param>
+    /// <param name="subscribeActionEnded">
+    /// Registers a callback for when a gateway action may have ended (<see cref="GatewayLifecycle.OfferChanged"/>), at <see cref="Start"/>. With it
+    /// and <paramref name="actionBusy"/>, an automatic start that stood aside decides once more when the state is idle again, against the snapshot of
+    /// that moment: the operator's own start that left the gateway running, or their stop, still means no start. Without them it is skipped.
     /// </param>
     public GatewayAutoStart(
         Settings.AppSettingsStore settings,
@@ -102,9 +115,13 @@ internal sealed class GatewayAutoStart : IDisposable
         Func<Task>? afterRun = null,
         Action<Action>? post = null,
         Func<string?>? installationBlockedReason = null,
-        Func<IDisposable?>? claim = null)
+        Func<IDisposable?>? claim = null,
+        Func<bool>? actionBusy = null,
+        Action<Action>? subscribeActionEnded = null)
     {
         _claim = claim;
+        _actionBusy = actionBusy;
+        _subscribeActionEnded = subscribeActionEnded;
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _source = source ?? throw new ArgumentNullException(nameof(source));
         _run = run ?? throw new ArgumentNullException(nameof(run));
@@ -126,7 +143,9 @@ internal sealed class GatewayAutoStart : IDisposable
             () => services.Paths.GatewayCliPath is not null,
             async () => _ = await services.Monitor.RefreshAsync().ConfigureAwait(false),
             installationBlockedReason: () => services.Installation.BlockedReason,
-            claim: () => services.GatewayLifecycle.TryBegin(GatewayAction.Start, GatewayActionSource.AutoStart));
+            claim: () => services.GatewayLifecycle.TryBegin(GatewayAction.Start, GatewayActionSource.AutoStart),
+            actionBusy: () => services.GatewayLifecycle.IsRunning,
+            subscribeActionEnded: callback => services.GatewayLifecycle.OfferChanged += (_, _) => callback());
     }
 
     /// <summary>
@@ -221,6 +240,33 @@ internal sealed class GatewayAutoStart : IDisposable
         }
 
         _source.StateChanged += OnStateChanged;
+        _subscribeActionEnded?.Invoke(OnActionEnded);
+        Consider(_source.Current);
+    }
+
+    /// <summary>
+    /// A gateway action may have ended: a decision that stood aside for it is taken again, once, against the current snapshot. Nothing else is
+    /// ever decided twice; a gateway that stops later in the session is still not restarted.
+    /// </summary>
+    private void OnActionEnded()
+    {
+        if (_actionBusy?.Invoke() != false)
+        {
+            return;
+        }
+
+        lock (_lock)
+        {
+            if (!_deferred || _disposed)
+            {
+                return;
+            }
+
+            _deferred = false;
+            _redecided = true;
+            _decided = false;
+        }
+
         Consider(_source.Current);
     }
 
@@ -329,9 +375,24 @@ internal sealed class GatewayAutoStart : IDisposable
 
             // The shared gateway-action state: while the operator reviews or runs a start, stop or restart (or a Rerun of one), the automatic
             // start does not run beside it, and while it runs theirs waits.
+            // The decision is not lost: it waits for that action to end and is taken once more then (OnActionEnded).
             if (_claim is not null && (claim = _claim()) is null)
             {
-                Record(GatewayAutoStartOutcome.None, "Another gateway start, stop or restart was running.");
+                var waits = _actionBusy is not null && _subscribeActionEnded is not null;
+                lock (_lock)
+                {
+                    waits &= !_redecided && !_disposed;
+                    _deferred = waits;
+                    _outcome = GatewayAutoStartOutcome.None;
+                    _reason = waits ? BusyWaitText : BusySkipText;
+                }
+
+                // The action may have ended before the wait was noted: then its end was already announced.
+                if (waits)
+                {
+                    OnActionEnded();
+                }
+
                 return;
             }
 
@@ -381,6 +442,11 @@ internal sealed class GatewayAutoStart : IDisposable
             claim?.Dispose();
         }
     }
+
+    /// <summary>Why the automatic start stood aside: the first sentence is <see cref="GatewayLifecycle.BusyText"/>'s.</summary>
+    internal const string BusySkipText = "Another gateway start, stop or restart is running.";
+
+    internal const string BusyWaitText = "Another gateway start, stop or restart is running. The automatic start waits for it to end.";
 
     private void Record(GatewayAutoStartOutcome outcome, string reason)
     {

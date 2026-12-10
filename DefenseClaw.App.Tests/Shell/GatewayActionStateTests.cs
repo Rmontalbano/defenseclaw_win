@@ -75,13 +75,17 @@ public sealed class GatewayActionStateTests : IDisposable
         return lifecycle;
     }
 
-    private GatewayAutoStart AutoStart(GatewayLifecycle lifecycle, Func<Task<CliInvocation>> run)
+    private GatewayAutoStart AutoStart(
+        GatewayLifecycle lifecycle,
+        Func<Task<CliInvocation>> run,
+        FakeSnapshotSource? source = null,
+        Action<Action>? subscribeActionEnded = null)
     {
         var settings = AppSettingsStore.OpenFresh(_temp.File("settings-" + Guid.NewGuid().ToString("N") + ".json"));
         Assert.True(settings.Update(s => s with { Startup = s.Startup with { GatewayAutoStart = true } }));
         var service = new GatewayAutoStart(
             settings,
-            new FakeSnapshotSource(),
+            source ?? new FakeSnapshotSource(),
             (argv, _) =>
             {
                 lock (_autoRuns)
@@ -93,7 +97,9 @@ public sealed class GatewayActionStateTests : IDisposable
             },
             () => true,
             post: action => action(),
-            claim: () => lifecycle.TryBegin(GatewayAction.Start, GatewayActionSource.AutoStart));
+            claim: () => lifecycle.TryBegin(GatewayAction.Start, GatewayActionSource.AutoStart),
+            actionBusy: subscribeActionEnded is null ? null : () => lifecycle.IsRunning,
+            subscribeActionEnded: subscribeActionEnded);
         _disposables.Add(service);
         return service;
     }
@@ -171,6 +177,66 @@ public sealed class GatewayActionStateTests : IDisposable
         Assert.Equal(0, AutoRunCount);
         Assert.Equal(GatewayAutoStartOutcome.None, auto.LastOutcome);
         Assert.False(lifecycle.IsRunning);
+    }
+
+    [Fact]
+    public async Task An_automatic_start_that_stood_aside_for_a_declined_review_decides_once_more_when_the_state_is_idle()
+    {
+        GatewayAutoStart? auto = null;
+        Action? ended = null;
+        var source = new FakeSnapshotSource();
+        var lifecycle = Lifecycle(confirm: _ =>
+        {
+            source.Current = Stopped();
+            auto!.Consider(Stopped());
+            WaitUntil(() => auto.LastReason == GatewayAutoStart.BusyWaitText, "the automatic start to wait");
+            return false;
+        });
+        auto = AutoStart(lifecycle, () => Task.FromResult(Exited(0)), source, callback => ended = callback);
+        auto.Start();
+
+        await lifecycle.RunAsync(GatewayAction.Start);
+        Assert.Equal(0, AutoRunCount);
+
+        // The lifecycle announces that the action ended (OfferChanged).
+        ended!();
+
+        WaitUntil(() => auto.LastOutcome == GatewayAutoStartOutcome.Started, "the automatic start to run");
+        Assert.Equal(1, AutoRunCount);
+        Assert.False(lifecycle.IsRunning);
+
+        // Decided; nothing decides again.
+        ended();
+        auto.Consider(Stopped());
+        Assert.Equal(1, AutoRunCount);
+    }
+
+    [Fact]
+    public async Task An_automatic_start_that_stood_aside_for_the_operators_own_start_does_not_run_once_the_gateway_is_up()
+    {
+        GatewayAutoStart? auto = null;
+        Action? ended = null;
+        var source = new FakeSnapshotSource();
+        var lifecycle = Lifecycle(confirm: _ =>
+        {
+            source.Current = Stopped();
+            auto!.Consider(Stopped());
+            WaitUntil(() => auto.LastReason == GatewayAutoStart.BusyWaitText, "the automatic start to wait");
+
+            // The operator's start runs and the monitor then sees the gateway up.
+            source.Current = new GatewaySnapshot { State = AppGatewayState.Running, Install = InstallState.Running };
+            return true;
+        });
+        auto = AutoStart(lifecycle, () => Task.FromResult(Exited(0)), source, callback => ended = callback);
+        auto.Start();
+
+        await lifecycle.RunAsync(GatewayAction.Start);
+        ended!();
+
+        WaitUntil(() => auto.LastReason.StartsWith("The gateway is not stopped", StringComparison.Ordinal), "the second decision");
+        Assert.Equal(0, AutoRunCount);
+        Assert.Equal(GatewayAutoStartOutcome.None, auto.LastOutcome);
+        Assert.Equal(new[] { "start" }, Assert.Single(_lifecycleRuns));
     }
 
     [Fact]
