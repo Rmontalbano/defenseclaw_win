@@ -197,6 +197,12 @@ public sealed class AppServices : IDisposable
         Paths.CliPathOverrideRefused += OnCliPathOverrideRefused;
         Paths.ExecutableResolutionChanged += OnExecutableResolutionChanged;
 
+        // A layout's own CLI refused while the paths were built (before anyone listened) is reported now.
+        if (Paths.CliPinRefusal is { } pinRefused)
+        {
+            RecordResolutionNote("cliPin", $"This install's own defenseclaw.exe \"{pinRefused.Path}\" is not used: {pinRefused.Reason} The automatic lookup is used instead.");
+        }
+
         if (Paths.Runtime.IsDefault)
         {
             Paths.SetCliPathOverride(Settings.Current.Connection.CliPathOverride);

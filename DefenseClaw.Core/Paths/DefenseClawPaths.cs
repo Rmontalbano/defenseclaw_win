@@ -194,14 +194,19 @@ public sealed class DefenseClawPaths
     /// <summary>
     /// The pin's state. <paramref name="Pin"/> is a layout's or runtime's own CLI (<paramref name="PinSource"/> says which) and outranks the
     /// operator's setting; <paramref name="UserRequested"/> is what <see cref="SetCliPathOverride"/> was last given (trimmed), accepted or not,
-    /// so an unchanged value is a no-op; <paramref name="Refusal"/> is why that value is not in force, if it is not.
+    /// so an unchanged value is a no-op; <paramref name="Refusal"/> is why that value is not in force, if it is not. <paramref name="RefusedPin"/>
+    /// and <paramref name="PinRefusal"/> are a layout's or runtime's own CLI that failed the syntax check, and why: nothing is pinned then, but
+    /// <paramref name="PinSource"/> stays, so the operator's setting still does not take over that install.
     /// </summary>
-    private sealed record CliPin(string? Pin, CliPathOverrideSource PinSource, string? UserRequested, string? Refusal)
+    private sealed record CliPin(string? Pin, CliPathOverrideSource PinSource, string? UserRequested, string? Refusal, string? RefusedPin = null, string? PinRefusal = null)
     {
         public static readonly CliPin Empty = new(null, CliPathOverrideSource.None, null, null);
 
+        /// <summary>True when a layout or runtime claimed the CLI, whether or not its path was usable.</summary>
+        public bool Claimed => PinSource != CliPathOverrideSource.None;
+
         /// <summary>The file every lookup of the CLI answers with while it exists; null when none is pinned.</summary>
-        public string? Effective => Pin ?? (Refusal is null ? UserRequested : null);
+        public string? Effective => Pin ?? (Claimed || Refusal is not null ? null : UserRequested);
 
         public CliPathOverrideSource Source => Pin is not null ? PinSource : Effective is not null ? CliPathOverrideSource.User : CliPathOverrideSource.None;
     }
@@ -425,6 +430,13 @@ public sealed class DefenseClawPaths
     /// </summary>
     public string? CliPathOverrideRefusal => _cliPin.Refusal;
 
+    /// <summary>
+    /// The layout's or runtime's own CLI path that <see cref="PinCliPath"/> refused, and why; null when none was refused. That refusal is raised
+    /// while the paths are built, before the app listens, so the app reports this once it does.
+    /// </summary>
+    public CliPathOverrideRefusedEventArgs? CliPinRefusal =>
+        _cliPin is { RefusedPin: { } path, PinRefusal: { } reason } ? new CliPathOverrideRefusedEventArgs(path, reason) : null;
+
     /// <summary>Raised when <see cref="SetCliPathOverride"/> refuses a value; the app records it in Activity. May fire on any thread.</summary>
     public event EventHandler<CliPathOverrideRefusedEventArgs>? CliPathOverrideRefused;
 
@@ -459,7 +471,7 @@ public sealed class DefenseClawPaths
             // a hand-edited file must not be able to point every CLI run at a network share or a lookalike name. A refused choice is ignored (the
             // lookup carries on as if nothing were set) and says why; whether the file exists is not part of this, a missing one is just skipped.
             // A layout's or runtime's own CLI outranks the setting: the managed gateway is driven by the managed CLI, never by a user copy.
-            refusal = chosen is null ? null : current.Pin is not null ? PinnedCliRefusal : CheckCliPathOverrideSyntax(chosen);
+            refusal = chosen is null ? null : current.Claimed ? PinnedCliRefusal : CheckCliPathOverrideSyntax(chosen);
             var next = current with { UserRequested = chosen, Refusal = refusal };
             _cliPin = next;
             if (!string.Equals(current.Effective, next.Effective, StringComparison.Ordinal))
@@ -477,7 +489,9 @@ public sealed class DefenseClawPaths
     /// <summary>
     /// Pins <paramref name="path"/> as the CLI for this install's life: a managed layout's own <c>defenseclaw.exe</c>, or the CLI of a runtime
     /// chosen under Settings → Advanced (<see cref="RuntimeEnvironment"/> calls it once, when the paths are built). The operator's setting
-    /// (<see cref="SetCliPathOverride"/>) then cannot replace it. A path that fails the syntax check is not pinned and is reported like a refused setting.
+    /// (<see cref="SetCliPathOverride"/>) then cannot replace it. A path that fails the syntax check is not pinned and is reported like a refused setting;
+    /// the setting still cannot replace it (the automatic lookup answers), and <see cref="CliPinRefusal"/> keeps the reason for a listener that
+    /// subscribes later.
     /// </summary>
     internal void PinCliPath(string path, CliPathOverrideSource source)
     {
@@ -492,9 +506,10 @@ public sealed class DefenseClawPaths
         lock (_publishGate)
         {
             var current = _cliPin;
+            var userRefusal = current.UserRequested is null ? null : PinnedCliRefusal;
             var next = refusal is null
-                ? current with { Pin = chosen, PinSource = source, Refusal = current.UserRequested is null ? null : PinnedCliRefusal }
-                : current with { Pin = null, PinSource = CliPathOverrideSource.None };
+                ? current with { Pin = chosen, PinSource = source, Refusal = userRefusal, RefusedPin = null, PinRefusal = null }
+                : current with { Pin = null, PinSource = source, Refusal = userRefusal, RefusedPin = chosen, PinRefusal = refusal };
             _cliPin = next;
             if (!string.Equals(current.Effective, next.Effective, StringComparison.Ordinal))
             {

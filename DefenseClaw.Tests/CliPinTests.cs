@@ -57,6 +57,37 @@ public sealed class CliPinTests
     }
 
     [Fact]
+    public void A_pinned_cli_that_fails_the_check_is_not_used_and_the_user_setting_still_does_not_take_over()
+    {
+        // A runtime's own CLI on a network share: the syntax check refuses it (CUST-507 review L4).
+        const string Share = @"\\server\share\dc\defenseclaw.exe";
+        var paths = RuntimeEnvironment.CreatePaths(RuntimeSelection.ForCli(Share, @"D:\dev\dc\home", "http://127.0.0.1:18972"));
+
+        // Raised before anyone listened: kept for the app to report.
+        var refusedPin = paths.CliPinRefusal;
+        Assert.NotNull(refusedPin);
+        Assert.Equal(Share, refusedPin!.Path);
+        Assert.Null(paths.CliPathOverride);
+
+        var refused = new List<string>();
+        paths.CliPathOverrideRefused += (_, e) => refused.Add(e.Reason);
+        paths.SetCliPathOverride(Chosen);
+
+        Assert.Null(paths.CliPathOverride);
+        Assert.Equal(DefenseClawPaths.PinnedCliRefusal, paths.CliPathOverrideRefusal);
+        Assert.Equal(new[] { DefenseClawPaths.PinnedCliRefusal }, refused);
+        Assert.NotEqual(CliPathOverrideSource.User, paths.CliPathOverrideSource);
+    }
+
+    [Fact]
+    public void A_usable_pin_leaves_no_pin_refusal()
+    {
+        var paths = RuntimeEnvironment.CreatePaths(RuntimeSelection.ForCli(@"D:\dev\dc\defenseclaw.exe", @"D:\dev\dc\home", "http://127.0.0.1:18972"));
+
+        Assert.Null(paths.CliPinRefusal);
+    }
+
+    [Fact]
     public void The_user_setting_still_works_without_a_pin()
     {
         var paths = new DefenseClawPaths(binDirectory: FakeBin, searchPath: new[] { FakePathEntry }, fileExists: p => p == Chosen);
