@@ -115,6 +115,9 @@ internal sealed class UnreadCountsService : IDisposable
     private EventHandler<UnreadChangedEventArgs>? _changed;
     private CancellationTokenSource? _attached;
     private IReadOnlyDictionary<string, int> _published;
+
+    /// <summary>The counts the subscribers were last given; <see cref="Raise"/> never gives them an older <see cref="_published"/> after it.</summary>
+    private IReadOnlyDictionary<string, int>? _raised;
     private AiDiscoveryHead? _aiHead;
     private long _aiDisplayedTicks;
     private string? _active;
@@ -753,7 +756,7 @@ internal sealed class UnreadCountsService : IDisposable
     /// <summary>Raises <see cref="Changed"/> on the UI thread if what the sidebar shows is not what it was told last. Quiet otherwise.</summary>
     private void Publish()
     {
-        UnreadChangedEventArgs? args = null;
+        var raise = false;
         lock (_lock)
         {
             var next = Snapshot();
@@ -763,30 +766,34 @@ internal sealed class UnreadCountsService : IDisposable
             }
 
             _published = next;
-            if (_changed is not null)
-            {
-                args = new UnreadChangedEventArgs(next);
-            }
+            raise = _changed is not null;
         }
 
-        if (args is not null)
+        if (raise)
         {
-            _post(() => Raise(args));
+            _post(Raise);
         }
     }
 
-    /// <summary>On the UI thread. Reads the subscribers now, so one that left while this was queued is not called.</summary>
-    private void Raise(UnreadChangedEventArgs args)
+    /// <summary>
+    /// On the UI thread. Reads the subscribers now, so one that left while this was queued is not called, and the counts now, so a raise
+    /// queued from a pool thread that lands after a newer one raised in place (a panel shown on the UI thread) cannot put the older counts
+    /// back: it delivers the newest, or nothing when that one has already been delivered.
+    /// </summary>
+    private void Raise()
     {
         EventHandler<UnreadChangedEventArgs>? handlers;
+        UnreadChangedEventArgs args;
         lock (_lock)
         {
             handlers = _changed;
-        }
+            if (handlers is null || ReferenceEquals(_published, _raised))
+            {
+                return;
+            }
 
-        if (handlers is null)
-        {
-            return;
+            _raised = _published;
+            args = new UnreadChangedEventArgs(_published);
         }
 
         foreach (var handler in handlers.GetInvocationList())
