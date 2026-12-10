@@ -306,6 +306,12 @@ public sealed partial class SelfUpdateViewModel : ObservableObject, IDisposable
             failure = null;
             cancelled = true;
         }
+#pragma warning disable CA1031 // Any other fault must end the install as Failed with its reason, or the window could not be closed.
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+#pragma warning restore CA1031
+        {
+            failure = InstallFaultPrefix + ex.Message;
+        }
 
         if (!IsCurrent(operation) || Phase != SelfUpdatePhase.Installing)
         {
@@ -338,6 +344,9 @@ public sealed partial class SelfUpdateViewModel : ObservableObject, IDisposable
     }
 
     private bool CanInstall() => Phase == SelfUpdatePhase.Review;
+
+    /// <summary>Starts the error line of an install that threw something other than a cancellation.</summary>
+    internal const string InstallFaultPrefix = "The update could not be installed: ";
 
     /// <summary>
     /// Cancel. During the review it closes it. During the install it asks the install to stop and keeps the window open until it has: the

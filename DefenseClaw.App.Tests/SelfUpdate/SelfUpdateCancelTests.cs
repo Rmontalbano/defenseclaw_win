@@ -263,6 +263,35 @@ public sealed class SelfUpdateCancelTests : IDisposable
     }
 
     [Fact]
+    public void An_unexpected_fault_during_the_install_ends_in_failed_with_its_reason_and_cancel_still_works()
+    {
+        // The version read of the unpacked files throws something no step expects (CUST-507 review L1).
+        var rig = Build(heldSuffix: "never-held", productVersion: _ => throw new InvalidOperationException("synthetic fault"));
+        rig.Gate.Release();
+        var vm = rig.Service.ViewModel;
+        var context = new QueueContext();
+        var previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(context);
+        try
+        {
+            _ = vm.UpdateNowCommand.ExecuteAsync(null);
+            context.PumpUntil(() => vm.Phase == SelfUpdatePhase.Review, "the review");
+
+            var install = vm.InstallCommand.ExecuteAsync(null);
+            context.PumpUntil(() => install.IsCompleted, "the install to end");
+
+            Assert.Equal(SelfUpdatePhase.Failed, vm.Phase);
+            Assert.Equal(SelfUpdateViewModel.InstallFaultPrefix + "synthetic fault", vm.ErrorText);
+            Assert.True(vm.CancelCommand.CanExecute(null));
+            AssertNothingSwapped(rig);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+    }
+
+    [Fact]
     public void Checksums_that_arrive_after_cancel_do_not_reopen_the_review()
     {
         var rig = Build(heldSuffix: "checksums.txt");
