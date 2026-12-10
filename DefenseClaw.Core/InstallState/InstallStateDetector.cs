@@ -153,11 +153,11 @@ public sealed class InstallStateDetector
     {
         ArgumentNullException.ThrowIfNull(gateway);
 
-        var cliPath = _paths.CliPath;
-        var gatewayCliPath = _paths.GatewayCliPath;
-        var owner = _portInspector.FindListener(port);
+        // On the pool: with nothing remembered (or a remembered "missing" after a manual Refresh invalidated it) a lookup waits for a PATH scan,
+        // and a manual refresh reaches here on the UI thread.
+        var (cliPath, gatewayCliPath) = await Task.Run(() => (_paths.CliPath, _paths.GatewayCliPath)).ConfigureAwait(false);
+        var (owner, verdict) = JudgePort(port);
         var wslDetected = owner?.IsWslRelay ?? false;
-        var verdict = _peer.Judge(owner);
         var trust = verdict.Trust;
 
         if (cliPath is null && gatewayCliPath is null)
@@ -214,6 +214,25 @@ public sealed class InstallStateDetector
             BinaryVersion = health.Value?.Provenance?.BinaryVersion,
             Detail = BuildDetail(running, port, owner, wslDetected, health, verdict),
         };
+    }
+
+    /// <summary>
+    /// The port's verdict over every listener row on it, with the same rule the gateway client applies before it sends the token
+    /// (<see cref="GatewayPeerVerifier.ClassifyAll"/>: the worst row decides), so the trust shown and the client's decision cannot disagree when
+    /// several sockets share the port. The owner shown is the row that decided it (the first row when all are the gateway).
+    /// </summary>
+    private (PortOwner? Owner, PeerVerdict Verdict) JudgePort(int port)
+    {
+        var owners = _portInspector.FindListeners(port);
+        if (owners.Count <= 1)
+        {
+            var only = owners.Count == 1 ? owners[0] : null;
+            return (only, _peer.Judge(only));
+        }
+
+        var trust = _peer.ClassifyAll(owners);
+        var deciding = owners.FirstOrDefault(o => _peer.Judge(o).Trust == trust) ?? owners[0];
+        return (deciding, new PeerVerdict(trust, trust == PortOwnerTrust.Gateway ? _peer.Judge(deciding).Route : GatewayPeerRoute.None));
     }
 
     private string BuildDetail(

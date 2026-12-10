@@ -90,11 +90,15 @@ public static class InterruptedInstallLock
                 return null;
             }
 
-            return new InstallLockFinding(path, holder)
+            var finding = new InstallLockFinding(path, holder)
             {
                 HolderGone = holder is > 0 && holderName is null,
                 RecoveryRecord = FindRecoveryRecord(dataDirectory),
             };
+
+            // The folder, the pid and the process table are read one after another. An installer that finished in between has removed its lock and
+            // ended its process, which reads as "holder gone": a lock that is no longer there is not reported, stale or otherwise.
+            return Directory.Exists(path) ? finding : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
