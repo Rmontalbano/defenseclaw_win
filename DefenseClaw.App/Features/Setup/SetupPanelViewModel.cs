@@ -914,8 +914,16 @@ public sealed partial class SetupPanelViewModel : PanelViewModelBase, IAcceptsNa
 
     private DateTimeOffset? _guardrailLoadedAt;
     private bool _guardrailReading;
+    private bool _guardrailRereadWanted;
+    private Task _guardrailRead = Task.CompletedTask;
     private string _pendingGuardrailVerb = string.Empty;
     private string? _pendingGuardrailArg;
+
+    /// <summary>
+    /// The <c>--connector</c> key the open review was opened for (empty: all connectors). Pinned when the review opens, so a read that
+    /// lands while it is open and resets the scope combo can never widen the reviewed change to every connector.
+    /// </summary>
+    private string _pendingGuardrailScope = string.Empty;
     private string _guardrailReviewHeading = string.Empty;
     private string _guardrailReviewNote = string.Empty;
 
@@ -1033,25 +1041,48 @@ public sealed partial class SetupPanelViewModel : PanelViewModelBase, IAcceptsNa
 
     partial void OnGuardrailRestartAfterChanged(bool value) => RefreshGuardrailReview();
 
-    /// <summary>Reads <c>guardrail status</c> once. Overlapping calls collapse into the one in flight.</summary>
-    private async Task LoadGuardrailAsync()
+    /// <summary>How the guardrail commands run; a test replaces it so no process starts. Null is the app's CLI runner.</summary>
+    internal Func<IReadOnlyList<string>, CliRunOptions?, Task<CliInvocation>>? GuardrailRun { get; set; }
+
+    private Task<CliInvocation> RunGuardrailCli(IReadOnlyList<string> argv, CliRunOptions? options) =>
+        GuardrailRun is { } run ? run(argv, options) : Services.Cli.RunAsync(argv, options: options);
+
+    /// <summary>
+    /// Reads <c>guardrail status</c>. A call that arrives while a read is in flight is not dropped: the read in flight runs once more
+    /// when it ends (a read that started before a change would otherwise be the last word), and the caller waits for that.
+    /// </summary>
+    internal Task LoadGuardrailAsync()
     {
         if (_guardrailReading)
         {
-            return;
+            _guardrailRereadWanted = true;
+            return _guardrailRead;
         }
 
+        return _guardrailRead = LoadGuardrailLoopAsync();
+    }
+
+    private async Task LoadGuardrailLoopAsync()
+    {
         _guardrailReading = true;
         IsGuardrailBusy = true;
 
         try
         {
-            var invocation = await Services.Cli.RunAsync(new[] { "guardrail", "status" }, options: new CliRunOptions { Background = true }).ConfigureAwait(true);
-            ApplyGuardrailRead(invocation);
-        }
-        catch (CliNotFoundException ex)
-        {
-            SetGuardrailError("defenseclaw was not found, so the guardrail posture cannot be read. " + ex.Message);
+            do
+            {
+                _guardrailRereadWanted = false;
+                try
+                {
+                    var invocation = await RunGuardrailCli(new[] { "guardrail", "status" }, new CliRunOptions { Background = true }).ConfigureAwait(true);
+                    ApplyGuardrailRead(invocation);
+                }
+                catch (CliNotFoundException ex)
+                {
+                    SetGuardrailError("defenseclaw was not found, so the guardrail posture cannot be read. " + ex.Message);
+                }
+            }
+            while (_guardrailRereadWanted);
         }
         finally
         {
@@ -1166,6 +1197,7 @@ public sealed partial class SetupPanelViewModel : PanelViewModelBase, IAcceptsNa
 
         _pendingGuardrailVerb = verb;
         _pendingGuardrailArg = arg;
+        _pendingGuardrailScope = SelectedGuardrailScope?.Key ?? string.Empty;
         GuardrailRestartAfter = true;
         HasGuardrailResult = false;
 
@@ -1191,7 +1223,7 @@ public sealed partial class SetupPanelViewModel : PanelViewModelBase, IAcceptsNa
         IsGuardrailReviewOpen = true;
     }
 
-    /// <summary>The exact argv for the pending verb, from the review's current choices.</summary>
+    /// <summary>The exact argv for the pending verb: the scope pinned when the review opened, and the review's restart choice.</summary>
     private string[] BuildGuardrailArgv()
     {
         var argv = new List<string> { "guardrail", _pendingGuardrailVerb };
@@ -1203,10 +1235,10 @@ public sealed partial class SetupPanelViewModel : PanelViewModelBase, IAcceptsNa
         // These verbs ask "Continue?" without it, and the app has no way to answer.
         argv.Add("--yes");
 
-        if (SelectedGuardrailScope is { Key.Length: > 0 } scope)
+        if (_pendingGuardrailScope.Length > 0)
         {
             argv.Add("--connector");
-            argv.Add(scope.Key);
+            argv.Add(_pendingGuardrailScope);
         }
 
         if (!GuardrailRestartAfter)
@@ -1259,7 +1291,7 @@ public sealed partial class SetupPanelViewModel : PanelViewModelBase, IAcceptsNa
 
         try
         {
-            var invocation = await Services.Cli.RunAsync(argv).ConfigureAwait(true);
+            var invocation = await RunGuardrailCli(argv, null).ConfigureAwait(true);
             IsGuardrailReviewOpen = false;
             ShowGuardrailResult(argv, invocation);
 
