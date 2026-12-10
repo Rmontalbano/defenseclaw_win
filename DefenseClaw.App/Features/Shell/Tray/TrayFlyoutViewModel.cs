@@ -54,15 +54,17 @@ public sealed partial class TrayFlyoutViewModel : ObservableObject, IDisposable
     private readonly TimeProvider _time;
 
     private bool _visible;
-    private bool _trackingPolls;
     private bool _disposed;
 
-    /// <summary>Cancelled when the flyout hides or monitoring is paused; non-null exactly while the live feeds run. See <see cref="SyncLive"/>.</summary>
+    /// <summary>What the flyout is fed now; changed only by <see cref="SyncFeed"/>, from <see cref="_visible"/>, the pause flag and <see cref="_disposed"/>.</summary>
+    private FlyoutFeed _feed;
+
+    /// <summary>Cancelled when the flyout hides or monitoring is paused; non-null exactly while <see cref="_feed"/> is <see cref="FlyoutFeed.Live"/>.</summary>
     private CancellationTokenSource? _live;
     private Task _lastRefresh = Task.CompletedTask;
 
-    private ConnectorHookTotals? _metrics;
-    private string? _metricsFailure;
+    /// <summary>The last good totals and whether the newest read failed; set only by <see cref="RefreshMetricsAsync"/>.</summary>
+    private MetricsRead _metricsRead = MetricsRead.Never;
     private bool _metricsInFlight;
 
     /// <summary>The token of the newest audit read. A read that was cancelled (the flyout hid, monitoring paused) finishes some time later and must not clear the in-flight flag of the one that replaced it.</summary>
@@ -207,7 +209,7 @@ public sealed partial class TrayFlyoutViewModel : ObservableObject, IDisposable
     public SymbolRegular PauseSymbol => IsPaused ? SymbolRegular.Play24 : SymbolRegular.Pause24;
 
     /// <summary>True while <see cref="GatewayMonitor.PollCompleted"/> is subscribed, i.e. while the flyout is showing.</summary>
-    internal bool IsTrackingPolls => _trackingPolls;
+    internal bool IsTrackingPolls => _feed != FlyoutFeed.Hidden;
 
     /// <summary>True while the live feeds (alert counts, audit query) run: the flyout is on screen and monitoring is not paused.</summary>
     internal bool IsLive => _live is not null;
@@ -232,23 +234,15 @@ public sealed partial class TrayFlyoutViewModel : ObservableObject, IDisposable
 
         _visible = visible;
 
+        // Apply moves the feed itself (after the header is drawn, as before); hiding has nothing to draw.
         if (visible)
         {
-            if (!_trackingPolls)
-            {
-                _trackingPolls = true;
-                _services.Monitor.PollCompleted += OnPollCompleted;
-            }
-
             Apply(_services.Monitor.Current);
         }
-        else if (_trackingPolls)
+        else
         {
-            _trackingPolls = false;
-            _services.Monitor.PollCompleted -= OnPollCompleted;
+            SyncFeed();
         }
-
-        SyncLive();
     }
 
     public void Dispose()
@@ -259,9 +253,8 @@ public sealed partial class TrayFlyoutViewModel : ObservableObject, IDisposable
         }
 
         _disposed = true;
-        _trackingPolls = false;
         _visible = false;
-        StopLive();
+        SyncFeed();
         _services.Monitor.StateChanged -= OnStateChanged;
         _services.Monitor.PollCompleted -= OnPollCompleted;
         _services.GatewayLifecycle.OfferChanged -= OnGatewayOfferChanged;
@@ -365,7 +358,7 @@ public sealed partial class TrayFlyoutViewModel : ObservableObject, IDisposable
     {
         Apply(e.Snapshot);
 
-        var catchingUp = _metrics is { Status: ConnectorHookTotalsStatus.Ok, BlocksComplete: false };
+        var catchingUp = _metricsRead.LastGood is { Status: ConnectorHookTotalsStatus.Ok, BlocksComplete: false };
         if (_live is { } live && !_metricsInFlight && _lastMetricsRead.HasElapsed(catchingUp ? MetricsCatchUpInterval : MetricsRefreshInterval, _time))
         {
             _lastRefresh = RefreshMetricsAsync(live.Token);
@@ -423,7 +416,7 @@ public sealed partial class TrayFlyoutViewModel : ObservableObject, IDisposable
         ApplyConnectors(view);
 
         IsPaused = paused;
-        SyncLive();
+        SyncFeed();
         RenderFindingsEmpty();
         RenderUpdated();
     }
@@ -527,17 +520,38 @@ public sealed partial class TrayFlyoutViewModel : ObservableObject, IDisposable
 
     // ------------------------------------------------------------------ the live feeds
 
-    /// <summary>Starts or stops the live feeds so they run exactly while the flyout is visible and monitoring is not paused.</summary>
-    private void SyncLive()
+    /// <summary>
+    /// The one place the feed moves: <see cref="FlyoutFeed.Hidden"/> holds nothing; <see cref="FlyoutFeed.Paused"/> (on screen, monitoring paused)
+    /// holds the poll stream only; <see cref="FlyoutFeed.Live"/> holds the poll stream and the live feeds.
+    /// </summary>
+    private void SyncFeed()
     {
-        var wanted = _visible && !_disposed && !_services.Monitor.IsPaused;
-        if (wanted && _live is null)
+        var wanted = !_visible || _disposed
+            ? FlyoutFeed.Hidden
+            : _services.Monitor.IsPaused ? FlyoutFeed.Paused : FlyoutFeed.Live;
+        var was = _feed;
+        if (wanted == was)
         {
-            StartLive();
+            return;
         }
-        else if (!wanted && _live is not null)
+
+        _feed = wanted;
+        if (was == FlyoutFeed.Hidden)
+        {
+            _services.Monitor.PollCompleted += OnPollCompleted;
+        }
+        else if (wanted == FlyoutFeed.Hidden)
+        {
+            _services.Monitor.PollCompleted -= OnPollCompleted;
+        }
+
+        if (was == FlyoutFeed.Live)
         {
             StopLive();
+        }
+        else if (wanted == FlyoutFeed.Live)
+        {
+            StartLive();
         }
     }
 
@@ -594,15 +608,30 @@ public sealed partial class TrayFlyoutViewModel : ObservableObject, IDisposable
 
         if (!token.IsCancellationRequested)
         {
-            ApplyAlerts(_services.AlertCounts.Current, _services.AlertCounts.HasData, _services.AlertCounts.Unavailable);
-            MarkUpdated();
+            var hasData = _services.AlertCounts.HasData;
+            var unavailable = _services.AlertCounts.Unavailable;
+            ApplyAlerts(_services.AlertCounts.Current, hasData, unavailable);
+            MarkAlertsUpdated(hasData, unavailable);
         }
     }
 
     private void OnAlertCountsChanged(object? sender, AlertCountsChangedEventArgs e)
     {
-        ApplyAlerts(e.Counts, _services.AlertCounts.HasData, e.Unavailable);
-        MarkUpdated();
+        var hasData = _services.AlertCounts.HasData;
+        ApplyAlerts(e.Counts, hasData, e.Unavailable);
+        MarkAlertsUpdated(hasData, e.Unavailable);
+    }
+
+    /// <summary>
+    /// Stamps "Updated" unless the read failed and older counts stay on screen (the row then says "last read"): those are not new. A failure with
+    /// nothing kept is stamped as before; its row says "unavailable".
+    /// </summary>
+    private void MarkAlertsUpdated(bool hasData, string? unavailable)
+    {
+        if (unavailable is null || !hasData)
+        {
+            MarkUpdated();
+        }
     }
 
     /// <summary>The shared connector scope moved: the same totals, a different slice of them. No read.</summary>
@@ -619,6 +648,7 @@ public sealed partial class TrayFlyoutViewModel : ObservableObject, IDisposable
         _metricsToken = token;
         _lastMetricsRead = MonotonicStamp.Now(_time);
 
+        bool succeeded;
         try
         {
             var result = await _metricsReader.ReadAsync(MetricsTimeout, token).ConfigureAwait(true);
@@ -627,8 +657,8 @@ public sealed partial class TrayFlyoutViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            _metrics = result;
-            _metricsFailure = null;
+            _metricsRead = new MetricsRead(result, Failure: null);
+            succeeded = true;
         }
         catch (OperationCanceledException)
         {
@@ -638,7 +668,15 @@ public sealed partial class TrayFlyoutViewModel : ObservableObject, IDisposable
         catch (Exception ex)
 #pragma warning restore CA1031
         {
-            _metricsFailure = ex.Message;
+            // A read abandoned when the flyout hid or monitoring paused can still fail some other way on its way out; it is not the
+            // newer session's answer and must not overwrite it.
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            _metricsRead = _metricsRead with { Failure = ex.Message };
+            succeeded = false;
             Trace.TraceWarning($"tray flyout: the audit counts could not be read: {ex.GetType().Name}: {ex.Message}");
         }
         finally
@@ -650,7 +688,13 @@ public sealed partial class TrayFlyoutViewModel : ObservableObject, IDisposable
         }
 
         RenderMetrics();
-        MarkUpdated();
+
+        // A failed read that leaves older numbers on screen does not stamp them "Updated just now": the stamp stays at the read they came
+        // from, and the rows say "last read". With no numbers to keep, the rows say "unavailable" and the attempt is stamped, as before.
+        if (succeeded || _metricsRead.LastGood is not { Status: ConnectorHookTotalsStatus.Ok })
+        {
+            MarkUpdated();
+        }
     }
 
     private void MarkUpdated()
@@ -670,11 +714,11 @@ public sealed partial class TrayFlyoutViewModel : ObservableObject, IDisposable
         var hooks = Metrics[0];
         var blocks = Metrics[1];
 
-        if (_metrics is { Status: ConnectorHookTotalsStatus.Ok } metrics)
+        if (_metricsRead.LastGood is { Status: ConnectorHookTotalsStatus.Ok } metrics)
         {
             var scope = _services.ConnectorScope.Current;
             var counts = scope is null ? metrics.Fleet : metrics.For(scope);
-            var where = scope is null ? "all time" : $"all time · {scope}";
+            var where = (scope is null ? "all time" : $"all time · {scope}") + (_metricsRead.Failure is null ? string.Empty : " (last read)");
             var calls = (int)Math.Min(counts.Calls, int.MaxValue);
             var blocked = (int)Math.Min(counts.Blocks, int.MaxValue);
 
@@ -692,8 +736,8 @@ public sealed partial class TrayFlyoutViewModel : ObservableObject, IDisposable
         }
         else
         {
-            var noDatabase = _metrics is { Status: ConnectorHookTotalsStatus.NoDatabase };
-            var why = _metricsFailure is not null ? "audit database unavailable" : noDatabase ? "no audit database yet" : "all time";
+            var noDatabase = _metricsRead.LastGood is { Status: ConnectorHookTotalsStatus.NoDatabase };
+            var why = _metricsRead.Failure is not null ? "audit database unavailable" : noDatabase ? "no audit database yet" : "all time";
             var value = noDatabase ? "0" : "—";
             hooks.Value = value;
             hooks.ValueTone = "Neutral";
@@ -796,5 +840,19 @@ public sealed partial class TrayFlyoutViewModel : ObservableObject, IDisposable
         }
 
         UpdatedText = _updatedAt is { } updated ? $"Updated {TrayFlyoutText.Relative(updated, now)}" : _live is null ? string.Empty : "Updating…";
+    }
+
+    /// <summary>What the flyout is fed: nothing (off screen or disposed), the poll stream (on screen, monitoring paused), or everything.</summary>
+    private enum FlyoutFeed
+    {
+        Hidden,
+        Paused,
+        Live,
+    }
+
+    /// <summary>The audit totals as last read: the last good answer (null before one), and why the newest read failed (null when it did not).</summary>
+    private sealed record MetricsRead(ConnectorHookTotals? LastGood, string? Failure)
+    {
+        public static MetricsRead Never { get; } = new(null, null);
     }
 }
