@@ -446,11 +446,7 @@ public sealed partial class AuditPanelViewModel
         _shown = shown with { Total = total };
         _extended = true;
         ResultSummary = Summarize(total, shown.PlatformOnly, shown.Actionable, shown.RangeLabel);
-        IsEmpty = Rows.Count == 0;
-        if (IsEmpty)
-        {
-            SetEmptyText(shown.Actionable);
-        }
+        ShowReadBody(shown.Actionable);
 
         StatusNote = OversizedNote();
         if (fresh.Count > 0)

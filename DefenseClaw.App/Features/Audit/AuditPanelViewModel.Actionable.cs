@@ -143,6 +143,20 @@ public sealed partial class AuditPanelViewModel
                 : $"{count}{(more ? "+" : string.Empty)} matching events loaded · {range}";
     }
 
+    /// <summary>
+    /// The body after a successful read of the live database, whichever path took it (a rebuilt list, a read that found the rows already shown,
+    /// a live merge): the rows, or the empty text for this filter. Every success goes through here, so an error's "Audit database unavailable"
+    /// never outlives the read that recovered from it.
+    /// </summary>
+    private void ShowReadBody(bool actionable)
+    {
+        IsEmpty = Rows.Count == 0;
+        if (IsEmpty)
+        {
+            SetEmptyText(actionable);
+        }
+    }
+
     /// <summary>What the empty list says. A narrowed list that is empty says what it is hiding and where the switch is, never just "no matching events".</summary>
     private void SetEmptyText(bool actionable)
     {

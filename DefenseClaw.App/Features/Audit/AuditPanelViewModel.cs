@@ -634,6 +634,8 @@ public sealed partial class AuditPanelViewModel : PanelViewModelBase, IAcceptsNa
                     ResultSummary = Summarize(total, platformOnly, actionable, SelectedRange.Label);
                 }
 
+                // A read that recovered from a failed one still has to take the failure's empty text down.
+                ShowReadBody(actionable);
                 StatusNote = OversizedNote();
                 RememberLoad(page, append: false, IsRowCapReached);
                 NoteLiveBaseline(baseline, started);
@@ -677,11 +679,7 @@ public sealed partial class AuditPanelViewModel : PanelViewModelBase, IAcceptsNa
 
             ResultSummary = Summarize(total, platformOnly, actionable, SelectedRange.Label);
 
-            IsEmpty = Rows.Count == 0;
-            if (IsEmpty)
-            {
-                SetEmptyText(actionable);
-            }
+            ShowReadBody(actionable);
 
             // The note a successful read leaves: how many of the listed events had a value too large to load (and so cleared a stale error).
             StatusNote = OversizedNote();

@@ -134,6 +134,33 @@ public sealed class AuditPanelSnapshotTests : IDisposable
     }
 
     [Fact]
+    public async Task A_read_that_recovers_to_the_list_already_shown_takes_the_unavailable_text_down()
+    {
+        // An empty window: the list shows the empty text, and the snapshot of that empty page is remembered.
+        var panel = PanelOver(0);
+        await panel.InitializeAsync();
+        Assert.True(panel.IsEmpty);
+        Assert.Equal("No matching events", panel.EmptyTitle);
+
+        // The database cannot be read for a moment.
+        var good = await File.ReadAllBytesAsync(DbPath);
+        SqlitePools.Release(_temp.Path);
+        await File.WriteAllTextAsync(DbPath, "this is not a sqlite database, for a moment");
+        await panel.RefreshCommand.ExecuteAsync(null);
+        Assert.Equal("Audit database unavailable", panel.EmptyTitle);
+        Assert.StartsWith("audit.db could not be read", panel.StatusNote, StringComparison.Ordinal);
+
+        // It is back, with the same (empty) page the list was built from: the error must not stay on screen.
+        SqlitePools.Release(_temp.Path);
+        await File.WriteAllBytesAsync(DbPath, good);
+        await panel.RefreshCommand.ExecuteAsync(null);
+
+        Assert.Equal(string.Empty, panel.StatusNote);
+        Assert.True(panel.IsEmpty);
+        Assert.Equal("No matching events", panel.EmptyTitle);
+    }
+
+    [Fact]
     public async Task A_refresh_after_load_more_starts_over_from_the_newest_page_as_it_always_did()
     {
         var panel = PanelOver(250);
