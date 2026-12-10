@@ -470,13 +470,22 @@ public sealed partial class CliRunner : IDisposable
     /// <see cref="InstallationGate"/> does not call read-only, and every DefenseClaw child gets the installation's identity in its environment
     /// last (<see cref="InstallationContext.ProtectedEnvironment"/>).
     /// </param>
-    public CliRunner(DefenseClawPaths paths, int activityCapacity = 200, string? neutralWorkingDirectory = null, Func<InstallationContext>? installation = null)
+    /// <param name="timeProvider">The clock a run's timeout is measured on; the system's when null. A test supplies one it fires by hand.</param>
+    public CliRunner(
+        DefenseClawPaths paths,
+        int activityCapacity = 200,
+        string? neutralWorkingDirectory = null,
+        Func<InstallationContext>? installation = null,
+        TimeProvider? timeProvider = null)
     {
+        _timeProvider = timeProvider ?? TimeProvider.System;
         _paths = paths ?? throw new ArgumentNullException(nameof(paths));
         ActivityCapacity = activityCapacity > 0 ? activityCapacity : 200;
         _neutralWorkingDirectory = neutralWorkingDirectory ?? CliWorkingDirectory.DefaultPath;
         _installation = installation;
     }
+
+    private readonly TimeProvider _timeProvider;
 
     /// <summary>The installation a run started now would act on, and so whether it may change anything: what the runner gates on, for the writers that do not go through it (the config editor).</summary>
     public InstallationContext Installation => CurrentInstallation;
@@ -1462,15 +1471,12 @@ public sealed partial class CliRunner : IDisposable
         // for runs that are allowed to be ended by it — an exempt run's stop token is its
         // caller's and its timeout, nothing else. The run's own cancel source is linked for every
         // run, but Cancel refuses to fire it for an exempt one.
+        using var clock = timeout is { } limit ? new CancellationTokenSource(limit, _timeProvider) : null;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(
             callerToken,
             run.SurvivesShutdown ? CancellationToken.None : _shutdown.Token,
-            run.CancelToken);
-
-        if (timeout is { } limit)
-        {
-            stop.CancelAfter(limit);
-        }
+            run.CancelToken,
+            clock?.Token ?? CancellationToken.None);
 
         try
         {

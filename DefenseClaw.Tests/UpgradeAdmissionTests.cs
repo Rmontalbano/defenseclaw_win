@@ -164,22 +164,80 @@ public sealed class UpgradeAdmissionTests
         Assert.Contains(installer.OutputLines, l => l.Text == "done");
     }
 
+    /// <summary>A clock whose timers fire only when the test says so: the run's timeout lands exactly where the test puts it.</summary>
+    private sealed class HandFiredClock : TimeProvider
+    {
+        private readonly List<HandTimer> _timers = [];
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new HandTimer(callback, state);
+            lock (_timers)
+            {
+                _timers.Add(timer);
+            }
+
+            return timer;
+        }
+
+        public void FireAll()
+        {
+            HandTimer[] timers;
+            lock (_timers)
+            {
+                timers = [.. _timers];
+            }
+
+            foreach (var timer in timers)
+            {
+                timer.Fire();
+            }
+        }
+
+        private sealed class HandTimer(TimerCallback callback, object? state) : ITimer
+        {
+            private bool _disposed;
+
+            public void Fire()
+            {
+                if (!Volatile.Read(ref _disposed))
+                {
+                    callback(state);
+                }
+            }
+
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+
+            public void Dispose() => Volatile.Write(ref _disposed, true);
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
+    }
+
     [Fact]
     public async Task A_timeout_that_fires_as_the_child_finishes_keeps_the_exit_code()
     {
         using var temp = new TempDirectory();
-        var runner = Runner(temp);
+        var clock = new HandFiredClock();
+        var runner = new CliRunner(
+            new DefenseClawPaths(dataDirectory: temp.Path, binDirectory: Path.Combine(temp.Path, "no-such-bin"), searchPath: Array.Empty<string>()),
+            neutralWorkingDirectory: Path.Combine(temp.Path, "cwd"),
+            installation: () => InstallationContext.Unmanaged(@"C:\data\.defenseclaw"),
+            timeProvider: clock);
         CliInvocation? live = null;
         runner.InvocationStarted += (_, i) => live = i;
 
-        // The start callback holds the run until the child has exited on its own and the 1 ms limit is long past (one Windows timer tick is
-        // ~16 ms; the wait is 200 ms), so the supervisor sees a cancelled token over a process that has already finished.
+        // The start callback holds the run until the child has exited on its own, then fires the run's timeout by hand: the supervisor sees a
+        // cancelled token over a process that has already finished. No real timer is involved, so a loaded machine cannot reorder it.
         var options = CliRunOptions.Default with
         {
-            Timeout = TimeSpan.FromMilliseconds(1),
+            Timeout = TimeSpan.FromMinutes(5),
             OnProcessStarted = () =>
             {
-                var clock = Stopwatch.StartNew();
                 try
                 {
                     using var child = Process.GetProcessById(live!.ProcessId!.Value);
@@ -190,7 +248,7 @@ public sealed class UpgradeAdmissionTests
                     // Already gone.
                 }
 
-                _ = SpinWait.SpinUntil(() => clock.Elapsed >= TimeSpan.FromMilliseconds(200), Bound);
+                clock.FireAll();
             },
         };
 
