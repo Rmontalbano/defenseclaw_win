@@ -1473,9 +1473,12 @@ public abstract partial class GovernPanelViewModelBase : PanelViewModelBase, IGo
             }
             else
             {
+                // A read asked for while the command ran is about to run (RunDeferredReadAsync below; nothing awaits before it): say so.
                 ShowResult(
                     "Command failed",
-                    $"{Summarize(invocation)} The list was not re-read. Select Refresh to see the current state. Full output is in Activity.",
+                    _readAfterCommand
+                        ? $"{Summarize(invocation)} The list is read again. Full output is in Activity."
+                        : $"{Summarize(invocation)} The list was not re-read. Select Refresh to see the current state. Full output is in Activity.",
                     InfoBarSeverity.Error);
             }
         }

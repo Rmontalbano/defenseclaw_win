@@ -45,6 +45,8 @@ public sealed class GovernActivityTests : IDisposable
 
         public bool ListFails { get; set; }
 
+        public int CommandExit { get; set; }
+
         public IEnumerable<string> Lists => Calls.Where(c => c.Contains(" list ", StringComparison.Ordinal));
 
         public IEnumerable<string> Mutations => Calls.Where(c => !c.Contains(" list ", StringComparison.Ordinal));
@@ -74,7 +76,9 @@ public sealed class GovernActivityTests : IDisposable
                 throw ex;
             }
 
-            return Result(0, argv, (CliStream.StandardOutput, "{}"));
+            return CommandExit == 0
+                ? Result(0, argv, (CliStream.StandardOutput, "{}"))
+                : Result(CommandExit, argv, (CliStream.StandardError, "Error: fixture refusal"));
         }
     }
 
@@ -203,6 +207,35 @@ public sealed class GovernActivityTests : IDisposable
         Assert.Equal(2, cli.Lists.Count());
         Assert.Equal(GovernActivity.Idle, vm.Activity);
         Assert.False(vm.IsBusy);
+    }
+
+    [Fact]
+    public async Task A_failed_command_says_the_list_is_read_again_only_when_a_refresh_asked_during_it_runs()
+    {
+        var (vm, cli) = await LoadedPanel();
+        cli.CommandExit = 1;
+
+        // No refresh asked: the list stays as it was and the result says so.
+        Act(vm, vm.Rows.Single(r => r.Name == "docs"), GovernVerbs.Block);
+        await vm.ConfirmYesCommand.ExecuteAsync(null);
+        Assert.Equal("Command failed", vm.ResultTitle);
+        Assert.Contains("The list was not re-read.", vm.ResultMessage, StringComparison.Ordinal);
+        Assert.Single(cli.Lists);
+
+        // A refresh asked while the command runs is remembered and runs after it: the result must not say the list was not re-read.
+        cli.CommandGate = new TaskCompletionSource();
+        Act(vm, vm.Rows.Single(r => r.Name == "wiki"), GovernVerbs.Block);
+        var run = vm.ConfirmYesCommand.ExecuteAsync(null);
+        _ = vm.RefreshCommand.ExecuteAsync(null);
+        Assert.Single(cli.Lists);
+        cli.CommandGate.SetResult();
+        await run;
+
+        Assert.Equal("Command failed", vm.ResultTitle);
+        Assert.DoesNotContain("not re-read", vm.ResultMessage, StringComparison.Ordinal);
+        Assert.Contains("The list is read again.", vm.ResultMessage, StringComparison.Ordinal);
+        Assert.Equal(2, cli.Lists.Count());
+        Assert.Equal(GovernActivity.Idle, vm.Activity);
     }
 
     [Fact]
