@@ -111,6 +111,9 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
     private readonly object _gate = new();
     private GatewayAdminStatus _status = GatewayAdminStatus.Unknown;
     private int _refreshing;
+    private int _refreshAgain;
+    private long _readStamp;
+    private long _publishedStamp;
 
     public GatewayAdminService(GatewayAdminDependencies dependencies)
     {
@@ -133,7 +136,18 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
         }
     }
 
-    public bool IsActive => Status.IsActive;
+    /// <summary>
+    /// The mode is read from the setting now, not from the last status read: a read that started before the operator flipped the switch
+    /// must not send the next start down the other path (CUST-507).
+    /// </summary>
+    public bool IsActive
+    {
+        get
+        {
+            var status = Status;
+            return status.Supported && status.Eligibility == AdminEligibility.Eligible && _d.ModeOn();
+        }
+    }
 
     /// <summary>
     /// Elevated only when the gateway on the API port is our Program Files copy (the image is the per-user copy path, the status check found the
@@ -182,33 +196,44 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
 
     /// <summary>Looks again, now, on a pool thread, and publishes the result.</summary>
     public Task<GatewayAdminStatus> RefreshAsync(CancellationToken cancellationToken = default) =>
-        Task.Run(() =>
+        Task.Run(ReadAndPublish, cancellationToken);
+
+    /// <summary>
+    /// Reads and publishes, stamped with the order the read began in. A read that began before one already published is dropped, so an older
+    /// look never overwrites a newer one; the newer status is returned instead.
+    /// </summary>
+    private GatewayAdminStatus ReadAndPublish()
+    {
+        var stamp = Interlocked.Increment(ref _readStamp);
+        var status = ReadStatus();
+        lock (_gate)
         {
-            var status = ReadStatus();
-            lock (_gate)
+            if (stamp < _publishedStamp)
             {
-                _status = status;
+                return _status;
             }
 
-            Changed?.Invoke(this, EventArgs.Empty);
-            return status;
-        }, cancellationToken);
+            _publishedStamp = stamp;
+            _status = status;
+        }
 
-    /// <summary>A refresh that may overlap an earlier one is dropped. Does nothing at all on a runtime without the feature, so 0.8.10 never reads Program Files.</summary>
+        Changed?.Invoke(this, EventArgs.Empty);
+        return status;
+    }
+
+    /// <summary>
+    /// One refresh at a time. A request made while one runs is remembered and runs again when it ends, so a toggle saved during a read is never
+    /// lost. Does nothing at all on a runtime without the feature, so 0.8.10 never reads Program Files.
+    /// </summary>
     public void RequestRefresh()
     {
         if (!_d.Supported().IsAvailable)
         {
-            var unsupported = ReadStatus();
-            lock (_gate)
-            {
-                _status = unsupported;
-            }
-
-            Changed?.Invoke(this, EventArgs.Empty);
+            _ = ReadAndPublish();
             return;
         }
 
+        _ = Interlocked.Exchange(ref _refreshAgain, 1);
         if (Interlocked.CompareExchange(ref _refreshing, 1, 0) != 0)
         {
             return;
@@ -218,17 +243,29 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
         {
             try
             {
-                _ = await RefreshAsync().ConfigureAwait(false);
-            }
+                while (Interlocked.Exchange(ref _refreshAgain, 0) == 1)
+                {
+                    try
+                    {
+                        _ = await RefreshAsync().ConfigureAwait(false);
+                    }
 #pragma warning disable CA1031 // A failed look must not take the process down; it stays the previous status.
-            catch (Exception ex) when (ex is not OutOfMemoryException)
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
 #pragma warning restore CA1031
-            {
-                Trace.TraceWarning("Gateway administrator status could not be read: " + ex.Message);
+                    {
+                        Trace.TraceWarning("Gateway administrator status could not be read: " + ex.Message);
+                    }
+                }
             }
             finally
             {
                 _ = Interlocked.Exchange(ref _refreshing, 0);
+            }
+
+            // A request that landed after the last loop check but before the flag was cleared found the refresh busy: run it now.
+            if (Volatile.Read(ref _refreshAgain) == 1)
+            {
+                RequestRefresh();
             }
         });
     }
