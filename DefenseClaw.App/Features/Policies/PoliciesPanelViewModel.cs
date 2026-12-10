@@ -645,7 +645,7 @@ public sealed partial class PoliciesPanelViewModel : PanelViewModelBase
         NotifyTrust();
         if (value is not null)
         {
-            _ = LoadDetailAsync(value);
+            LastDetailLoad = LoadDetailAsync(value);
         }
         else
         {
@@ -653,6 +653,9 @@ public sealed partial class PoliciesPanelViewModel : PanelViewModelBase
             IsDetailLoading = false;
         }
     }
+
+    /// <summary>Test seam: the detail read the last selection started (a completed task when none has); a test awaits a superseded one.</summary>
+    internal Task LastDetailLoad { get; private set; } = Task.CompletedTask;
 
     /// <summary>Reads <c>policy show NAME</c> for the selected row and shows it; a newer selection supersedes an older read.</summary>
     private async Task LoadDetailAsync(PolicyRow row)

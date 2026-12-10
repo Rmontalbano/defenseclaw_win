@@ -147,6 +147,7 @@ public sealed class PoliciesPanelTests : IDisposable
         };
 
         vm.SelectedRow = Row(vm, "strict");
+        var superseded = vm.LastDetailLoad;
         Assert.True(vm.IsDetailLoading);
 
         // CUST-507: the unsafe row supersedes the running read; that read's end no longer touches the spinner, so this selection must.
@@ -154,10 +155,13 @@ public sealed class PoliciesPanelTests : IDisposable
         Assert.False(vm.IsDetailLoading);
         Assert.Contains("cannot take safely", vm.DetailError, StringComparison.Ordinal);
 
+        // The superseded read ends (awaited, not yielded to): it must change neither the spinner nor the detail the unsafe row shows.
         gate.SetResult();
-        await Task.Yield();
+        await superseded.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.False(vm.IsDetailLoading);
         Assert.Null(vm.Detail);
+        Assert.Equal(string.Empty, vm.DetailRawText);
+        Assert.Contains("cannot take safely", vm.DetailError, StringComparison.Ordinal);
     }
 
     [Fact]
