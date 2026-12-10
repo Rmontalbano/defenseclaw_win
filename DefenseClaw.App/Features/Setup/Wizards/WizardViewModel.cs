@@ -478,7 +478,8 @@ public sealed partial class WizardViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public void Back()
     {
-        if (PageIndex > 0)
+        // The window disables Back during a run; a caller that does not ask the button is refused here too, so a run's result is never reset under it.
+        if (PageIndex > 0 && !IsRunning)
         {
             // The badge, message and console describe a run of answers the operator is about to
             // change. Left in place they would also keep Execute disabled after a success.
@@ -771,6 +772,13 @@ public sealed partial class WizardViewModel : ObservableObject, IDisposable
             // Defence in depth: nothing in this wizard puts a secret in argv, and the runner refuses
             // one anyway (for example the gateway token). If this ever fires, the wizard is the bug.
             Fail(ex.Message);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Anything else the run threw: the result says the run failed, never "Running…" over a finished run.
+            ExitBadgeText = "failed";
+            ExitBadgeKey = "Bad";
+            ResultMessage = "The run failed: " + ex.Message;
         }
         finally
         {
