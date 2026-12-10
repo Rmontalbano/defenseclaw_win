@@ -1294,9 +1294,14 @@ public abstract partial class GovernPanelViewModelBase : PanelViewModelBase, IGo
         {
             ShowResult("Command failed", $"The defenseclaw CLI could not be found. {ex.Message}", InfoBarSeverity.Error);
         }
-        catch (ArgumentExpansionException ex)
+        catch (Exception ex) when (ex is SecretInArgumentException or ArgumentExpansionException)
         {
             ShowResult("Command refused", ex.Message, InfoBarSeverity.Error);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // A read-only detail changed nothing; the read queued while it ran still runs below.
+            ShowResult("Command failed", ex.Message, InfoBarSeverity.Error);
         }
         finally
         {

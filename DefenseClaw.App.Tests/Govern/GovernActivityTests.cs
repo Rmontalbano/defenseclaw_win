@@ -194,6 +194,28 @@ public sealed class GovernActivityTests : IDisposable
     }
 
     [Fact]
+    public async Task A_detail_read_that_throws_something_unexpected_still_runs_the_read_asked_for_during_it()
+    {
+        var (vm, cli) = await LoadedPanel(skills: true);
+        cli.CommandGate = new TaskCompletionSource();
+        cli.CommandThrows = new InvalidOperationException("fixture fault");
+        Act(vm, vm.Rows.Single(r => r.Name == "pdf-tools"), GovernVerbs.Info);
+        Assert.Equal(GovernActivity.Inspecting, vm.Activity);
+
+        // A Refresh asked for while the detail read runs is remembered.
+        _ = vm.RefreshCommand.ExecuteAsync(null);
+        Assert.Single(cli.Lists);
+
+        cli.CommandGate.SetResult();
+
+        Assert.Equal("Command failed", vm.ResultTitle);
+        Assert.Contains("fixture fault", vm.ResultMessage, StringComparison.Ordinal);
+        Assert.Equal(2, cli.Lists.Count());
+        Assert.Equal(GovernActivity.Idle, vm.Activity);
+        Assert.False(vm.IsBusy);
+    }
+
+    [Fact]
     public async Task A_command_that_throws_something_unexpected_is_shown_as_failed_and_the_list_is_read_again()
     {
         var (vm, cli) = await LoadedPanel();
