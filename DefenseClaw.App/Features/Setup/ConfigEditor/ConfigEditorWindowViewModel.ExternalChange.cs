@@ -41,6 +41,9 @@ public sealed partial class ConfigEditorWindowViewModel
     /// <summary>1.0.11 applies <c>routing.enabled</c> on reload with an in-gateway classifier (<see cref="RuntimeCapability.RoutingInGatewayClassifier"/>).</summary>
     internal bool RoutingEnabledInGateway => _services.Runtime.Capabilities.Has(RuntimeCapability.RoutingInGatewayClassifier);
 
+    /// <summary>1.0.12 restarts for <c>fleet.auto_register</c> and <c>fleet.verdict_cache_size</c> (<see cref="RuntimeCapability.FleetRegistrationRestart"/>).</summary>
+    internal bool FleetRegistrationRestart => _services.Runtime.Capabilities.Has(RuntimeCapability.FleetRegistrationRestart);
+
     private bool HasConfig104Keys => _services.Runtime.Capabilities.Has(RuntimeCapability.Config104Keys);
 
     // ------------------------------------------------------------------ hot reload
@@ -51,7 +54,7 @@ public sealed partial class ConfigEditorWindowViewModel
     /// </summary>
     private void ApplyHotReloadOutcome(string before, string after)
     {
-        if (!GatewayHotReloads || !ConfigReloadRules.Classify(before, after, RoutingHotReloads, RoutingEnabledInGateway).HotOnly)
+        if (!GatewayHotReloads || !ConfigReloadRules.Classify(before, after, RoutingHotReloads, RoutingEnabledInGateway, FleetRegistrationRestart).HotOnly)
         {
             return;
         }

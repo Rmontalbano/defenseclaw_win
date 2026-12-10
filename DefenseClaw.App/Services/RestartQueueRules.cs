@@ -151,7 +151,8 @@ internal static class RestartQueueRules
     /// </param>
     /// <param name="routingHotReloads">The runtime has <see cref="DefenseClaw.Core.Runtime.RuntimeCapability.RoutingHotReload"/> (1.0.10): only nine routing keys restart (<see cref="DefenseClaw.Core.Config.ConfigReloadRules.RoutingRestartKeys"/>). False keeps all of <c>routing</c> a restart.</param>
     /// <param name="routingEnabledInGateway">The runtime has <see cref="DefenseClaw.Core.Runtime.RuntimeCapability.RoutingInGatewayClassifier"/> (1.0.11): <c>routing.enabled</c> is hot with an in-gateway classifier (<see cref="DefenseClaw.Core.Config.ConfigReloadRules.Classify(string, string, bool, bool)"/>).</param>
-    public static string? ConfigSaveReason(string before, string after, string what = ConfigSavedText, bool gatewayHotReloads = false, bool routingHotReloads = false, bool routingEnabledInGateway = false)
+    /// <param name="fleetRegistrationRestart">The runtime has <see cref="DefenseClaw.Core.Runtime.RuntimeCapability.FleetRegistrationRestart"/> (1.0.12): <c>fleet.auto_register</c> and <c>fleet.verdict_cache_size</c> restart (<see cref="DefenseClaw.Core.Config.ConfigReloadRules.FleetRegistrationRestartKeys"/>).</param>
+    public static string? ConfigSaveReason(string before, string after, string what = ConfigSavedText, bool gatewayHotReloads = false, bool routingHotReloads = false, bool routingEnabledInGateway = false, bool fleetRegistrationRestart = false)
     {
         ArgumentNullException.ThrowIfNull(before);
         ArgumentNullException.ThrowIfNull(after);
@@ -165,7 +166,7 @@ internal static class RestartQueueRules
 
         if (gatewayHotReloads)
         {
-            var verdict = DefenseClaw.Core.Config.ConfigReloadRules.Classify(before, after, routingHotReloads, routingEnabledInGateway);
+            var verdict = DefenseClaw.Core.Config.ConfigReloadRules.Classify(before, after, routingHotReloads, routingEnabledInGateway, fleetRegistrationRestart);
             if (verdict.Parsed)
             {
                 if (verdict.RestartPaths.Count == 0)

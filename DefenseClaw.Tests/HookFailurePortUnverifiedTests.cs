@@ -105,7 +105,7 @@ public sealed class HookFailurePortUnverifiedTests
 
     [Theory]
     [InlineData("TRIAGE-EVALUATION-FAULT", "Internal check error, so the text was treated as critical")]
-    [InlineData("ACTION-ARTIFACT-UNREAD", "Script the command runs not read in time for the policy check")]
+    [InlineData("ACTION-ARTIFACT-UNREAD", "Script the command runs was not read in time or was too long to check fully")]
     [InlineData("TOOLRESULT-TASK-DIRECTIVE", "Tool output turns a TODO or FIXME into an instruction for the agent")]
     public void Each_1_0_11_rule_id_has_its_sentence_in_any_case(string id, string sentence)
     {

@@ -145,7 +145,7 @@ public sealed class OpenCodeAttentionTests : IDisposable
         await vm.RefreshOpenCodeAsync(CancellationToken.None);
 
         var row = Assert.Single(vm.Attention, r => r.Title == OverviewPanelViewModel.OpenCodeV1NotGuardedTitle);
-        Assert.Equal("npm uninstall -g opencode-ai && npm install -g @opencode/cli@2", row.Command);
+        Assert.Equal("npm uninstall -g opencode-ai && npm install -g @opencode/cli@2.2", row.Command);
         Assert.Equal(OpenCodeInstallEvidence.InstallV2Command, row.Command);
         Assert.Contains("opencode service restart", row.Detail, StringComparison.Ordinal);
         Assert.Contains("OpenCode 1.18.34", row.Detail, StringComparison.Ordinal);

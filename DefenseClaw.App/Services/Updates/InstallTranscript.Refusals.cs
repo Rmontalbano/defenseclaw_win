@@ -17,9 +17,15 @@ namespace DefenseClaw.App.Services.Updates;
 /// </summary>
 public static partial class InstallTranscript
 {
-    /// <summary>The step of the upgrade refusal, word for word (cli/defenseclaw/migrations.py:3339-3340 at tag 1.0.6).</summary>
-    internal const string OpenCodeV1NextStep =
-        "Install OpenCode V2 (" + OpenCodeInstallEvidence.InstallV2Command + "), then upgrade again. To upgrade without OpenCode instead, run 'defenseclaw setup remove opencode' first.";
+    /// <summary>
+    /// The step of the upgrade refusal (cli/defenseclaw/migrations.py:3339-3340 at tag 1.0.6), with the OpenCode 2.2 pin of 1.0.12
+    /// (<see cref="OpenCodeInstallEvidence.InstallV2Command"/>). 1.0.6 to 1.0.11 print <c>@opencode/cli@2</c> there; both are recognised, and this one is shown,
+    /// because every one of those releases guards OpenCode 2.0 up to 2.3 only.
+    /// </summary>
+    internal const string OpenCodeV1NextStep = V1StepStart + OpenCodeInstallEvidence.InstallV2Command + V1StepEnd;
+
+    private const string V1StepStart = "Install OpenCode V2 (";
+    private const string V1StepEnd = "), then upgrade again. To upgrade without OpenCode instead, run 'defenseclaw setup remove opencode' first.";
 
     /// <summary>The step of the rollback refusal, word for word (migrations.py:3429-3441).</summary>
     internal const string OpenCodeV2NextStep =
@@ -76,7 +82,8 @@ public static partial class InstallTranscript
         RefusalTimeout);
 
     private static readonly Regex OpenCodeV1Line = new(
-        Flex("OpenCode ") + "(?<raw>.{0,120}?)" + Flex(" at ") + "(?<exe>.{1,1024}?)" + Flex(" is OpenCode V1, and DefenseClaw ") + @"(?<to>\d[\d.]{0,20}?)" + Flex(V1Middle + " " + OpenCodeV1NextStep),
+        Flex("OpenCode ") + "(?<raw>.{0,120}?)" + Flex(" at ") + "(?<exe>.{1,1024}?)" + Flex(" is OpenCode V1, and DefenseClaw ") + @"(?<to>\d[\d.]{0,20}?)" + Flex(V1Middle + " " + V1StepStart) +
+        "(?:" + Flex(OpenCodeInstallEvidence.InstallV2Command) + "|" + Flex(OpenCodeInstallEvidence.InstallV2CommandBefore1012) + ")" + Flex(V1StepEnd),
         RegexOptions.CultureInvariant,
         RefusalTimeout);
 

@@ -327,6 +327,12 @@ public enum RuntimeCapability
     /// The config keys of 1.0.11: <c>ai_discovery.include_skill_content_hashes</c>, <c>ai_discovery.include_skill_manifests</c> and <c>guardrail.include_hook_event_content</c>. Judged from the runtime's version (1.0.11 or later).
     /// </summary>
     Config1011Keys,
+
+    /// <summary>
+    /// <c>fleet.auto_register</c> and <c>fleet.verdict_cache_size</c> take effect only after a gateway restart (1.0.12): the gateway sets them up at start and holds them back on reload
+    /// (internal/config/configwrite/configwrite.go:658-664 and internal/gateway/config_manager.go:2450-2453@1.0.12). 1.0.11 listed them as hot. Judged from the runtime's version (1.0.12 or later).
+    /// </summary>
+    FleetRegistrationRestart,
 }
 
 /// <summary>Names, the verified commit and the one sentence a hidden feature carries.</summary>
@@ -405,6 +411,7 @@ public static class RuntimeCapabilityCatalog
         RuntimeCapability.RoutingInGatewayClassifier => "Routing on Windows with a classifier in the gateway (1.0.11)",
         RuntimeCapability.DiscoveryInventoryRecords => "Inventory records after each AI Discovery scan (1.0.11)",
         RuntimeCapability.Config1011Keys => "Config keys of 1.0.11",
+        RuntimeCapability.FleetRegistrationRestart => "Fleet registration and verdict cache settings need a restart (1.0.12)",
         _ => capability.ToString(),
     };
 
@@ -476,6 +483,7 @@ public static class RuntimeCapabilityCatalog
         RuntimeCapability.RoutingInGatewayClassifier => "1.0.11 or later: on Windows 'setup routing' refuses only the vllm_sr classifier and names 'routing setup --classifier rules'",
         RuntimeCapability.DiscoveryInventoryRecords => "1.0.11 or later: each AI Discovery scan writes inventory records to the audit trail (connector, MCP, skill, plugin and agent inventory)",
         RuntimeCapability.Config1011Keys => "1.0.11 or later: the schema has ai_discovery.include_skill_content_hashes, ai_discovery.include_skill_manifests and guardrail.include_hook_event_content",
+        RuntimeCapability.FleetRegistrationRestart => "1.0.12 or later: a change to fleet.auto_register or fleet.verdict_cache_size takes effect after a gateway restart",
         _ => string.Empty,
     };
 }

@@ -123,6 +123,23 @@ public static class ConfigKeyFloors
         new("substrate.secret_templates", Since(11)),
         new("substrate.self_service_secrets", Since(11)),
         new("guardrail.profiles.*.sandbox.git_push", Since(11)),
+
+        // cli/defenseclaw/upgrade_shim.py@1.0.12:98-101,109,124,127,185-189 (NEWER_CONFIG_KEYS): the 10 keys it adds since 1.0.11, in its order. The 1.0.11
+        // budget warning key was missing from the 1.0.11 shim; the 1.0.10 schema does not declare it.
+        new("openshell.image.pull_policy", Since(12)),
+        new("openshell.image.registry_prefix", Since(12)),
+        new("openshell.image.sandbox_runtime", Since(12)),
+        new("openshell.image.supervisor", Since(12)),
+        new("connectors.hermes", Since(12)),
+        new("observability.pricing.models[].long_context", Since(12)),
+        new("routing.admin.budgets[].warn_at_percent", Since(11)),
+        new("sandbox", Since(12)),
+        new("enterprise.sandbox", Since(12)),
+        new("enterprise.kernel", Since(12)),
+
+        // upgrade_shim.py@1.0.12:240-243 (NEWER_CONFIG_REFUSAL_KEYS): 1.0.11 keys a downgrade refuses outright instead of setting aside.
+        new("routing.admin.rules[].match.substrate", Since(11)),
+        new("substrate.secrets[].inject.allow_echo", Since(11)),
     ];
 
     /// <summary>

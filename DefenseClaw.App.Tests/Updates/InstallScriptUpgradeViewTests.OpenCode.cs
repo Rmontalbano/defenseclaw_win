@@ -87,7 +87,7 @@ public sealed partial class InstallScriptUpgradeViewTests
             Assert.StartsWith(@"The installer said: OpenCode 1.18.34 at ~\AppData\Roaming\npm\opencode.cmd is OpenCode V1", rig.Vm.ExitMessage, StringComparison.Ordinal);
             Assert.EndsWith("The upgrade was refused before it changed anything (exit 1). Nothing was changed.", rig.Vm.ExitMessage, StringComparison.Ordinal);
             Assert.Equal(
-                "Nothing was changed. The installer's next step: Install OpenCode V2 (npm uninstall -g opencode-ai && npm install -g @opencode/cli@2), then upgrade again. " +
+                "Nothing was changed. The installer's next step: Install OpenCode V2 (npm uninstall -g opencode-ai && npm install -g @opencode/cli@2.2), then upgrade again. " +
                 "To upgrade without OpenCode instead, run 'defenseclaw setup remove opencode' first.",
                 rig.Vm.ExitHint);
             Assert.False(rig.Vm.CanRollback);

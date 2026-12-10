@@ -49,11 +49,11 @@ public class ConfigKeyFloorPatternTests
             concrete.StartsWith(r + "[", StringComparison.Ordinal));
 
     [Fact]
-    public void The_table_keeps_this_apps_six_rows_first_then_the_runtimes_86()
+    public void The_table_keeps_this_apps_six_rows_first_then_the_runtimes_98()
     {
         var floors = ConfigKeyFloors.Floors;
 
-        Assert.Equal(92, floors.Count);
+        Assert.Equal(104, floors.Count);
         Assert.Equal(
             ["decision_model", "decision_model.hook_connectors", "observability.local.max_store_mb", "guardrail.judge.max_parallel", "guardrail.protected_files", "guardrail.judge.extra_body"],
             floors.Take(6).Select(static f => f.Key));
@@ -61,7 +61,9 @@ public class ConfigKeyFloorPatternTests
         Assert.Equal(new Version(1, 0, 3), floors[6].FirstRelease);
         Assert.Equal("guardrail.profile_assignments[].match.substrate", floors[66].Key);
         Assert.Equal("openshell.vault", floors[67].Key);
-        Assert.Equal("guardrail.profiles.*.sandbox.git_push", floors[^1].Key);
+        Assert.Equal("guardrail.profiles.*.sandbox.git_push", floors[91].Key);
+        Assert.Equal("openshell.image.pull_policy", floors[92].Key);
+        Assert.Equal("substrate.secrets[].inject.allow_echo", floors[^1].Key);
         Assert.Equal(floors.Count, floors.Select(static f => f.Key).Distinct(StringComparer.Ordinal).Count());
     }
 
@@ -231,6 +233,31 @@ public class ConfigKeyFloorPatternTests
 
         Assert.True(refused.Count <= 64);
         Assert.Contains("routing.context", refused);
+    }
+
+    [Fact]
+    public void A_1_0_12_config_rolled_back_to_1_0_11_names_the_1_0_12_keys_and_to_1_0_10_the_budget_warning_too()
+    {
+        const string yaml = """
+            connectors:
+              hermes:
+                profiles:
+                  work: {mode: observe}
+            observability:
+              pricing:
+                models:
+                  - model: m1
+                    long_context: {above_input_tokens: 1000}
+            routing:
+              admin:
+                budgets:
+                  - id: b1
+                    warn_at_percent: 80
+            """;
+
+        Assert.Equal(["connectors.hermes", "observability.pricing.models[0].long_context"], Refused(yaml, "1.0.11"));
+        Assert.Equal(["connectors.hermes", "observability.pricing.models[0].long_context", "routing.admin.budgets[0].warn_at_percent"], Refused(yaml, "1.0.10"));
+        Assert.Empty(Refused(yaml, "1.0.12"));
     }
 
     [Fact]

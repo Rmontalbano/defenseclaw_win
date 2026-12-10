@@ -32,8 +32,15 @@ public static class OpenCodeInstallEvidence
     /// <summary>The first release that guards OpenCode V2 (<c>_OPENCODE_V2_SINCE</c>).</summary>
     public static readonly Version FirstV2Release = new(1, 0, 6);
 
-    /// <summary>What 1.0.6 tells the operator to run to move to OpenCode V2 (<c>_OPENCODE_V2_INSTALL</c>).</summary>
-    public const string InstallV2Command = "npm uninstall -g opencode-ai && npm install -g @opencode/cli@2";
+    /// <summary>
+    /// What the runtime tells the operator to run to move to OpenCode V2 (<c>_OPENCODE_V2_INSTALL</c>, cli/defenseclaw/migrations.py:3229@1.0.12). 1.0.6 to 1.0.11
+    /// said <c>@opencode/cli@2</c>, which can install a 2.3 or later; every release from 1.0.6 to 1.0.12 guards only 2.0 up to 2.3
+    /// (<c>hook_contracts.json</c>, <c>min_inclusive</c> 2.0.0, <c>max_exclusive</c> 2.3.0), so the 2.2 pin is right for all of them.
+    /// </summary>
+    public const string InstallV2Command = "npm uninstall -g opencode-ai && npm install -g @opencode/cli@2.2";
+
+    /// <summary>The same advice as 1.0.6 to 1.0.11 print it (migrations.py:3219@1.0.11), so their installer's refusal is still recognised.</summary>
+    public const string InstallV2CommandBefore1012 = "npm uninstall -g opencode-ai && npm install -g @opencode/cli@2";
 
     /// <summary>What 1.0.6 tells the operator to run to put OpenCode V1 back before a rollback (migrations.py:3430).</summary>
     public const string PutV1BackCommand = "npm uninstall -g @opencode/cli && npm install -g opencode-ai@1.18";

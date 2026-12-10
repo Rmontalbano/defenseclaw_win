@@ -77,15 +77,28 @@ public static class ConfigReloadRules
         "routing.classifier", "routing.models", "routing.signals", "routing.decisions",
     ];
 
+    /// <summary>
+    /// The two fleet keys 1.0.12 moved into the restart set (<c>configwrite.restartKeys</c>, internal/config/configwrite/configwrite.go:658-664@1.0.12, and
+    /// <c>config_writer.RESTART_KEYS</c>, cli/defenseclaw/config_writer.py:153-154@1.0.12): the gateway sets them up at start and holds them back on reload
+    /// (internal/gateway/config_manager.go:2450-2453@1.0.12). 1.0.11 listed them as hot (configwrite.go:651-653@1.0.11), so they restart only on a runtime with
+    /// <see cref="DefenseClaw.Core.Runtime.RuntimeCapability.FleetRegistrationRestart"/>.
+    /// </summary>
+    public static IReadOnlyList<string> FleetRegistrationRestartKeys { get; } = ["fleet.auto_register", "fleet.verdict_cache_size"];
+
     /// <summary>True when the running gateway applies a change to <paramref name="segments"/> only after a restart (a 1.0.9 or older runtime: all of <c>routing</c> restarts).</summary>
     public static bool NeedsRestart(IReadOnlyList<string> segments) => NeedsRestart(segments, routingHotReload: false);
+
+    /// <summary>As <see cref="NeedsRestart(IReadOnlyList{string}, bool, bool)"/> on a runtime before 1.0.12 (the fleet registration keys are hot).</summary>
+    public static bool NeedsRestart(IReadOnlyList<string> segments, bool routingHotReload) => NeedsRestart(segments, routingHotReload, fleetRegistrationRestart: false);
 
     /// <summary>
     /// True when the running gateway applies a change to <paramref name="segments"/> only after a restart.
     /// <paramref name="routingHotReload"/>: the runtime has <see cref="DefenseClaw.Core.Runtime.RuntimeCapability.RoutingHotReload"/> (1.0.10), so only
     /// <see cref="RoutingRestartKeys"/> restart and the rest of <c>routing</c> is hot.
+    /// <paramref name="fleetRegistrationRestart"/>: the runtime has <see cref="DefenseClaw.Core.Runtime.RuntimeCapability.FleetRegistrationRestart"/> (1.0.12), so
+    /// <see cref="FleetRegistrationRestartKeys"/> restart too.
     /// </summary>
-    public static bool NeedsRestart(IReadOnlyList<string> segments, bool routingHotReload)
+    public static bool NeedsRestart(IReadOnlyList<string> segments, bool routingHotReload, bool fleetRegistrationRestart)
     {
         ArgumentNullException.ThrowIfNull(segments);
 
@@ -99,6 +112,11 @@ public static class ConfigReloadRules
             (segments[1] == "watcher" || (segments[1] == "config_reload" && segments.Count >= 3 && segments[2] != "mode")))
         {
             return false;
+        }
+
+        if (fleetRegistrationRestart && FleetRegistrationRestartKeys.Any(key => Matches(segments, key.Split('.'))))
+        {
+            return true;
         }
 
         foreach (var key in RestartKeys)
@@ -176,7 +194,16 @@ public static class ConfigReloadRules
     /// 1.0.10 is left as it was: its CLI still says to restart and its gateway does not refresh the <c>/health</c> routing block on reload (the refresh in
     /// <c>sidecar.go:867-896</c> is new at 1.0.11), so the restart prompt, at worst needless, stays there.
     /// </param>
-    public static ConfigReloadVerdict Classify(string before, string after, bool routingHotReload, bool routingEnabledInGateway)
+    public static ConfigReloadVerdict Classify(string before, string after, bool routingHotReload, bool routingEnabledInGateway) =>
+        Classify(before, after, routingHotReload, routingEnabledInGateway, fleetRegistrationRestart: false);
+
+    /// <inheritdoc cref="Classify(string, string, bool, bool)"/>
+    /// <param name="before">What config.yaml held.</param>
+    /// <param name="after">What it holds now.</param>
+    /// <param name="routingHotReload">The runtime has <see cref="DefenseClaw.Core.Runtime.RuntimeCapability.RoutingHotReload"/>.</param>
+    /// <param name="routingEnabledInGateway">The runtime has <see cref="DefenseClaw.Core.Runtime.RuntimeCapability.RoutingInGatewayClassifier"/>.</param>
+    /// <param name="fleetRegistrationRestart">The runtime has <see cref="DefenseClaw.Core.Runtime.RuntimeCapability.FleetRegistrationRestart"/> (1.0.12): <see cref="FleetRegistrationRestartKeys"/> restart.</param>
+    public static ConfigReloadVerdict Classify(string before, string after, bool routingHotReload, bool routingEnabledInGateway, bool fleetRegistrationRestart)
     {
         ArgumentNullException.ThrowIfNull(before);
         ArgumentNullException.ThrowIfNull(after);
@@ -209,7 +236,7 @@ public static class ConfigReloadRules
         var reloadRestarts = ModeIsRestart(oldKeys) || ModeIsRestart(newKeys);
         var enabledHot = !reloadRestarts && routingHotReload && routingEnabledInGateway && InGatewayClassifier(oldKeys) && InGatewayClassifier(newKeys);
         var restart = changed
-            .Where(path => reloadRestarts || NeedsRestart(path.Split(ConfigYamlFlatten.Separator), routingHotReload))
+            .Where(path => reloadRestarts || NeedsRestart(path.Split(ConfigYamlFlatten.Separator), routingHotReload, fleetRegistrationRestart))
             .Where(path => !enabledHot || !string.Equals(path, RoutingEnabledKey, StringComparison.Ordinal))
             .ToList();
         return new ConfigReloadVerdict(true, changed, restart);

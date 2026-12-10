@@ -21,7 +21,7 @@ public sealed class OpenCodeRefusalTests : IDisposable
         "Install OpenCode V2 (npm uninstall -g opencode-ai && npm install -g @opencode/cli@2), then upgrade again. To upgrade without OpenCode instead, run 'defenseclaw setup remove opencode' first.";
 
     private const string V1NextStep =
-        "Install OpenCode V2 (npm uninstall -g opencode-ai && npm install -g @opencode/cli@2), then upgrade again. To upgrade without OpenCode instead, run 'defenseclaw setup remove opencode' first.";
+        "Install OpenCode V2 (npm uninstall -g opencode-ai && npm install -g @opencode/cli@2.2), then upgrade again. To upgrade without OpenCode instead, run 'defenseclaw setup remove opencode' first.";
 
     private const string V2Sentence =
         "DefenseClaw 1.0.5 guards OpenCode V1 only and the OpenCode here is V2 (opencode v2.2.3): its gateway would not start, and OpenCode would run unguarded; nothing was changed. " +
@@ -141,6 +141,35 @@ public sealed class OpenCodeRefusalTests : IDisposable
         var facts = InstallTranscript.Parse(Transcript("\r\n", "-Version 1.0.6", Upgrade("  " + V1Sentence)));
 
         Assert.Equal(InstallerRefusalKind.OpenCodeV1Upgrade, facts.Refusal!.Kind);
+    }
+
+    [Theory]
+    [InlineData(80)]
+    [InlineData(97)]
+    [InlineData(0)]
+    public void A_1_0_12_refusal_with_the_2_2_pin_is_read_like_the_older_one(int width)
+    {
+        const string Eol = "\r\n";
+        var sentence = "  X " + V1Sentence.Replace("@opencode/cli@2)", "@opencode/cli@2.2)", StringComparison.Ordinal).Replace("DefenseClaw 1.0.6", "DefenseClaw 1.0.12", StringComparison.Ordinal);
+        Assert.Contains("@opencode/cli@2.2)", sentence, StringComparison.Ordinal);
+
+        var facts = InstallTranscript.Parse(Transcript(Eol, "-Version 1.0.12", Upgrade(width == 0 ? new[] { sentence } : HardWrapped(sentence, width))));
+
+        var refusal = facts.Refusal!;
+        Assert.Equal(InstallerRefusalKind.OpenCodeV1Upgrade, refusal.Kind);
+        Assert.Equal(V1NextStep, refusal.NextStep);
+        Assert.Contains("DefenseClaw 1.0.12 guards OpenCode V2 only", refusal.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_refusal_with_another_pin_is_not_read_as_the_opencode_one()
+    {
+        const string Eol = "\n";
+        var sentence = "  X " + V1Sentence.Replace("@opencode/cli@2)", "@opencode/cli@3)", StringComparison.Ordinal);
+
+        var facts = InstallTranscript.Parse(Transcript(Eol, "-Version 1.0.6", Upgrade(sentence)));
+
+        Assert.NotEqual(InstallerRefusalKind.OpenCodeV1Upgrade, facts.Refusal?.Kind);
     }
 
     [Theory]
@@ -540,7 +569,7 @@ public sealed class OpenCodeRefusalTests : IDisposable
         Assert.False(report.HasBlock);
         Assert.Contains("1.18.34", row.Reason, StringComparison.Ordinal);
         Assert.Contains("DefenseClaw 1.0.6 guards OpenCode V2 only", row.Reason, StringComparison.Ordinal);
-        Assert.Contains("npm uninstall -g opencode-ai && npm install -g @opencode/cli@2", row.Reason, StringComparison.Ordinal);
+        Assert.Contains("npm uninstall -g opencode-ai && npm install -g @opencode/cli@2.2", row.Reason, StringComparison.Ordinal);
         Assert.Contains("defenseclaw setup remove opencode", row.Reason, StringComparison.Ordinal);
         Assert.Null(row.ActionId);
     }

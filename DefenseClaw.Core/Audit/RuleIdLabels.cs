@@ -31,11 +31,26 @@ public static class RuleIdLabels
         // internal/gateway/guardrail_triage_fault.go@1.0.11:28 (CRITICAL: triage panicked, so the verdict is CRITICAL).
         ["TRIAGE-EVALUATION-FAULT"] = "Internal check error, so the text was treated as critical",
 
-        // internal/gateway/share_body_unread.go@1.0.11:121,140-158 (MEDIUM).
-        ["ACTION-ARTIFACT-UNREAD"] = "Script the command runs not read in time for the policy check",
+        // internal/gateway/share_body_unread.go@1.0.11:121,140-158 (MEDIUM). 1.0.12 adds a second cause under the same id, a script read but longer than
+        // the check covers (artifact_over_bound, share_body_unread.go@1.0.12:156-159,170-174), so the sentence names both.
+        ["ACTION-ARTIFACT-UNREAD"] = "Script the command runs was not read in time or was too long to check fully",
 
         // internal/gateway/tool_result_injection.go@1.0.11:45 (HIGH).
         ["TOOLRESULT-TASK-DIRECTIVE"] = "Tool output turns a TODO or FIXME into an instruction for the agent",
+
+        // DefenseClaw 1.0.12 ids. No gate: an older runtime never writes them.
+        // internal/gateway/uncertain_effect_dispatch.go@1.0.12:38-121 (MEDIUM). It fires only when the command can reach a protected surface; its seven
+        // reasons (internal/actionfacts/uncertain_effect.go@1.0.12:52-58) reach a hook row only as the runtime's title (rule_ids and rule_names,
+        // hook_audit_envelope.go@1.0.12:93-95), which is shown beside this sentence, so the sentence is the same for all of them.
+        ["ACTION-UNCERTAIN-EFFECT"] = "Command effect not fully known, and it can reach a protected file or setting",
+
+        // internal/gateway/windows_technique_rules.go@1.0.12:28-32, titles in rules_catalog_generated.go@1.0.12:110-114 (CRITICAL; an alert in the
+        // per-user default tier).
+        ["persistence.windows_autostart_registry_write"] = "Command that sets a program to start automatically through the Windows registry",
+        ["tamper.windows_security_control_weaken"] = "Command that turns off a Windows audit, recovery, logging or firewall control",
+        ["tamper.windows_event_log_clear"] = "Command that clears a Windows event log",
+        ["credential.windows_credential_store_copy"] = "Command that copies a Windows credential store",
+        ["credential.windows_attack_tool_run"] = "Command that runs a known Windows credential-theft or elevation-bypass tool",
     };
 
     /// <summary>The finding id of the alignment check (1.0.10): a tool call that does not serve the task the user gave.</summary>
