@@ -186,6 +186,20 @@ public sealed class AlertCountsRuntimeTests : IDisposable
 
         Assert.Equal(2, built.Counts.Current.Total);
         Assert.Contains(built.Counts.Current.Newest, i => i.Id == "r1");
+
+        // Counted, but not as fresh: the counts carry the panel's stale words (the tray then says "last read").
+        Assert.Equal(AlertCountsService.RuntimeStalePrefix + built.Runtime.Current.StaleReason, built.Counts.Unavailable);
+    }
+
+    [Fact]
+    public async Task Counts_that_merge_a_fresh_list_are_current()
+    {
+        Finding("f1", -10);
+        Runtime(("r1", "connector-hook", "HIGH", "codex"));
+        var built = Build();
+
+        Assert.Equal(2, (await CountAsync(built)).Total);
+        Assert.Null(built.Counts.Unavailable);
     }
 
     [Fact]

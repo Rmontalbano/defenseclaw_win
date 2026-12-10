@@ -337,7 +337,7 @@ internal sealed class AlertCountsService : IDisposable
                     break;
 
                 default:
-                    counts = await WithRuntimeAsync(result.Counts, cancellationToken).ConfigureAwait(false);
+                    (counts, unavailable) = await WithRuntimeAsync(result.Counts, cancellationToken).ConfigureAwait(false);
                     break;
             }
         }
@@ -362,13 +362,14 @@ internal sealed class AlertCountsService : IDisposable
     /// the Alerts list's own rule (<see cref="RuntimeAlertMerge"/>). Asks the shared list for a refresh (it starts a run at most once a minute, and only
     /// with the capability) and uses the last good list while it is younger than <see cref="RuntimeSnapshotMaxAge"/>: one failed refresh keeps it (the
     /// Alerts panel keeps merging it too, under its stale banner), so runtime-only alerts do not leave the badge for an interval; a list never read, an old
-    /// one, or a runtime without the capability changes nothing.
+    /// one, or a runtime without the capability changes nothing. A kept list whose last refresh failed marks the counts as not current
+    /// (<see cref="Unavailable"/>, in the Alerts panel's words), so the tray says "last read" where the panel says "may be stale".
     /// </summary>
-    private async Task<AlertCounts> WithRuntimeAsync(AlertCounts database, CancellationToken cancellationToken)
+    private async Task<(AlertCounts Counts, string? Stale)> WithRuntimeAsync(AlertCounts database, CancellationToken cancellationToken)
     {
         if (_runtimeAlerts is null || !_runtimeAlerts.IsEnabled)
         {
-            return database;
+            return (database, null);
         }
 
         _runtimeAlerts.Request(force: false);
@@ -377,21 +378,28 @@ internal sealed class AlertCountsService : IDisposable
             state.FetchedAt is not { } fetchedAt ||
             _time.GetUtcNow() - fetchedAt > RuntimeSnapshotMaxAge)
         {
-            return database;
+            return (database, null);
         }
 
         // The whole window, for the id comparison: another cut of the state the first read saw, so it costs no second statement.
         var full = await _reader.ReadAsync(AlertQueueReader.DefaultWindowLimit, timeout: null, cancellationToken).ConfigureAwait(false);
         if (full.Status != AlertQueueStatus.Ok)
         {
-            return database;
+            return (database, null);
         }
 
         var merged = RuntimeAlertMerge.Merge(full.Counts.Newest, state.Rows);
-        return ReferenceEquals(merged, full.Counts.Newest)
-            ? database
-            : new AlertCounts(merged, full.Counts.HasMore, _newestLimit);
+        if (ReferenceEquals(merged, full.Counts.Newest))
+        {
+            return (database, null);
+        }
+
+        var stale = state.StaleReason is { Length: > 0 } reason ? RuntimeStalePrefix + reason : null;
+        return (new AlertCounts(merged, full.Counts.HasMore, _newestLimit), stale);
     }
+
+    /// <summary>The Alerts panel's stale banner opening (<c>AlertsPanelViewModel.RuntimeStaleText</c>), reused for counts that merged a kept list.</summary>
+    internal const string RuntimeStalePrefix = "Alerts may be stale: ";
 
     /// <summary>The fallback for a database with no bucket column: the gateway's list, if the gateway is answering.</summary>
     private (AlertCounts Counts, string? Unavailable) FromGateway(GatewaySnapshot snapshot) =>
