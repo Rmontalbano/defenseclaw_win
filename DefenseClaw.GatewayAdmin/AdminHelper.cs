@@ -365,9 +365,14 @@ internal sealed class AdminHelper
 
     // ---- start / stop / restart ---------------------------------------------------------------------------------
 
-    private int StartGateway(AdminLayout layout, CallerIdentity caller, List<string> lines)
+    /// <summary>
+    /// Starts the administrator copy. <paramref name="afterStop"/> is true inside a restart that already stopped a gateway: a refusal then
+    /// must not claim that no gateway action was performed, and the restart's own last line says the gateway is stopped.
+    /// </summary>
+    private int StartGateway(AdminLayout layout, CallerIdentity caller, List<string> lines, bool afterStop = false)
     {
-        var copy = RequireTrustedCopy(layout, lines);
+        var noAction = afterStop ? string.Empty : NoActionSuffix;
+        var copy = RequireTrustedCopy(layout, lines, afterStop);
         if (copy is null)
         {
             return AdminExit.Refused;
@@ -382,24 +387,29 @@ internal sealed class AdminHelper
 
         if (!string.Equals(installed, copy.Sha256, StringComparison.OrdinalIgnoreCase))
         {
-            lines.Add("Refused: The installed gateway differs from the administrator copy. Select Restart Gateway as Administrator to use the installed version. No gateway action was performed.");
+            lines.Add("Refused: The installed gateway differs from the administrator copy. Select Restart Gateway as Administrator to use the installed version." + noAction);
             return AdminExit.Refused;
         }
 
         if (StateOwnership.Foreign(layout, _fs) is { Count: > 0 } foreign)
         {
-            lines.Add("Refused: " + string.Join(", ", foreign) + " in your .defenseclaw folder is owned by Administrators or another account, which DefenseClaw 1.x will not use. Run Repair ownership first. No gateway action was performed.");
+            lines.Add("Refused: " + string.Join(", ", foreign) + " in your .defenseclaw folder is owned by Administrators or another account, which DefenseClaw 1.x will not use. Run Repair ownership first." + noAction);
             return AdminExit.Refused;
         }
 
         if (_running.IsRunning(layout))
         {
-            lines.Add("Refused: a gateway is already running. Stop it or use Restart Gateway as Administrator. No gateway action was performed.");
+            lines.Add("Refused: a gateway is already running. Stop it or use Restart Gateway as Administrator." + noAction);
             return AdminExit.Refused;
         }
 
         return RunGateway(layout, caller, "start", StartTimeout, lines);
     }
+
+    private const string NoActionSuffix = " No gateway action was performed.";
+
+    /// <summary>The last line of a restart that stopped a gateway and did not start one again.</summary>
+    internal const string LeftStoppedLine = "The gateway is stopped. Select Start Gateway as Administrator to start it.";
 
     private int StopGateway(AdminLayout layout, CallerIdentity caller, List<string> lines)
     {
@@ -417,6 +427,30 @@ internal sealed class AdminHelper
     /// </summary>
     private int RestartGateway(AdminLayout layout, CallerIdentity caller, List<string> lines)
     {
+        // The steps done so far are recorded, not implied by where the code returned: once a stop has succeeded, every way out that did not
+        // start a gateway again (a refused or declined refresh, a refused start, an exception) ends with the line that says it is stopped.
+        var done = RestartSteps.None;
+        int code;
+        try
+        {
+            code = RestartInOrder(layout, caller, lines, ref done);
+        }
+        catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException or InvalidOperationException) && done.HasFlag(RestartSteps.Stopped))
+        {
+            lines.Add("Failed: " + ex.Message);
+            code = AdminExit.Failed;
+        }
+
+        if (code != AdminExit.Ok && done.HasFlag(RestartSteps.Stopped))
+        {
+            lines.Add(LeftStoppedLine);
+        }
+
+        return code;
+    }
+
+    private int RestartInOrder(AdminLayout layout, CallerIdentity caller, List<string> lines, ref RestartSteps done)
+    {
         var existing = _inspector.InspectGatewayCopy(layout);
         var running = _running.IsRunning(layout);
 
@@ -429,8 +463,15 @@ internal sealed class AdminHelper
                 return stopped;
             }
 
+            done |= RestartSteps.Stopped;
             var refreshed = InstallGatewayCopy(layout, caller, lines);
-            return refreshed != AdminExit.Ok ? refreshed : StartGateway(layout, caller, lines);
+            if (refreshed != AdminExit.Ok)
+            {
+                return refreshed;
+            }
+
+            done |= RestartSteps.CopyRefreshed;
+            return StartAfter(layout, caller, lines, ref done);
         }
 
         var refresh = InstallGatewayCopy(layout, caller, lines);
@@ -439,6 +480,7 @@ internal sealed class AdminHelper
             return refresh;
         }
 
+        done |= RestartSteps.CopyRefreshed;
         if (running)
         {
             var stopped = RunGateway(layout, caller, "stop", StopTimeout, lines);
@@ -447,23 +489,47 @@ internal sealed class AdminHelper
                 lines.Add("The previous gateway did not stop; it was not restarted.");
                 return stopped;
             }
+
+            done |= RestartSteps.Stopped;
         }
 
-        return StartGateway(layout, caller, lines);
+        return StartAfter(layout, caller, lines, ref done);
     }
 
-    private CopyInspection? RequireTrustedCopy(AdminLayout layout, List<string> lines)
+    private int StartAfter(AdminLayout layout, CallerIdentity caller, List<string> lines, ref RestartSteps done)
     {
+        var started = StartGateway(layout, caller, lines, afterStop: done.HasFlag(RestartSteps.Stopped));
+        if (started == AdminExit.Ok)
+        {
+            done |= RestartSteps.Started;
+        }
+
+        return started;
+    }
+
+    /// <summary>What a restart has completed so far. The last line of a restart is chosen from this.</summary>
+    [Flags]
+    private enum RestartSteps
+    {
+        None = 0,
+        Stopped = 1,
+        CopyRefreshed = 2,
+        Started = 4,
+    }
+
+    private CopyInspection? RequireTrustedCopy(AdminLayout layout, List<string> lines, bool afterStop = false)
+    {
+        var noAction = afterStop ? string.Empty : NoActionSuffix;
         var copy = _inspector.InspectGatewayCopy(layout);
         if (!copy.Exists)
         {
-            lines.Add("Refused: there is no administrator copy of the gateway yet. Select Prepare administrator copy first. No gateway action was performed.");
+            lines.Add("Refused: there is no administrator copy of the gateway yet. Select Prepare administrator copy first." + noAction);
             return null;
         }
 
         if (!copy.Trusted)
         {
-            lines.Add("Refused: the administrator copy is not the file the helper installed. " + string.Join(" ", copy.Problems) + " No gateway action was performed.");
+            lines.Add("Refused: the administrator copy is not the file the helper installed. " + string.Join(" ", copy.Problems) + noAction);
             return null;
         }
 
