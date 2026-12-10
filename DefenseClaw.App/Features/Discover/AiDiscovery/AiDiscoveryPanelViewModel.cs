@@ -707,7 +707,8 @@ public sealed partial class AiDiscoveryPanelViewModel : PanelViewModelBase, IAcc
         }
 
         NotifyTrust();
-        if (!_loadRunning && !Review.IsOpen && !Review.IsRunning)
+        // Not under an open or running review (an action's or Tune's): the data is marked stale above, and the read waits for it to end.
+        if (!_loadRunning && !Review.IsOpen && !Review.IsRunning && !IsTuningReviewBusy)
         {
             _ = LoadSafelyAsync();
         }
