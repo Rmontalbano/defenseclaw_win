@@ -185,6 +185,17 @@ internal static class DurabilityAttention
                     : Actions(blockedReason, (AttentionActionIds.ClearStuckWrite, "Clear the stuck pending write", ClearTip(facts.PendingWrites))),
             });
         }
+        else if (facts.PendingWritesIncomplete)
+        {
+            // The scan hit its bound before it found a pending write: say so once, quietly. A complete scan that found none shows nothing.
+            rows.Add(new AttentionRow
+            {
+                Title = IncompleteScanTitle,
+                Detail = IncompleteScanDetail,
+                SeverityKey = "Info",
+                Actions = AttentionActions.None,
+            });
+        }
 
         if (facts.Quarantine is { } quarantine)
         {
@@ -220,6 +231,11 @@ internal static class DurabilityAttention
 
     /// <summary>Added to the stuck-write row when the receipt scan hit its bound (<see cref="DurabilityFacts.PendingWritesIncomplete"/>).</summary>
     internal const string IncompleteSentence = "The list may be incomplete.";
+
+    /// <summary>The info row when the receipt scan hit its bound and listed no pending write.</summary>
+    internal const string IncompleteScanTitle = "Too many write receipts to check them all";
+
+    internal const string IncompleteScanDetail = "No stuck config write was found, but some receipts were not checked.";
 
     /// <summary>The plain-English state of one write (CUST-360), from its hash check (<see cref="CasWriteText.State"/>).</summary>
     internal static string StateText(CasWriteState state) => CasWriteText.State(state);

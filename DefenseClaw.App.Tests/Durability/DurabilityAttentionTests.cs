@@ -87,6 +87,44 @@ public sealed class DurabilityAttentionTests
         Assert.Equal("Codex is blocked: fail mode is closed and the gateway is down", AgentBlock.Title(Facts(failMode: "closed")));
     }
 
+    // ---- a receipt scan that hit its bound (CUST-507 review M3) ------------------------------------------------------------
+
+    [Theory]
+    [InlineData(AppGatewayState.Running)]
+    [InlineData(AppGatewayState.GatewayStopped)]
+    public void A_cut_scan_that_found_no_pending_write_shows_one_quiet_info_row_with_no_button(AppGatewayState state)
+    {
+        var facts = new DurabilityFacts(null, Array.Empty<CasPendingWrite>(), Array.Empty<ConnectorFailMode>(), null, pendingWritesIncomplete: true);
+
+        var row = Assert.Single(Rows(Snapshot(state, facts)));
+
+        Assert.Equal(DurabilityAttention.IncompleteScanTitle, row.Title);
+        Assert.Equal(DurabilityAttention.IncompleteScanDetail, row.Detail);
+        Assert.Equal("Info", row.SeverityKey);
+        Assert.Empty(row.Actions.Items);
+        Assert.False(row.OffersStart);
+    }
+
+    [Fact]
+    public void A_complete_scan_that_found_no_pending_write_shows_nothing()
+    {
+        var facts = new DurabilityFacts(null, Array.Empty<CasPendingWrite>(), Array.Empty<ConnectorFailMode>(), null, pendingWritesIncomplete: false);
+
+        Assert.Empty(Rows(Snapshot(AppGatewayState.Running, facts)));
+        Assert.Empty(Rows(Snapshot(AppGatewayState.Running, DurabilityFacts.Empty)));
+    }
+
+    [Fact]
+    public void A_cut_scan_that_found_a_pending_write_keeps_the_stuck_row_only()
+    {
+        var facts = new DurabilityFacts(null, new[] { Pending() }, Array.Empty<ConnectorFailMode>(), null, pendingWritesIncomplete: true);
+
+        var row = Assert.Single(Rows(Snapshot(AppGatewayState.Running, facts)));
+
+        Assert.NotEqual(DurabilityAttention.IncompleteScanTitle, row.Title);
+        Assert.Contains(DurabilityAttention.IncompleteSentence, row.Detail, StringComparison.Ordinal);
+    }
+
     // ---- incident A: the moved executable --------------------------------------------------------------------------------
 
     [Fact]
