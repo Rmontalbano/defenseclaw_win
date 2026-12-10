@@ -69,6 +69,7 @@ internal sealed class GatewayAutoStart : IDisposable
     private readonly Func<Task>? _afterRun;
     private readonly Action<Action> _post;
     private readonly Func<string?>? _installationBlockedReason;
+    private readonly Func<IDisposable?>? _claim;
     private readonly CancellationTokenSource _stop = new();
     private readonly object _lock = new();
 
@@ -89,6 +90,10 @@ internal sealed class GatewayAutoStart : IDisposable
     /// Why nothing may be changed on this installation (it is managed or invalid), asked when the one decision is taken; null, or one that answers
     /// null, means the installation may be changed. A start is a change, so a read-only installation is never started automatically.
     /// </param>
+    /// <param name="claim">
+    /// Takes the app's one gateway-action state (<see cref="GatewayLifecycle.TryBegin"/>) for the run, or returns null when another start, stop or
+    /// restart holds it; then the automatic start is skipped. Null (no lifecycle in this composition) runs without one.
+    /// </param>
     public GatewayAutoStart(
         Settings.AppSettingsStore settings,
         IGatewaySnapshotSource source,
@@ -96,8 +101,10 @@ internal sealed class GatewayAutoStart : IDisposable
         Func<bool> executableFound,
         Func<Task>? afterRun = null,
         Action<Action>? post = null,
-        Func<string?>? installationBlockedReason = null)
+        Func<string?>? installationBlockedReason = null,
+        Func<IDisposable?>? claim = null)
     {
+        _claim = claim;
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _source = source ?? throw new ArgumentNullException(nameof(source));
         _run = run ?? throw new ArgumentNullException(nameof(run));
@@ -118,7 +125,8 @@ internal sealed class GatewayAutoStart : IDisposable
             (argv, token) => services.Cli.RunGatewayAsync(argv, cancellationToken: token),
             () => services.Paths.GatewayCliPath is not null,
             async () => _ = await services.Monitor.RefreshAsync().ConfigureAwait(false),
-            installationBlockedReason: () => services.Installation.BlockedReason);
+            installationBlockedReason: () => services.Installation.BlockedReason,
+            claim: () => services.GatewayLifecycle.TryBegin(GatewayAction.Start, GatewayActionSource.AutoStart));
     }
 
     /// <summary>
@@ -241,6 +249,7 @@ internal sealed class GatewayAutoStart : IDisposable
         ArgumentNullException.ThrowIfNull(snapshot);
 
         string? skip;
+        CancellationToken token;
         lock (_lock)
         {
             // Nothing is known yet (before the first poll, or a paused launch that has not polled): not a decision, wait for one.
@@ -258,9 +267,12 @@ internal sealed class GatewayAutoStart : IDisposable
             }
 
             _reason = "Starting the gateway.";
+
+            // Read under the lock while not disposed: Dispose marks itself under this lock before it disposes the source.
+            token = _stop.Token;
         }
 
-        _ = Task.Run(() => AttemptAsync(_stop.Token));
+        _ = Task.Run(() => AttemptAsync(token));
     }
 
     /// <summary>Null when every condition for a start holds; otherwise why not. Called under the lock.</summary>
@@ -306,11 +318,20 @@ internal sealed class GatewayAutoStart : IDisposable
 
     private async Task AttemptAsync(CancellationToken cancellationToken)
     {
+        IDisposable? claim = null;
         try
         {
             if (!_executableFound())
             {
                 Record(GatewayAutoStartOutcome.None, "defenseclaw-gateway was not found.");
+                return;
+            }
+
+            // The shared gateway-action state: while the operator reviews or runs a start, stop or restart (or a Rerun of one), the automatic
+            // start does not run beside it, and while it runs theirs waits.
+            if (_claim is not null && (claim = _claim()) is null)
+            {
+                Record(GatewayAutoStartOutcome.None, "Another gateway start, stop or restart was running.");
                 return;
             }
 
@@ -354,6 +375,10 @@ internal sealed class GatewayAutoStart : IDisposable
             Trace.TraceWarning($"gateway auto-start: {ex.GetType().Name}: {ex.Message}");
             Record(GatewayAutoStartOutcome.Failed, $"defenseclaw-gateway start could not run: {ex.Message}");
             Raise("Gateway did not start", $"The automatic start could not run: {ex.Message} It will not be retried.", isFailure: true);
+        }
+        finally
+        {
+            claim?.Dispose();
         }
     }
 

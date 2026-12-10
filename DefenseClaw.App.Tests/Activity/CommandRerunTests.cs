@@ -52,6 +52,7 @@ public sealed class CommandRerunTests : IDisposable
                 _refreshes.Add("refresh");
                 return Task.CompletedTask;
             },
+            CheckStartHeld = (_, _) => Task.CompletedTask,
         };
     }
 

@@ -34,7 +34,13 @@ internal sealed class GatewayLifecycle
     private readonly IGatewayAdministrator? _administrator;
     private readonly Func<bool>? _codexRunning;
     private readonly Action<string, string>? _recordActivity;
-    private int _running;
+    private readonly object _stateGate = new();
+    private GatewayActionState _state = GatewayActionState.Idle;
+    private long _claimId;
+    private long _currentClaim;
+
+    /// <summary>The claim of the shell action this lifecycle is running (UI thread only), so the review and run steps can move its phase on.</summary>
+    private GatewayActionClaim? _activeClaim;
 
     /// <param name="administrator">
     /// "Run gateway as administrator" (null in a composition without it): while its mode is on, start and restart go through the helper after a
@@ -120,8 +126,126 @@ internal sealed class GatewayLifecycle
     /// <summary>Raised when the answer to <see cref="IsRunning"/> changes (a run began or ended); a button re-reads its offer.</summary>
     public event EventHandler? OfferChanged;
 
-    /// <summary>True while a confirmed action is running; a second request is ignored.</summary>
-    public bool IsRunning => Volatile.Read(ref _running) != 0;
+    /// <summary>True while any gateway action (the shell's, the automatic start, a Rerun) is under review or running; a second request is ignored.</summary>
+    public bool IsRunning => ActionState.IsBusy;
+
+    /// <summary>The one gateway-action state of the app (CUST-507).</summary>
+    internal GatewayActionState ActionState
+    {
+        get
+        {
+            lock (_stateGate)
+            {
+                return _state;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The one guard point for every gateway action: takes the state for <paramref name="action"/> when it is idle, or returns null when another
+    /// action holds it. The claim starts in <see cref="GatewayActionPhase.Reviewing"/> (<see cref="GatewayActionPhase.Running"/> for the automatic
+    /// start, which has no review) and must be disposed when the action ends.
+    /// </summary>
+    internal GatewayActionClaim? TryBegin(GatewayAction? action, GatewayActionSource source)
+    {
+        GatewayActionClaim claim;
+        lock (_stateGate)
+        {
+            if (_state.IsBusy)
+            {
+                return null;
+            }
+
+            var phase = source == GatewayActionSource.AutoStart ? GatewayActionPhase.Running : GatewayActionPhase.Reviewing;
+            _currentClaim = ++_claimId;
+            _state = new GatewayActionState(phase, action, source);
+            claim = new GatewayActionClaim(this, _currentClaim);
+        }
+
+        RaiseOfferChanged();
+        return claim;
+    }
+
+    internal void Advance(long claim, GatewayActionPhase phase)
+    {
+        lock (_stateGate)
+        {
+            if (claim != _currentClaim || !_state.IsBusy || phase == GatewayActionPhase.Idle)
+            {
+                return;
+            }
+
+            _state = _state with { Phase = phase };
+        }
+    }
+
+    internal void End(long claim)
+    {
+        lock (_stateGate)
+        {
+            if (claim != _currentClaim)
+            {
+                return;
+            }
+
+            _currentClaim = 0;
+            _state = GatewayActionState.Idle;
+        }
+
+        RaiseOfferChanged();
+    }
+
+    /// <summary>The buttons that read <see cref="IsRunning"/> are on the UI thread; the automatic start ends on a pool thread.</summary>
+    private void RaiseOfferChanged()
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+        {
+            OfferChanged?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+
+        if (dispatcher.HasShutdownStarted)
+        {
+            return;
+        }
+
+        try
+        {
+            _ = dispatcher.BeginInvoke(() => OfferChanged?.Invoke(this, EventArgs.Empty));
+        }
+        catch (InvalidOperationException)
+        {
+            // Shutdown began between the check and the post.
+        }
+    }
+
+    /// <summary>Whether a start or restart now goes through the administrator helper (the mode is on and this PC can do it).</summary>
+    internal bool AdministratorPathActive => _administrator is { IsActive: true };
+
+    /// <summary>Why the ordinary path must not be tried for <paramref name="action"/> (files an elevated gateway left behind), or null.</summary>
+    internal string? NormalPathBlockedReason(GatewayAction action) =>
+        AdministratorPathActive ? null : _administrator?.NormalPathBlockedReason(action);
+
+    /// <summary>
+    /// For an action run outside <see cref="RunAsync"/> under <paramref name="claim"/> (an Activity Rerun): the same check that a start or
+    /// restart that exited 0 stays up, with the same notice and Activity line. Does nothing for a stop or when the check is off.
+    /// </summary>
+    internal async Task CheckStartHeldAsync(GatewayActionClaim claim, GatewayAction action, CliInvocation invocation)
+    {
+        ArgumentNullException.ThrowIfNull(claim);
+        ArgumentNullException.ThrowIfNull(invocation);
+        if (invocation.ExitCode != 0 || action == GatewayAction.Stop || PostStartCheck <= TimeSpan.Zero)
+        {
+            return;
+        }
+
+        claim.Advance(GatewayActionPhase.Verifying);
+        await VerifyStaysUpAsync(GatewayControl.Title(action), action).ConfigureAwait(true);
+    }
+
+    /// <summary>The words for a gateway action refused because another one holds the state.</summary>
+    internal const string BusyText = "Another gateway start, stop or restart is running. Try again when it ends.";
 
     /// <summary>The gateway state the gate is judged against: the monitor's current snapshot.</summary>
     public GatewaySnapshot Snapshot => _snapshot();
@@ -178,12 +302,20 @@ internal sealed class GatewayLifecycle
             return;
         }
 
-        if (Interlocked.CompareExchange(ref _running, 1, 0) != 0)
+        var claim = TryBegin(action, GatewayActionSource.Shell);
+        if (claim is null)
         {
+            // The shell's own second press stays silent, as it always was. The automatic start or a Rerun is not something the operator can see
+            // from the button they pressed, so that one is said.
+            if (ActionState.Source is GatewayActionSource.AutoStart or GatewayActionSource.Rerun)
+            {
+                RaiseNotice(title, BusyText, ToastLevel.Info);
+            }
+
             return;
         }
 
-        OfferChanged?.Invoke(this, EventArgs.Empty);
+        _activeClaim = claim;
         try
         {
             if (administrator is not null)
@@ -199,6 +331,8 @@ internal sealed class GatewayLifecycle
                 return;
             }
 
+            claim.Advance(GatewayActionPhase.Running);
+
             // A confirmed Stop is the operator's word for the rest of the session: no automatic start follows it.
             if (action == GatewayAction.Stop)
             {
@@ -208,6 +342,7 @@ internal sealed class GatewayLifecycle
             var invocation = await _run(argv).ConfigureAwait(true);
             if (invocation.ExitCode == 0 && action != GatewayAction.Stop && PostStartCheck > TimeSpan.Zero)
             {
+                claim.Advance(GatewayActionPhase.Verifying);
                 await VerifyStaysUpAsync(title, action).ConfigureAwait(true);
                 return;
             }
@@ -231,8 +366,8 @@ internal sealed class GatewayLifecycle
 #pragma warning restore CA1031
         finally
         {
-            _ = Interlocked.Exchange(ref _running, 0);
-            OfferChanged?.Invoke(this, EventArgs.Empty);
+            _activeClaim = null;
+            claim.Dispose();
         }
     }
 
@@ -311,12 +446,13 @@ internal sealed class GatewayLifecycle
             return;
         }
 
-        if (Interlocked.CompareExchange(ref _running, 1, 0) != 0)
+        var claim = TryBegin(null, GatewayActionSource.Shell);
+        if (claim is null)
         {
             return;
         }
 
-        OfferChanged?.Invoke(this, EventArgs.Empty);
+        _activeClaim = claim;
         try
         {
             var plan = await planner(_administrator, CancellationToken.None).ConfigureAwait(true);
@@ -334,8 +470,8 @@ internal sealed class GatewayLifecycle
 #pragma warning restore CA1031
         finally
         {
-            _ = Interlocked.Exchange(ref _running, 0);
-            OfferChanged?.Invoke(this, EventArgs.Empty);
+            _activeClaim = null;
+            claim.Dispose();
         }
     }
 
@@ -352,6 +488,7 @@ internal sealed class GatewayLifecycle
         {
             if (PostStartCheck > TimeSpan.Zero)
             {
+                _activeClaim?.Advance(GatewayActionPhase.Verifying);
                 await VerifyStaysUpAsync(title, action).ConfigureAwait(true);
                 return;
             }
@@ -371,6 +508,7 @@ internal sealed class GatewayLifecycle
             return;
         }
 
+        _activeClaim?.Advance(GatewayActionPhase.Running);
         _markUserStopped();
         var invocation = await _run(GatewayControl.Argv(GatewayAction.Stop)).ConfigureAwait(true);
         await _refresh().ConfigureAwait(true);
@@ -427,6 +565,7 @@ internal sealed class GatewayLifecycle
             return false;
         }
 
+        _activeClaim?.Advance(GatewayActionPhase.Running);
         var last = string.Empty;
         foreach (var step in plan.Steps)
         {

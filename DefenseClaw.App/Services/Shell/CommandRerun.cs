@@ -70,6 +70,9 @@ internal sealed class CommandRerun
     /// <summary>Test seam: what refreshes the gateway status after the gateway's start, stop or restart. Null asks the monitor for a poll.</summary>
     internal Func<Task>? RefreshGateway { get; set; }
 
+    /// <summary>Test seam: the check that a re-run start or restart stays up. Null uses the lifecycle's (<see cref="GatewayLifecycle.CheckStartHeldAsync"/>).</summary>
+    internal Func<GatewayAction, CliInvocation, Task>? CheckStartHeld { get; set; }
+
     private static Window? ActiveWindow() => Application.Current?.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive);
 
     // ------------------------------------------------------------------ what can be run again
@@ -280,8 +283,36 @@ internal sealed class CommandRerun
             return "Another command is waiting for your answer or still being started. Try again in a moment.";
         }
 
+        // The gateway's own start, stop and restart share the lifecycle's one gateway-action state (CUST-507): with administrator mode on they
+        // go its elevated way; otherwise they hold its state from the review to the end of the start check, so they never run beside the
+        // tray's action or the automatic start.
+        GatewayActionClaim? claim = null;
         try
         {
+            var argv = invocation.Argv.ToArray();
+            var lifecycle = LifecycleOf(tool, argv);
+            if (lifecycle is { } gatewayAction)
+            {
+                var shared = _services.GatewayLifecycle;
+                if (shared.AdministratorPathActive)
+                {
+                    // Its own review of what runs elevated, and its own notices; this returns nothing more to say.
+                    await shared.RunAsync(gatewayAction, _owner()).ConfigureAwait(true);
+                    return string.Empty;
+                }
+
+                if (shared.NormalPathBlockedReason(gatewayAction) is { } blocked)
+                {
+                    return blocked;
+                }
+
+                claim = shared.TryBegin(gatewayAction, GatewayActionSource.Rerun);
+                if (claim is null)
+                {
+                    return GatewayLifecycle.BusyText;
+                }
+            }
+
             var review = ReviewFor(invocation, tier);
             var confirmed = Confirmer is { } confirm ? confirm(review) : GatewayActionDialog.Confirm(_owner(), review);
             if (!confirmed)
@@ -289,8 +320,7 @@ internal sealed class CommandRerun
                 return string.Empty;
             }
 
-            var argv = invocation.Argv.ToArray();
-            var lifecycle = LifecycleOf(tool, argv);
+            claim?.Advance(GatewayActionPhase.Running);
 
             // The review may have stood open while config.yaml turned the installation read-only. The runner would refuse the run as well, but
             // not before a confirmed stop was taken for the operator's word that the gateway stays down, which nothing here stopped.
@@ -311,8 +341,10 @@ internal sealed class CommandRerun
                 ? run(tool, argv, options)
                 : _services.Cli.RunNamedAsync(tool, argv, options: options)).ConfigureAwait(true);
 
-            if (lifecycle is not null)
+            if (lifecycle is { } ran && claim is not null)
             {
+                // A start or restart that exited 0 is checked the way the tray's is: it must stay up (CUST-352).
+                await (CheckStartHeld is { } check ? check(ran, again) : _services.GatewayLifecycle.CheckStartHeldAsync(claim, ran, again)).ConfigureAwait(true);
                 await RefreshGatewayStatusAsync().ConfigureAwait(true);
             }
 
@@ -328,6 +360,7 @@ internal sealed class CommandRerun
 #pragma warning restore CA1031
         finally
         {
+            claim?.Dispose();
             _ = Interlocked.Exchange(ref _busy, 0);
         }
     }
