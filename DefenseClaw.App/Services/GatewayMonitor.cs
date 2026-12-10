@@ -506,6 +506,11 @@ public sealed class GatewayMonitor : IDisposable, IGatewaySnapshotSource, IPollF
     private readonly SemaphoreSlim _pollGate = new(1, 1);
 
     private SynchronizationContext? _uiContext;
+    private readonly object _raiseGate = new();
+    private long _publishStamp;
+    private long _lastChangedStamp;
+    private long _raisedStamp;
+    private long _raisedChangedStamp;
     private Task? _loop;
     private int _consecutiveFailures;
 
@@ -1598,6 +1603,16 @@ public sealed class GatewayMonitor : IDisposable, IGatewaySnapshotSource, IPollF
             _lastPublished = snapshot;
         }
 
+        // Stamped in publication order (callers hold the poll gate). A raise posted to the UI thread can arrive after a later one that was raised
+        // inline (a pause published on the UI thread): Raise drops it then, so subscribers never end on an older snapshot (CUST-507).
+        var stamp = ++_publishStamp;
+        if (changed)
+        {
+            _lastChangedStamp = stamp;
+        }
+
+        var changedUpTo = _lastChangedStamp;
+
         // Nobody listening for this poll: queue nothing. This is the hidden-in-the-tray case
         // once the panels have unsubscribed, and it is what makes an idle poll cost only the
         // poll itself.
@@ -1609,11 +1624,42 @@ public sealed class GatewayMonitor : IDisposable, IGatewaySnapshotSource, IPollF
         var context = _uiContext;
         if (context is null || context == SynchronizationContext.Current)
         {
-            Raise(snapshot, changed);
+            Raise(snapshot, stamp, changedUpTo);
             return;
         }
 
-        context.Post(_ => Raise(snapshot, changed), null);
+        context.Post(_ => Raise(snapshot, stamp, changedUpTo), null);
+    }
+
+    /// <summary>Test seam: the thread events are raised on, as <see cref="Start"/> captures it.</summary>
+    internal SynchronizationContext? EventContext
+    {
+        set => _uiContext = value;
+    }
+
+    /// <summary>
+    /// Raises one publication unless a later one was already raised. <paramref name="changedUpTo"/> is the stamp of the last material change
+    /// published up to this one: when a raise of that change was dropped or is still queued, this one announces it.
+    /// </summary>
+    private void Raise(GatewaySnapshot snapshot, long stamp, long changedUpTo)
+    {
+        bool changed;
+        lock (_raiseGate)
+        {
+            if (stamp <= _raisedStamp)
+            {
+                return;
+            }
+
+            _raisedStamp = stamp;
+            changed = changedUpTo > _raisedChangedStamp;
+            if (changed)
+            {
+                _raisedChangedStamp = changedUpTo;
+            }
+        }
+
+        Raise(snapshot, changed);
     }
 
     /// <summary>
