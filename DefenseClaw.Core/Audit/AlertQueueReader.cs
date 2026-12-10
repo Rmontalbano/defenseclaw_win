@@ -97,10 +97,10 @@ public sealed class AlertQueueReader
     private readonly Func<bool>? _includeProtectedFileChanges;
 
     /// <summary>The finished answers, by <c>newestLimit</c>: the object a repeat read of an unchanged database gets back.</summary>
-    private readonly SnapshotMemo<int, AlertQueueResult> _results;
+    private readonly SnapshotMemo<(int Limit, Filters Filters), AlertQueueResult> _results;
 
     /// <summary>The rows of the last statement, whatever <c>newestLimit</c> asked for them: what a second limit builds its counts from.</summary>
-    private readonly SnapshotMemo<int, QueueWindow> _windows;
+    private readonly SnapshotMemo<Filters, QueueWindow> _windows;
 
     private long _reads;
     private long _rowsDecoded;
@@ -148,8 +148,8 @@ public sealed class AlertQueueReader
         _probe = probe;
         _excludeDetectionOnly = excludeDetectionOnly;
         _includeProtectedFileChanges = includeProtectedFileChanges;
-        _results = new SnapshotMemo<int, AlertQueueResult>(capacity: 4, time: timeProvider);
-        _windows = new SnapshotMemo<int, QueueWindow>(capacity: 1, time: timeProvider);
+        _results = new SnapshotMemo<(int Limit, Filters Filters), AlertQueueResult>(capacity: 4, time: timeProvider);
+        _windows = new SnapshotMemo<Filters, QueueWindow>(capacity: 1, time: timeProvider);
     }
 
     public string DatabasePath { get; }
@@ -215,20 +215,22 @@ public sealed class AlertQueueReader
             return new AlertQueueResult(AlertQueueStatus.NoDatabase, AlertCounts.Empty, clock.Elapsed);
         }
 
-        // The stamp before anything is read (see SnapshotMemo).
+        // The stamp before anything is read (see SnapshotMemo). The filters are read once and are part of the key: a remembered answer was
+        // made with the filters of its time, and a runtime or settings change must not keep serving it until the next audit write.
         var stamp = _probe?.Sample() ?? AuditStamp.Unknown;
-        if (_results.TryGet(newestLimit, stamp, out var remembered))
+        var filters = CurrentFilters();
+        if (_results.TryGet((newestLimit, filters), stamp, out var remembered))
         {
             _ = Interlocked.Increment(ref _unchangedReads);
             return remembered with { Elapsed = clock.Elapsed };
         }
 
-        if (_windows.TryGet(0, stamp, out var known))
+        if (_windows.TryGet(filters, stamp, out var known))
         {
             // The same database state was read for another limit (the badge asks for 50, the panel for 500): same rows, other cut.
             _ = Interlocked.Increment(ref _unchangedReads);
             var derived = new AlertQueueResult(AlertQueueStatus.Ok, new AlertCounts(known.Items, known.HasMore, newestLimit), clock.Elapsed);
-            _results.Store(newestLimit, stamp, derived);
+            _results.Store((newestLimit, filters), stamp, derived);
             return derived;
         }
 
@@ -239,17 +241,17 @@ public sealed class AlertQueueReader
         var schema = await ProbeSchemaAsync(connection, cancellationToken).ConfigureAwait(false);
         if (!schema.HasAuditTable)
         {
-            return Remember(newestLimit, stamp, new AlertQueueResult(AlertQueueStatus.NoDatabase, AlertCounts.Empty, clock.Elapsed));
+            return Remember((newestLimit, filters), stamp, new AlertQueueResult(AlertQueueStatus.NoDatabase, AlertCounts.Empty, clock.Elapsed));
         }
 
         if (!schema.SupportsQueue)
         {
-            return Remember(newestLimit, stamp, new AlertQueueResult(AlertQueueStatus.LegacySchema, AlertCounts.Empty, clock.Elapsed));
+            return Remember((newestLimit, filters), stamp, new AlertQueueResult(AlertQueueStatus.LegacySchema, AlertCounts.Empty, clock.Elapsed));
         }
 
         await using var command = connection.CreateCommand();
         // nosemgrep: csharp-sqli -- allow-list: BuildSql picks fixed fragments by whether the database has a column or table (a boolean, never the name itself); $limit is bound
-        command.CommandText = BuildSql(schema, ExcludesDetectionOnly(schema), _includeProtectedFileChanges?.Invoke() == true);
+        command.CommandText = BuildSql(schema, schema.Has("payload_json") && filters.ExcludeDetectionOnly, filters.IncludeProtectedFileChanges);
 
         // One past the window, so "there are more" needs no second query.
         command.Parameters.AddWithValue("$limit", _windowLimit + 1);
@@ -271,15 +273,20 @@ public sealed class AlertQueueReader
             window.RemoveRange(_windowLimit, window.Count - _windowLimit);
         }
 
-        _windows.Store(0, stamp, new QueueWindow(window, hasMore));
-        return Remember(newestLimit, stamp, new AlertQueueResult(AlertQueueStatus.Ok, new AlertCounts(window, hasMore, newestLimit), clock.Elapsed));
+        _windows.Store(filters, stamp, new QueueWindow(window, hasMore));
+        return Remember((newestLimit, filters), stamp, new AlertQueueResult(AlertQueueStatus.Ok, new AlertCounts(window, hasMore, newestLimit), clock.Elapsed));
     }
 
     private bool ExcludesDetectionOnly(Schema schema) => schema.Has("payload_json") && _excludeDetectionOnly?.Invoke() == true;
 
-    private AlertQueueResult Remember(int newestLimit, AuditStamp stamp, AlertQueueResult result)
+    private Filters CurrentFilters() => new(_excludeDetectionOnly?.Invoke() == true, _includeProtectedFileChanges?.Invoke() == true);
+
+    /// <summary>The two runtime- and settings-driven inputs of the statement besides the database itself.</summary>
+    private readonly record struct Filters(bool ExcludeDetectionOnly, bool IncludeProtectedFileChanges);
+
+    private AlertQueueResult Remember((int Limit, Filters Filters) key, AuditStamp stamp, AlertQueueResult result)
     {
-        _results.Store(newestLimit, stamp, result);
+        _results.Store(key, stamp, result);
         return result;
     }
 

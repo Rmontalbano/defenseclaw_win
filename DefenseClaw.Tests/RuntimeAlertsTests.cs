@@ -224,6 +224,30 @@ public sealed class RuntimeAlertsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_filter_change_is_read_again_even_when_the_database_has_not_changed()
+    {
+        SeedDetectionOnly();
+        using var probe = new AuditChangeProbe(_database.Path);
+        var leave = false;
+        var reader = new AlertQueueReader(_database.Path, probe: probe, readTimeout: TestTimeouts.Ceiling, excludeDetectionOnly: () => leave);
+
+        var before = (await reader.ReadAsync(100)).Counts.Newest.Count;
+        var badge = (await reader.ReadAsync(50)).Counts.Newest.Count;
+        leave = true;
+        var after = (await reader.ReadAsync(100)).Counts.Newest.Count;
+        var afterBadge = (await reader.ReadAsync(50)).Counts.Newest.Count;
+        leave = false;
+        var back = (await reader.ReadAsync(100)).Counts.Newest.Count;
+
+        Assert.Equal(6, before);
+        Assert.Equal(6, badge);
+        Assert.Equal(4, after);
+        Assert.Equal(4, afterBadge);
+        Assert.Equal(6, back);
+        Assert.True(reader.UnchangedReads >= 1, "an unchanged database with unchanged filters is still answered from memory");
+    }
+
+    [Fact]
     public async Task The_plan_with_detection_only_left_out_still_walks_an_index_per_arm()
     {
         SeedDetectionOnly();
