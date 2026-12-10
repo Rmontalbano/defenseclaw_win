@@ -138,7 +138,7 @@ internal static class GrafanaEndpoint
 /// <para>
 /// <b>Not a poll.</b> Nothing runs on a timer. A surface asks when it needs the answer (<see cref="EnsureFreshAsync"/>), which looks only when there is
 /// no answer or the one held is old (<see cref="FreshWhenReachable"/>; the shorter <see cref="FreshWhenNot"/> for a "no", which someone who has just
-/// started the stack is about to contradict). The address is resolved once (the CLI's <c>url --json</c>, then the default) and kept; the look is a
+/// started the stack is about to contradict). The address is resolved once the CLI's <c>url --json</c> answers (the default until then; a failed run is retried a minute later) and kept; the look is a
 /// single GET of Grafana's health endpoint (see <see cref="HttpGrafanaProbe"/>).
 /// </para>
 /// </summary>
@@ -163,6 +163,9 @@ internal sealed class Agent360Availability : IDisposable
 
     private string _baseUrl = Agent360Link.DefaultBaseUrl;
     private bool _resolved;
+
+    /// <summary>When the last resolve failed (a <see cref="TimeProvider.GetTimestamp"/> value); null when none has, or one has since answered.</summary>
+    private long? _resolveFailedAt;
     private bool? _reachable;
     private long _answeredAt;
     private Task? _inFlight;
@@ -286,6 +289,13 @@ internal sealed class Agent360Availability : IDisposable
         bool changed;
         lock (_gate)
         {
+            // Disposed while it looked: the probe turns the cancellation into "not reachable", which is no answer; nobody is left to tell.
+            if (_disposed)
+            {
+                _inFlight = null;
+                return;
+            }
+
             changed = answer is not null && _reachable != answer;
             if (answer is not null)
             {
@@ -302,11 +312,17 @@ internal sealed class Agent360Availability : IDisposable
         }
     }
 
+    /// <summary>
+    /// Reads the address until the command has answered once. A run that failed (no CLI, a timeout, a non-zero exit: no output) keeps the
+    /// address in use and is tried again by a look at least <see cref="FreshWhenReachable"/> later, so one transient failure does not pin
+    /// the default address for the life of the process.
+    /// </summary>
     private async Task ResolveOnceAsync()
     {
         lock (_gate)
         {
-            if (_resolved || _resolve is null)
+            if (_resolved || _resolve is null ||
+                (_resolveFailedAt is { } failedAt && _time.GetElapsedTime(failedAt) < FreshWhenReachable))
             {
                 return;
             }
@@ -326,7 +342,14 @@ internal sealed class Agent360Availability : IDisposable
 
         lock (_gate)
         {
+            if (text is null)
+            {
+                _resolveFailedAt = _time.GetTimestamp();
+                return;
+            }
+
             _resolved = true;
+            _resolveFailedAt = null;
             if (GrafanaEndpoint.ParseBase(text) is { } address)
             {
                 _baseUrl = address;

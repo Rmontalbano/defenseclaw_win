@@ -170,6 +170,79 @@ public sealed class Agent360AvailabilityTests
         Assert.Equal(2, raised);
     }
 
+    [Fact]
+    public async Task A_failed_resolve_is_tried_again_a_minute_later_not_pinned_to_the_default_for_good()
+    {
+        var clock = new FakeClock();
+        var calls = 0;
+        var probe = new ScriptedProbe { Answer = true };
+        using var availability = new Agent360Availability(
+            _ =>
+            {
+                calls++;
+                return calls == 1
+                    ? throw new TimeoutException("the CLI did not answer")
+                    : Task.FromResult<string?>("{\"grafana_url\":\"http://localhost:3300\"}");
+            },
+            probe,
+            clock);
+
+        await availability.RefreshAsync();
+        Assert.Equal(Agent360Link.DefaultBaseUrl, availability.BaseUrl);
+
+        // Not re-run on every look: only once the minute is up.
+        await availability.RefreshAsync();
+        Assert.Equal(1, calls);
+
+        clock.Advance(Agent360Availability.FreshWhenReachable + TimeSpan.FromSeconds(1));
+        await availability.RefreshAsync();
+        Assert.Equal(2, calls);
+        Assert.Equal("http://localhost:3300", availability.BaseUrl);
+        Assert.Equal("http://localhost:3300", probe.Addresses[^1]);
+
+        // Answered: kept, never asked again.
+        clock.Advance(TimeSpan.FromMinutes(10));
+        await availability.RefreshAsync();
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task A_look_cut_short_by_dispose_records_nothing_and_raises_nothing()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var probe = new CancellableProbe(started);
+        var availability = new Agent360Availability(null, probe);
+        var raised = 0;
+        availability.Changed += (_, _) => raised++;
+
+        var look = availability.RefreshAsync();
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        availability.Dispose();
+        await look.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Null(availability.Reachable);
+        Assert.Equal(0, raised);
+    }
+
+    /// <summary>Like the HTTP probe: waits until cancelled, and then answers "not reachable" rather than throwing.</summary>
+    private sealed class CancellableProbe(TaskCompletionSource started) : IGrafanaProbe
+    {
+        public async Task<bool> ProbeAsync(string baseUrl, CancellationToken cancellationToken)
+        {
+            started.SetResult();
+            try
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+
+            return true;
+        }
+    }
+
     // ---- the HTTP probe, over a fake handler ----
 
     private sealed class FakeHandler : HttpMessageHandler
