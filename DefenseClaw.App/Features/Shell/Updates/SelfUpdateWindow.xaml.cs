@@ -24,6 +24,7 @@ public sealed partial class SelfUpdateWindow : FluentWindow
         AppearanceService.Current?.Attach(this);
         DataContext = viewModel;
         PreviewKeyDown += OnPreviewKeyDown;
+        Closing += OnClosing;
         Closed += OnClosed;
         viewModel.ReviewClosed += OnReviewClosed;
     }
@@ -51,6 +52,24 @@ public sealed partial class SelfUpdateWindow : FluentWindow
     }
 
     private void OnReviewClosed(object? sender, EventArgs e) => Dispatcher.BeginInvoke(Close);
+
+    /// <summary>
+    /// The X during the install does what Cancel does: it asks the install to stop. The window stays until the install has stopped (or has
+    /// swapped the files and is restarting), so nothing keeps running behind a closed window.
+    /// </summary>
+    internal void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (_viewModel.Phase != SelfUpdatePhase.Installing)
+        {
+            return;
+        }
+
+        e.Cancel = true;
+        if (_viewModel.CancelCommand.CanExecute(null))
+        {
+            _viewModel.CancelCommand.Execute(null);
+        }
+    }
 
     private void OnClosed(object? sender, EventArgs e)
     {

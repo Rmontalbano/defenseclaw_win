@@ -190,6 +190,8 @@ internal sealed class SelfUpdateService : IDisposable
             return stage.Refusal ?? "The update could not be prepared.";
         }
 
+        // The last point a Cancel can stop the update: past this line the program files are swapped and the restart is asked for.
+        cancellationToken.ThrowIfCancellationRequested();
         progress?.Report("Replacing the program files…");
         var (swap, refusal) = _installer.Swap(staged, running);
         if (swap is null)

@@ -224,6 +224,8 @@ internal sealed class SelfUpdateInstaller
             return StageResult.Refuse(download.Problem);
         }
 
+        // From here on the work is local and quick, but a Cancel pressed now must still stop it before anything is swapped.
+        cancellationToken.ThrowIfCancellationRequested();
         progress?.Report("Checking the download…");
         if (download.Sha256 != expected)
         {
@@ -235,12 +237,23 @@ internal sealed class SelfUpdateInstaller
             return StageResult.Refuse(badEntries);
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         var unpacked = Path.Combine(directory, "files");
-        _ = Directory.CreateDirectory(unpacked);
+        try
+        {
+            _ = Directory.CreateDirectory(unpacked);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return StageResult.Refuse($"The staging folder {directory} could not be prepared: {ex.Message}");
+        }
+
         if (SelfUpdatePackage.Extract(zipPath, unpacked, _limits) is { } badExtract)
         {
             return StageResult.Refuse(badExtract);
         }
+
+        cancellationToken.ThrowIfCancellationRequested();
 
         var newApp = Path.Combine(unpacked, SelfUpdatePackage.AppExeName);
         var newHelper = Path.Combine(unpacked, SelfUpdatePackage.HelperExeName);
@@ -252,6 +265,7 @@ internal sealed class SelfUpdateInstaller
             }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         return new StageResult(new StagedUpdate(release.Version, directory, newApp, newHelper, expected, download.Length, notes), null);
     }
 

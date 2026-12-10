@@ -146,4 +146,35 @@ public sealed class SelfUpdateViewTests : IDisposable
             Assert.False(vm.InstallCommand.CanExecute(null));
         });
     }
+
+    [Fact]
+    public void The_x_during_the_install_asks_it_to_stop_and_keeps_the_review_open()
+    {
+        var services = NewServices(Available());
+
+        UiThread.Run(() =>
+        {
+            var vm = services.AppUpdate.ViewModel;
+            var window = (SelfUpdateWindow)Activator.CreateInstance(typeof(SelfUpdateWindow), BindingFlags.Instance | BindingFlags.NonPublic, null, [vm], null)!;
+            try
+            {
+                Assert.True(vm.TryMoveTo(SelfUpdatePhase.Loading));
+                Assert.True(vm.TryMoveTo(SelfUpdatePhase.Review));
+                Assert.True(vm.TryMoveTo(SelfUpdatePhase.Installing));
+                var closing = new System.ComponentModel.CancelEventArgs();
+
+                window.OnClosing(window, closing);
+
+                Assert.True(closing.Cancel);
+                Assert.Equal(SelfUpdatePhase.Installing, vm.Phase);
+                Assert.Equal("Cancelling…", vm.ProgressText);
+                Assert.False(vm.CancelCommand.CanExecute(null));
+            }
+            finally
+            {
+                Assert.True(vm.TryMoveTo(SelfUpdatePhase.Idle));
+                window.Close();
+            }
+        });
+    }
 }

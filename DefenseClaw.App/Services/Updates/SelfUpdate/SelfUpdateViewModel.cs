@@ -34,6 +34,7 @@ public sealed partial class SelfUpdateViewModel : ObservableObject, IDisposable
 {
     private readonly SelfUpdateService _service;
     private CancellationTokenSource? _cts;
+    private bool _cancelRequested;
 
     internal SelfUpdateViewModel(SelfUpdateService service)
     {
@@ -86,6 +87,7 @@ public sealed partial class SelfUpdateViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(InstallCommand))]
     [NotifyCanExecuteChangedFor(nameof(UpdateNowCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CancelCommand))]
     private SelfUpdatePhase _phase;
 
     [ObservableProperty]
@@ -219,14 +221,13 @@ public sealed partial class SelfUpdateViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanUpdateNow))]
     private async Task UpdateNowAsync()
     {
-        if (_service.Offered is not { } release)
+        if (_service.Offered is not { } release || !CanUpdateNow())
         {
             return;
         }
 
-        _cts?.Cancel();
-        _cts = new CancellationTokenSource();
-        var token = _cts.Token;
+        var operation = BeginOperation();
+        var token = operation.Token;
         ErrorText = string.Empty;
         ProgressText = string.Empty;
         ReviewTitle = $"DefenseClaw for Windows {release.Version}";
@@ -234,7 +235,7 @@ public sealed partial class SelfUpdateViewModel : ObservableObject, IDisposable
         SizeText = release.Zip is { Size: > 0 } zip ? FormatSize(zip.Size) : "unknown";
         ShaText = "Reading checksums.txt…";
         NotesAboutInstall = string.Empty;
-        Phase = SelfUpdatePhase.Loading;
+        _ = TryMoveTo(SelfUpdatePhase.Loading);
         ReviewRequested?.Invoke(this, EventArgs.Empty);
 
         (string? Sha256, string? Problem, IReadOnlyList<string> Notes) prepared;
@@ -244,7 +245,17 @@ public sealed partial class SelfUpdateViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException)
         {
-            Phase = SelfUpdatePhase.Idle;
+            if (IsCurrent(operation))
+            {
+                _ = TryMoveTo(SelfUpdatePhase.Idle);
+            }
+
+            return;
+        }
+
+        // A review that was cancelled (or replaced) while the checksums were read is over: its answer must not reopen it.
+        if (!IsCurrent(operation) || token.IsCancellationRequested || Phase != SelfUpdatePhase.Loading)
+        {
             return;
         }
 
@@ -253,13 +264,13 @@ public sealed partial class SelfUpdateViewModel : ObservableObject, IDisposable
         {
             ShaText = string.Empty;
             ErrorText = problem;
-            Phase = SelfUpdatePhase.Failed;
+            _ = TryMoveTo(SelfUpdatePhase.Failed);
             Refresh();
             return;
         }
 
         ShaText = prepared.Sha256 ?? string.Empty;
-        Phase = SelfUpdatePhase.Review;
+        _ = TryMoveTo(SelfUpdatePhase.Review);
     }
 
     private bool CanUpdateNow() => Phase is SelfUpdatePhase.Idle or SelfUpdatePhase.Failed && _service.Offered is not null;
@@ -268,53 +279,130 @@ public sealed partial class SelfUpdateViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanInstall))]
     private async Task InstallAsync()
     {
-        if (_service.Offered is not { } release)
+        if (_service.Offered is not { } release || !TryMoveTo(SelfUpdatePhase.Installing))
         {
             return;
         }
 
-        _cts?.Cancel();
-        _cts = new CancellationTokenSource();
-        Phase = SelfUpdatePhase.Installing;
+        var operation = BeginOperation();
+        _cancelRequested = false;
+        CancelCommand.NotifyCanExecuteChanged();
         ErrorText = string.Empty;
-        var progress = new Progress<string>(text => ProgressText = text);
+        var progress = new Progress<string>(text =>
+        {
+            if (IsCurrent(operation) && Phase == SelfUpdatePhase.Installing && !_cancelRequested)
+            {
+                ProgressText = text;
+            }
+        });
         string? failure;
+        var cancelled = false;
         try
         {
-            failure = await _service.InstallAsync(release, progress, _cts.Token).ConfigureAwait(true);
+            failure = await _service.InstallAsync(release, progress, operation.Token).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {
-            failure = "The update was cancelled. Nothing was installed.";
+            failure = null;
+            cancelled = true;
+        }
+
+        if (!IsCurrent(operation) || Phase != SelfUpdatePhase.Installing)
+        {
+            return;
+        }
+
+        if (cancelled)
+        {
+            // The install stopped before the files were swapped. Only now does the review close.
+            _cancelRequested = false;
+            ProgressText = string.Empty;
+            _ = TryMoveTo(SelfUpdatePhase.Idle);
+            ReviewClosed?.Invoke(this, EventArgs.Empty);
+            Refresh();
+            return;
         }
 
         if (failure is null)
         {
-            Phase = SelfUpdatePhase.Restarting;
+            _ = TryMoveTo(SelfUpdatePhase.Restarting);
             ProgressText = "The new version is installed. The app restarts now. If it does not, use Restart app in the tray menu.";
             ReviewClosed?.Invoke(this, EventArgs.Empty);
             return;
         }
 
+        _cancelRequested = false;
         ErrorText = failure;
-        Phase = SelfUpdatePhase.Failed;
+        _ = TryMoveTo(SelfUpdatePhase.Failed);
         Refresh();
     }
 
     private bool CanInstall() => Phase == SelfUpdatePhase.Review;
 
-    [RelayCommand]
+    /// <summary>
+    /// Cancel. During the review it closes it. During the install it asks the install to stop and keeps the window open until it has: the
+    /// install checks before it swaps any file, and once the swap is done the restart goes ahead and the window says so.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanCancel))]
     private void Cancel()
     {
+        if (Phase == SelfUpdatePhase.Installing)
+        {
+            if (!_cancelRequested)
+            {
+                _cancelRequested = true;
+                ProgressText = "Cancelling…";
+                _cts?.Cancel();
+                CancelCommand.NotifyCanExecuteChanged();
+            }
+
+            return;
+        }
+
         _cts?.Cancel();
         if (Phase != SelfUpdatePhase.Restarting)
         {
-            Phase = SelfUpdatePhase.Idle;
+            _ = TryMoveTo(SelfUpdatePhase.Idle);
         }
 
         ReviewClosed?.Invoke(this, EventArgs.Empty);
         Refresh();
     }
+
+    private bool CanCancel() => Phase != SelfUpdatePhase.Restarting && !(Phase == SelfUpdatePhase.Installing && _cancelRequested);
+
+    /// <summary>
+    /// The one place <see cref="Phase"/> changes. Every move not in this table is refused, so a late completion cannot put a closed review back
+    /// on screen or overwrite a running install.
+    /// </summary>
+    internal bool TryMoveTo(SelfUpdatePhase to)
+    {
+        var allowed = (Phase, to) switch
+        {
+            (SelfUpdatePhase.Idle or SelfUpdatePhase.Failed, SelfUpdatePhase.Loading) => true,
+            (SelfUpdatePhase.Loading, SelfUpdatePhase.Review or SelfUpdatePhase.Failed or SelfUpdatePhase.Idle) => true,
+            (SelfUpdatePhase.Review, SelfUpdatePhase.Installing or SelfUpdatePhase.Idle) => true,
+            (SelfUpdatePhase.Installing, SelfUpdatePhase.Restarting or SelfUpdatePhase.Failed or SelfUpdatePhase.Idle) => true,
+            (SelfUpdatePhase.Failed, SelfUpdatePhase.Idle) => true,
+            _ => false,
+        };
+        if (allowed)
+        {
+            Phase = to;
+        }
+
+        return allowed;
+    }
+
+    private CancellationTokenSource BeginOperation()
+    {
+        var previous = _cts;
+        _cts = new CancellationTokenSource();
+        previous?.Cancel();
+        return _cts;
+    }
+
+    private bool IsCurrent(CancellationTokenSource operation) => ReferenceEquals(_cts, operation);
 
     /// <summary>The release page, for "Release notes": only a link into this app's repository.</summary>
     [RelayCommand]
