@@ -73,6 +73,7 @@ public partial class App : Application
     private TrayIconService? _tray;
     private DashboardHost? _dashboard;
     private DateTimeOffset _lastFaultDialogUtc = DateTimeOffset.MinValue;
+    private readonly ExitGuard _exitGuard = new();
 
     /// <summary>Owns the look (style and light/dark); created before anything can paint. See <see cref="ApplyTheme"/>.</summary>
     private AppearanceService? _appearance;
@@ -299,7 +300,46 @@ public partial class App : Application
     /// silently abandoned. So nothing escapes: a fault is logged and said in a tray toast, and so is an exit that
     /// cannot go ahead because the config editor is busy (see <see cref="ClearEditorForExitAsync"/>).
     /// </summary>
-    private async void ExitApplication(bool restart = false)
+    private async void ExitApplication(bool restart = false) => _ = await RunExitOnceAsync(_exitGuard, () => ExitCoreAsync(restart));
+
+    /// <summary>One exit or restart at a time: the second Exit or Restart, say during the self-update hand-off wait, is ignored.</summary>
+    internal sealed class ExitGuard
+    {
+        private int _state;
+
+        public bool IsExiting => Volatile.Read(ref _state) != 0;
+
+        public bool TryBegin() => Interlocked.CompareExchange(ref _state, 1, 0) == 0;
+
+        /// <summary>Frees the guard when this copy stays up; keeps it held once shutdown has begun.</summary>
+        public void Finish(bool shuttingDown) => Volatile.Write(ref _state, shuttingDown ? 2 : 0);
+    }
+
+    /// <summary>Runs <paramref name="exit"/> unless another exit is under way. False when it did not run.</summary>
+    internal static async Task<bool> RunExitOnceAsync(ExitGuard guard, Func<Task<bool>> exit)
+    {
+        ArgumentNullException.ThrowIfNull(guard);
+        ArgumentNullException.ThrowIfNull(exit);
+        if (!guard.TryBegin())
+        {
+            return false;
+        }
+
+        var shuttingDown = false;
+        try
+        {
+            shuttingDown = await exit().ConfigureAwait(true);
+        }
+        finally
+        {
+            guard.Finish(shuttingDown);
+        }
+
+        return true;
+    }
+
+    /// <summary>The exit itself. True when <see cref="Application.Shutdown()"/> was called; false when this copy stays up.</summary>
+    private async Task<bool> ExitCoreAsync(bool restart)
     {
         try
         {
@@ -321,7 +361,7 @@ public partial class App : Application
 
                 if (answer != MessageBoxResult.Yes)
                 {
-                    return;
+                    return false;
                 }
             }
 
@@ -336,7 +376,7 @@ public partial class App : Application
 
             if (!clearance.MayExit)
             {
-                return;
+                return false;
             }
 
             // A restart starts its successor only now that nothing can stop the exit; if it cannot start, this copy stays up.
@@ -347,12 +387,13 @@ public partial class App : Application
                 if (!launched)
                 {
                     _tray?.Notify("DefenseClaw", launchError ?? "The app could not be restarted.", NotificationIcon.Warning);
-                    return;
+                    return false;
                 }
             }
 
             _dashboard?.CloseForExit();
             Shutdown();
+            return true;
         }
         catch (Exception ex)
         {
@@ -365,6 +406,8 @@ public partial class App : Application
             {
                 // The toast is a courtesy; the crash log above has the fault.
             }
+
+            return false;
         }
     }
 
