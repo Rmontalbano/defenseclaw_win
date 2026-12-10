@@ -432,10 +432,25 @@ public sealed partial class SettingsPanelViewModel : PanelViewModelBase
         CliFound = found is not null;
         CliResolvedPath = found ?? "Not found on PATH or in the install directory";
 
+        // A managed layout's or a selected runtime's own CLI is pinned: it outranks the operator's choice, so the notes speak of it, not of "the file you chose".
+        var ownCli = paths.CliPathOverrideSource is CliPathOverrideSource.Managed or CliPathOverrideSource.Runtime;
+
         if (paths.CliPathOverrideRefusal is { } refused)
         {
-            // A saved choice the paths would not take (a hand-edited settings file): ignored, and said so where the operator looks.
+            // A saved choice the paths would not take (a hand-edited settings file, or a pinned install's own CLI): ignored, and said so where the operator looks.
             CliOverrideProblem = "The saved defenseclaw.exe path is ignored: " + refused;
+        }
+
+        if (ownCli)
+        {
+            CliSourceNote = found is null
+                ? "This install's own defenseclaw.exe is missing and nothing else was found."
+                : pinned is not null && string.Equals(found, pinned, StringComparison.OrdinalIgnoreCase)
+                    ? DefenseClawPaths.PinnedCliRefusal
+                    : "This install's own defenseclaw.exe is missing, so the automatic lookup is used instead.";
+        }
+        else if (paths.CliPathOverrideRefusal is not null)
+        {
             CliSourceNote = "The automatic lookup is used instead. " + (found is null ? "Nothing was found." : IsUnder(found, paths.BinDirectory) ? "Found in the install directory." : "Found on PATH.");
         }
         else if (found is null)

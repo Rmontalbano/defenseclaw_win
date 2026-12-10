@@ -5,6 +5,7 @@ using DefenseClaw.App.Services.Updates;
 using DefenseClaw.App.Tests.TestSupport;
 using DefenseClaw.App.ViewModels;
 using DefenseClaw.Core.Paths;
+using DefenseClaw.Core.Runtime;
 
 namespace DefenseClaw.App.Tests.Settings;
 
@@ -748,6 +749,29 @@ public sealed class SettingsPanelViewModelTests : IDisposable
         Assert.True(model.CliFound);
         Assert.Equal(exe, model.CliResolvedPath);
         Assert.Contains("The file you chose", model.CliSourceNote, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_managed_install_says_it_uses_its_own_cli_and_not_that_the_file_was_chosen_or_the_lookup_is_used()
+    {
+        var installation = TestInstallations.Managed(_temp.Path);
+        var paths = RuntimeEnvironment.CreatePaths(null, installation);
+        Assert.Equal(CliPathOverrideSource.Managed, paths.CliPathOverrideSource);
+        var cli = installation.Layout!.CliPath;
+        _ = Directory.CreateDirectory(Path.GetDirectoryName(cli)!);
+        File.WriteAllText(cli, "not really a program");
+
+        var model = Build(Create(paths: paths));
+
+        // A choice of the operator's, which the managed pin outranks.
+        UiThread.Run(() => model.ApplyCliOverride(MakeFile(@"tools\defenseclaw.exe")));
+        await model.LastCliRefresh;
+        await UiThread.Run(model.RefreshMachineFactsAsync);
+
+        Assert.True(model.CliFound);
+        Assert.Equal(cli, model.CliResolvedPath);
+        Assert.Equal(DefenseClawPaths.PinnedCliRefusal, model.CliSourceNote);
+        Assert.Equal("The saved defenseclaw.exe path is ignored: " + DefenseClawPaths.PinnedCliRefusal, model.CliOverrideProblem);
     }
 
     [Theory]

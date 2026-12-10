@@ -978,7 +978,8 @@ public sealed class AppServices : IDisposable
     private void OnCliPathOverrideRefused(object? sender, CliPathOverrideRefusedEventArgs e) =>
         RecordResolutionNote(
             "connection.cliPathOverride",
-            $"The saved defenseclaw.exe path \"{e.Path}\" is ignored: {e.Reason} The automatic lookup is used instead.");
+            $"The saved defenseclaw.exe path \"{e.Path}\" is ignored: {e.Reason}" +
+            (e.Reason == DefenseClawPaths.PinnedCliRefusal ? string.Empty : " The automatic lookup is used instead."));
 
     private void OnExecutableResolutionChanged(object? sender, ExecutableResolutionChangedEventArgs e) =>
         RecordResolutionNote(
