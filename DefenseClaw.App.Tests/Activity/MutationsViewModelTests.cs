@@ -228,11 +228,14 @@ public sealed class MutationsViewModelTests : IDisposable
     {
         private readonly TaskCompletionSource<MutationResult> _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public int Calls { get; private set; }
+        private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Completes when the read has begun (the view-model may await a cancellation before it calls the read).</summary>
+        public Task Started => _started.Task;
 
         public async Task<MutationResult> ReadAsync(int limit, TimeSpan? timeout, CancellationToken token)
         {
-            Calls++;
+            _started.TrySetResult();
             await _done.Task.WaitAsync(token).ConfigureAwait(false);
             return _done.Task.Result;
         }
@@ -247,6 +250,7 @@ public sealed class MutationsViewModelTests : IDisposable
         var model = new ActivityMutationsViewModel(read.ReadAsync);
 
         var load = model.LoadAsync();
+        await read.Started;
         Assert.True(model.IsLoading);
         model.Cancel();
         await load;
@@ -271,6 +275,7 @@ public sealed class MutationsViewModelTests : IDisposable
         Assert.True(model.HasLoaded);
 
         var refresh = model.LoadAsync();
+        await second.Started;
         Assert.True(model.IsLoading);
         model.Cancel();
         await refresh;
