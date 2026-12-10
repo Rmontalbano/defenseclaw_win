@@ -29,7 +29,7 @@ public sealed class GatewayLifecycleAdminTests
         public Action? AfterOrdinaryRun { get; set; }
         public int UserStopped { get; private set; }
 
-        public Harness(AdminRig rig, InstallationGuard? installation = null)
+        public Harness(AdminRig rig, InstallationGuard? installation = null, Func<bool>? upgradeRunning = null)
         {
             Rig = rig;
             var guard = installation ?? new InstallationGuard(TestInstallations.UserDefault());
@@ -52,7 +52,8 @@ public sealed class GatewayLifecycleAdminTests
                     return Task.CompletedTask;
                 },
                 () => UserStopped++,
-                rig.Service)
+                rig.Service,
+                upgradeRunning: upgradeRunning)
             {
                 Confirmer = (_, action) =>
                 {
@@ -266,6 +267,60 @@ public sealed class GatewayLifecycleAdminTests
         Assert.Empty(h.Reviews);
         Assert.Empty(rig.Elevator.Requests);
         Assert.Equal(TestInstallations.Managed().BlockedReason, Assert.Single(h.Notices).Message);
+    }
+
+    // ------------------------------------------------------------------ an upgrade that begins between steps (CUST-507 review M2)
+
+    [Fact]
+    public async Task An_upgrade_the_guard_learns_of_during_the_first_step_stops_the_plan_before_the_next_and_says_how_far_it_got()
+    {
+        var rig = new AdminRig { ModeOn = true };
+        var guard = new InstallationGuard(TestInstallations.UserDefault());
+        rig.Elevator.OnRun = request =>
+        {
+            if (request.Verb == AdminVerb.InstallCopy)
+            {
+                rig.InstallHelper();
+                rig.InstallCopy(AdminRig.Gateway);
+                guard.SetUpgradeRunning(true);
+            }
+
+            rig.LeaveResult(request.Verb, 0, "ok");
+        };
+        _ = await rig.Service.RefreshAsync();
+        var h = new Harness(rig, guard);
+
+        await h.Lifecycle.RunAsync(GatewayAction.Start);
+
+        Assert.Equal(new[] { AdminVerb.InstallCopy }, rig.Elevator.Requests.Select(r => r.Verb).ToArray());
+        var notice = h.Notices[^1];
+        Assert.Equal(ToastLevel.Warning, notice.Level);
+        Assert.Equal("Stopped after 1 of 2 steps. " + CliRunner.UpgradeInProgressReason, notice.Message);
+        Assert.False(h.Lifecycle.IsRunning);
+    }
+
+    [Fact]
+    public async Task An_upgrade_the_runner_holds_before_the_guard_hears_of_it_stops_the_plan_before_the_first_step()
+    {
+        var rig = new AdminRig { ModeOn = true };
+        var upgrading = false;
+        _ = await rig.Service.RefreshAsync();
+        var h = new Harness(rig, upgradeRunning: () => upgrading);
+
+        // The upgrade begins while the review is open: the review itself was clean.
+        h.Lifecycle.ReviewConfirmer = (_, review) =>
+        {
+            h.Reviews.Add(review);
+            upgrading = true;
+            return true;
+        };
+
+        await h.Lifecycle.RunAsync(GatewayAction.Start);
+
+        Assert.Single(h.Reviews);
+        Assert.Empty(rig.Elevator.Requests);
+        Assert.Empty(rig.Manifest.Written);
+        Assert.Equal("Nothing was run. " + CliRunner.UpgradeInProgressReason, h.Notices[^1].Message);
     }
 
     // ------------------------------------------------------------------ stop

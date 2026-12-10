@@ -931,7 +931,15 @@ public sealed partial class CliRunner : IDisposable
     /// then nothing is entered, <paramref name="refusal"/> says why (<see cref="ChangeStillRunningReason"/>) and the result is null. The check and the
     /// entry are one step under the runner's lock, so no change can start between them, and none already running is left to race the installer.
     /// </summary>
-    public IDisposable? TryEnterUpgradeRun(out string? refusal) => EnterUpgradeRunCore(refuseWhileChanging: true, out refusal);
+    /// <remarks>It also refuses while <see cref="UpgradeBlocker"/> gives a reason.</remarks>
+    public IDisposable? TryEnterUpgradeRun(out string? refusal) =>EnterUpgradeRunCore(refuseWhileChanging: true, out refusal);
+
+    /// <summary>
+    /// Work outside this runner that an upgrade must not begin under (a gateway start, stop or restart, whose elevated steps do not run here):
+    /// returns why, or null when there is none. Asked by <see cref="TryEnterUpgradeRun"/> under the runner's lock, so whatever it reads must never
+    /// wait on this runner. Set once by the composition that knows both sides.
+    /// </summary>
+    public Func<string?>? UpgradeBlocker { get; set; }
 
     private IDisposable? EnterUpgradeRunCore(bool refuseWhileChanging, out string? refusal)
     {
@@ -941,6 +949,12 @@ public sealed partial class CliRunner : IDisposable
             if (refuseWhileChanging && _inFlight.Any(r => r.ChangesState))
             {
                 refusal = ChangeStillRunningReason;
+                return null;
+            }
+
+            if (refuseWhileChanging && UpgradeBlocker?.Invoke() is { } blocked)
+            {
+                refusal = blocked;
                 return null;
             }
 

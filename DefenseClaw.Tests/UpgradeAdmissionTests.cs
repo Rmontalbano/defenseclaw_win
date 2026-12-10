@@ -99,6 +99,27 @@ public sealed class UpgradeAdmissionTests
     }
 
     [Fact]
+    public void An_upgrade_cannot_begin_while_the_blocker_names_work_outside_the_runner_and_can_once_it_clears()
+    {
+        using var temp = new TempDirectory();
+        var runner = Runner(temp);
+        string? outside = "A gateway action is running.";
+        runner.UpgradeBlocker = () => outside;
+
+        Assert.Null(runner.TryEnterUpgradeRun(out var refusal));
+        Assert.Equal("A gateway action is running.", refusal);
+        Assert.False(runner.IsUpgradeRunning);
+
+        // The unconditional entry (a caller that has already decided) is not held back.
+        runner.EnterUpgradeRun().Dispose();
+
+        outside = null;
+        using var scope = runner.TryEnterUpgradeRun(out refusal);
+        Assert.NotNull(scope);
+        Assert.Null(refusal);
+    }
+
+    [Fact]
     public async Task A_read_running_does_not_hold_an_upgrade_back()
     {
         using var temp = new TempDirectory();

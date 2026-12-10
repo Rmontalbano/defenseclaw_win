@@ -257,6 +257,9 @@ public sealed class AppServices : IDisposable
         // The one start / stop / restart path: the tray, the palette and every "Start gateway" button go through it.
         GatewayLifecycle = GatewayLifecycle.Create(this);
 
+        // The in-app runtime upgrade does not begin while a gateway action is under review, running elevated steps or checking the start held.
+        Cli.UpgradeBlocker = GatewayLifecycle.UpgradeBlockReason;
+
         // Whether the local observability stack can be offered: one read-only Docker look, shared by the Setup card and the palette's
         // rows. Idle (no timer, no process) until one of them asks.
         LocalStack = new LocalStackAvailability(dockerProbe ?? DockerProbe.CreateDefault(Paths));

@@ -34,6 +34,7 @@ internal sealed class GatewayLifecycle
     private readonly IGatewayAdministrator? _administrator;
     private readonly Func<bool>? _codexRunning;
     private readonly Action<string, string>? _recordActivity;
+    private readonly Func<bool>? _upgradeRunning;
     private readonly object _stateGate = new();
     private GatewayActionState _state = GatewayActionState.Idle;
     private long _claimId;
@@ -53,6 +54,7 @@ internal sealed class GatewayLifecycle
     /// <param name="markUserStopped">Remembers that the operator stopped the gateway, which vetoes the automatic start for the session.</param>
     /// <param name="codexRunning">Whether Codex is running now (null: never asked). While it is, every review carries the "Codex is running" warning (CUST-352).</param>
     /// <param name="recordActivity">Writes a line to Activity (title, text) for a start that did not hold; null where there is no Activity.</param>
+    /// <param name="upgradeRunning">Whether a runtime upgrade holds the runner now (<c>CliRunner.IsUpgradeRunning</c>), asked before each elevated step; null: only the installation guard is asked.</param>
     public GatewayLifecycle(
         Func<GatewaySnapshot> snapshot,
         InstallationGuard installation,
@@ -61,8 +63,10 @@ internal sealed class GatewayLifecycle
         Action markUserStopped,
         IGatewayAdministrator? administrator = null,
         Func<bool>? codexRunning = null,
-        Action<string, string>? recordActivity = null)
+        Action<string, string>? recordActivity = null,
+        Func<bool>? upgradeRunning = null)
     {
+        _upgradeRunning = upgradeRunning;
         _snapshot = snapshot ?? throw new ArgumentNullException(nameof(snapshot));
         _installation = installation ?? throw new ArgumentNullException(nameof(installation));
         _run = run ?? throw new ArgumentNullException(nameof(run));
@@ -86,7 +90,8 @@ internal sealed class GatewayLifecycle
             () => services.GatewayAutoStart.MarkUserStopped(),
             services.GatewayAdmin,
             () => services.AgentProcesses.CodexRunning(),
-            (title, message) => RecordInActivity(services, title, message))
+            (title, message) => RecordInActivity(services, title, message),
+            () => services.Cli.IsUpgradeRunning)
         {
             PostStartCheck = DefaultPostStartCheck,
         };
@@ -246,6 +251,20 @@ internal sealed class GatewayLifecycle
 
     /// <summary>The words for a gateway action refused because another one holds the state.</summary>
     internal const string BusyText = "Another gateway start, stop or restart is running. Try again when it ends.";
+
+    /// <summary>Why the in-app runtime upgrade cannot begin while a gateway action holds the state (any phase: review, run, post-start check).</summary>
+    internal const string UpgradeBlockedText = "A gateway start, stop or restart is running. Wait for it to finish, then upgrade.";
+
+    /// <summary>
+    /// <see cref="UpgradeBlockedText"/> while any gateway action holds the state, else null: the runner's upgrade blocker
+    /// (<c>CliRunner.UpgradeBlocker</c>). Takes only this lifecycle's own lock, which is never held while the runner's is taken.
+    /// </summary>
+    internal string? UpgradeBlockReason() => ActionState.IsBusy ? UpgradeBlockedText : null;
+
+    /// <summary>Why the next elevated step must not run now: the installation's reason (a read-only install, an upgrade the guard knows of), or a runtime upgrade the runner holds.</summary>
+    private string? StepBlockedReason(AdminPlan plan) =>
+        plan.Review!.GuardedBy(_installation).BlockedReason
+        ??(_upgradeRunning?.Invoke() == true ? CliRunner.UpgradeInProgressReason : null);
 
     /// <summary>The gateway state the gate is judged against: the monitor's current snapshot.</summary>
     public GatewaySnapshot Snapshot => _snapshot();
@@ -567,8 +586,19 @@ internal sealed class GatewayLifecycle
 
         _activeClaim?.Advance(GatewayActionPhase.Running);
         var last = string.Empty;
+        var done = 0;
         foreach (var step in plan.Steps)
         {
+            // Asked again before every step, not only at review: an upgrade (or a config change that made the install read-only) can begin while
+            // an earlier step's prompt was open, and the next step must not run under it. The notice says how far the plan got.
+            if (StepBlockedReason(plan) is { } stepBlocked)
+            {
+                var ran = done == 0 ? "Nothing was run." : $"Stopped after {done} of {plan.Steps.Count} steps.";
+                RaiseNotice(title, $"{ran} {stepBlocked}", ToastLevel.Warning);
+                await _refresh().ConfigureAwait(true);
+                return false;
+            }
+
             var outcome = await administrator.ExecuteAsync(plan, step, CancellationToken.None).ConfigureAwait(true);
             if (!outcome.Succeeded)
             {
@@ -578,6 +608,7 @@ internal sealed class GatewayLifecycle
             }
 
             last = outcome.Message;
+            done++;
         }
 
         if (!quiet)

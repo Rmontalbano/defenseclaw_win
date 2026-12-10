@@ -51,6 +51,28 @@ public sealed class InstallationUpgradeRunTests : IDisposable
         Assert.True(guard.Generation >= before + 2);
     }
 
+    [Theory]
+    [InlineData("Reviewing")]
+    [InlineData("Running")]
+    [InlineData("Verifying")]
+    public void The_in_app_upgrade_does_not_begin_while_a_gateway_action_holds_the_state_in_any_phase(string phaseName)
+    {
+        var phase = Enum.Parse<GatewayActionPhase>(phaseName);
+        var claim = _services.GatewayLifecycle.TryBegin(GatewayAction.Restart, GatewayActionSource.Shell);
+        Assert.NotNull(claim);
+        claim!.Advance(phase);
+
+        Assert.Null(_services.Cli.TryEnterUpgradeRun(out var refusal));
+        Assert.Equal(GatewayLifecycle.UpgradeBlockedText, refusal);
+        Assert.False(_services.Cli.IsUpgradeRunning);
+
+        claim.Dispose();
+
+        using var scope = _services.Cli.TryEnterUpgradeRun(out refusal);
+        Assert.NotNull(scope);
+        Assert.Null(refusal);
+    }
+
     [Fact]
     public void A_read_started_before_the_upgrade_is_not_current_afterwards()
     {
