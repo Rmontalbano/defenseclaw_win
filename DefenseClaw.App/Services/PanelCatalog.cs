@@ -117,6 +117,7 @@ public sealed class PanelCatalog : INavigationViewPageProvider
     private readonly AppServices _services;
     private readonly Dictionary<Type, FrameworkElement> _views = new();
     private readonly Dictionary<Type, PanelViewModelBase> _viewModels = new();
+    private readonly HashSet<PanelViewModelBase> _shownOnce = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
     /// Whether the dashboard window is one the operator can see and use. Starts true so a
@@ -414,6 +415,13 @@ public sealed class PanelCatalog : INavigationViewPageProvider
         if (!wasActive && viewModel.IsActive && ByViewType(view.GetType()) is { } descriptor)
         {
             RememberPanel(descriptor);
+
+            // A panel whose load threw is loaded again when it comes back on screen, not left empty until restart. Not on the
+            // first visit: GetPage has just started that load.
+            if (!_shownOnce.Add(viewModel) && viewModel.InitState == PanelInitState.Faulted)
+            {
+                _ = InitializeAsync(descriptor, viewModel);
+            }
 
             // The sidebar's "new since last visit" (CUST-265): this panel is being looked at, so its capsule goes and its marker moves.
             _ = _services.UnreadCounts.PanelShown(descriptor.Id);

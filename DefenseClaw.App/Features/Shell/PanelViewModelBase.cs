@@ -56,7 +56,9 @@ namespace DefenseClaw.App.ViewModels;
 /// </summary>
 public abstract class PanelViewModelBase : ObservableObject
 {
-    private int _initialized;
+    private readonly object _initGate = new();
+    private PanelInitState _initState;
+    private TaskCompletionSource? _initRun;
 
     protected PanelViewModelBase(AppServices services)
     {
@@ -143,11 +145,71 @@ public abstract class PanelViewModelBase : ObservableObject
         }
     }
 
-    /// <summary>Idempotent wrapper the shell calls; runs <see cref="InitializeAsync"/> once.</summary>
-    internal Task EnsureInitializedAsync(CancellationToken cancellationToken = default) =>
-        Interlocked.Exchange(ref _initialized, 1) == 0
-            ? InitializeAsync(cancellationToken)
-            : Task.CompletedTask;
+    /// <summary>
+    /// Idempotent wrapper the shell calls; runs <see cref="InitializeAsync"/> once to success. A caller that arrives while it runs
+    /// gets the same run (not a finished task), and a run that threw leaves the panel <see cref="PanelInitState.Faulted"/>, so the
+    /// next call tries again instead of leaving the panel empty until the app restarts.
+    /// </summary>
+    internal Task EnsureInitializedAsync(CancellationToken cancellationToken = default)
+    {
+        TaskCompletionSource run;
+        lock (_initGate)
+        {
+            switch (_initState)
+            {
+                case PanelInitState.Done:
+                    return Task.CompletedTask;
+                case PanelInitState.Running:
+                    return _initRun!.Task;
+            }
+
+            run = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _initRun = run;
+            _initState = PanelInitState.Running;
+        }
+
+        return RunInitializeAsync(run, cancellationToken);
+    }
+
+    /// <summary>Where the one-shot initialization stands; see <see cref="EnsureInitializedAsync"/>.</summary>
+    internal PanelInitState InitState
+    {
+        get
+        {
+            lock (_initGate)
+            {
+                return _initState;
+            }
+        }
+    }
+
+    private async Task RunInitializeAsync(TaskCompletionSource run, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await InitializeAsync(cancellationToken).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            lock (_initGate)
+            {
+                _initState = PanelInitState.Faulted;
+                _initRun = null;
+            }
+
+            _ = run.TrySetException(ex);
+            _ = run.Task.Exception; // Joiners see it; nobody joining must not turn it into an unobserved-task report.
+            throw;
+        }
+
+        lock (_initGate)
+        {
+            _initState = PanelInitState.Done;
+            _initRun = null;
+        }
+
+        _ = run.TrySetResult();
+    }
 
     /// <summary>
     /// Moves the panel between active and inactive, calling exactly one of
@@ -412,4 +474,16 @@ public abstract class PanelViewModelBase : ObservableObject
             target.RemoveAt(target.Count - 1);
         }
     }
+}
+
+/// <summary>
+/// A panel's one-shot initialization: not asked for yet, running (later callers join it), finished, or thrown (the next call
+/// runs it again).
+/// </summary>
+internal enum PanelInitState
+{
+    NotStarted,
+    Running,
+    Done,
+    Faulted,
 }
