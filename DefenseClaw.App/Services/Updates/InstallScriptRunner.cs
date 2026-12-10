@@ -240,10 +240,11 @@ public sealed class InstallScriptRunner
                 return Refused(request, ex.Message);
             }
 
-            _session.Begin();
             IInstallerProcess? process = null;
             try
             {
+                // Inside the try: a Begin that throws still ends the Activity entry and resumes what it paused.
+                _session.Begin();
                 try
                 {
                     process = _launcher.Start(launch);
@@ -266,7 +267,16 @@ public sealed class InstallScriptRunner
 
                 using (process)
                 {
-                    ProcessStarted?.Invoke(this, process.ProcessId);
+                    try
+                    {
+                        ProcessStarted?.Invoke(this, process.ProcessId);
+                    }
+#pragma warning disable CA1031 // A listener's fault must not abandon the wait for an installer that is already running.
+                    catch (Exception ex)
+#pragma warning restore CA1031
+                    {
+                        Trace.TraceWarning("install.ps1: a ProcessStarted listener threw " + ex.GetType().Name);
+                    }
 
                     // CancellationToken.None on purpose: nothing here ends an installer that is half-way through replacing the install.
                     var exit = await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
@@ -585,12 +595,17 @@ internal sealed class AppUpgradeSession : IUpgradeSession
     /// </summary>
     public void End()
     {
-        ReleaseDatabaseHandles(_services);
-
-        if (_pausedByUs)
+        try
         {
-            _pausedByUs = false;
-            _ = _services.Monitor.SetPaused(false);
+            ReleaseDatabaseHandles(_services);
+        }
+        finally
+        {
+            if (_pausedByUs)
+            {
+                _pausedByUs = false;
+                _ = _services.Monitor.SetPaused(false);
+            }
         }
     }
 

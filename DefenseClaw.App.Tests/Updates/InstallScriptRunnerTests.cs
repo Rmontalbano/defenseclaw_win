@@ -425,6 +425,45 @@ public sealed class InstallScriptRunnerTests : IDisposable
         Assert.Equal(1, blocking.Starts);
     }
 
+    private sealed class ThrowingSession(Events events) : IUpgradeSession
+    {
+        public void Begin()
+        {
+            events.Log.Add("pause");
+            throw new InvalidOperationException("synthetic: the audit probe could not be released");
+        }
+
+        public void End() => events.Log.Add("resume");
+    }
+
+    [Fact]
+    public async Task A_begin_that_throws_still_ends_the_activity_entry_resumes_and_frees_the_upgrade_scope()
+    {
+        var rig = await BuildAsync();
+        var runner = new InstallScriptRunner(_services.Cli, rig.Launcher, new ThrowingSession(rig.Events), environment: () => new Dictionary<string, string?>());
+
+        _ = await Assert.ThrowsAsync<InvalidOperationException>(() => runner.RunAsync(Request(rig)));
+
+        Assert.Empty(rig.Launcher.Requests);
+        Assert.Equal(new[] { "pause", "resume" }, rig.Events.Log);
+        Assert.DoesNotContain(_services.Cli.Activity, entry => entry.IsRunning);
+        Assert.False(_services.Cli.IsUpgradeRunning);
+        Assert.False(runner.IsRunning);
+    }
+
+    [Fact]
+    public async Task A_process_started_listener_that_throws_does_not_abandon_the_wait_for_the_installer()
+    {
+        var rig = await BuildAsync();
+        rig.Runner.ProcessStarted += (_, _) => throw new InvalidOperationException("synthetic listener fault");
+
+        var result = await rig.Runner.RunAsync(Request(rig));
+
+        Assert.True(result.Started);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(new[] { "pause+release", "start", "resume" }, rig.Events.Log);
+    }
+
     private sealed class BlockingLauncher : IInstallerLauncher
     {
         private readonly Task<int?> _exit;
