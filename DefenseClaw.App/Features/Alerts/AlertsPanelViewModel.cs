@@ -1564,7 +1564,6 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
             };
 
             var page = await (FallbackQuery is { } read ? read(query) : Services.Audit.QueryAsync(query, CancellationToken.None));
-            _lastFallbackLoad = DateTimeOffset.UtcNow;
 
             // The queue became the source while this ran: its rows are the list now, and these are not what it holds.
             if (_queueActive)
@@ -1577,6 +1576,9 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
             {
                 return;
             }
+
+            // Only a read whose rows are shown starts the 30 s throttle: a dropped one must not hold back the next fallback when the gateway drops again.
+            _lastFallbackLoad = DateTimeOffset.UtcNow;
 
             if (!_allFromAudit && Alerts.Count > 0)
             {

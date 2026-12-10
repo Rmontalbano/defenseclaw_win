@@ -280,6 +280,34 @@ public sealed class AlertsPanelQueueTests : IDisposable
     }
 
     [Fact]
+    public void A_dropped_audit_fallback_does_not_hold_back_the_next_one_when_the_gateway_drops_again()
+    {
+        StaThread.Run(async () =>
+        {
+            var reads = 0;
+            var held = new TaskCompletionSource<AuditPage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var vm = new AlertsPanelViewModel(_services)
+            {
+                FallbackQuery = _ => ++reads == 1 ? held.Task : Task.FromResult(new AuditPage(Array.Empty<AuditEvent>(), null, false)),
+            };
+            var down = GatewaySnapshot.Initial with { PolledAt = DateTimeOffset.UtcNow, AlertsUnavailable = "The gateway is not answering." };
+
+            // A fallback starts, the gateway comes back before it ends, and its rows are dropped.
+            vm.Apply(down);
+            vm.Apply(Snapshot(GatewayAlertRow("g1", "HIGH")));
+            held.SetResult(new AuditPage(Array.Empty<AuditEvent>(), null, false));
+            await vm.LastFallbackLoad;
+
+            // The gateway drops again within 30 s: the stale gateway rows must not stay under the "unavailable" note.
+            vm.Apply(down);
+            await vm.LastFallbackLoad;
+
+            Assert.Equal(2, reads);
+            Assert.Empty(Ids(vm));
+        });
+    }
+
+    [Fact]
     public void A_queue_that_stops_being_usable_gives_the_list_back_to_the_gateway()
     {
         Finding("a", 1, "HIGH");
