@@ -58,7 +58,9 @@ public sealed partial class InstallScriptUpgradeViewTests : IDisposable
 
         public IReadOnlyList<string> RunningProcessNames() => Processes;
 
-        public long? FreeDiskBytes(string path) => Free;
+        public Func<string, long?>? FreeHook { get; set; }
+
+        public long? FreeDiskBytes(string path) => FreeHook is { } hook ? hook(path) : Free;
 
         public long DatabaseBytes(string dataDirectory) => Databases;
 
@@ -79,10 +81,12 @@ public sealed partial class InstallScriptUpgradeViewTests : IDisposable
 
         public int Reads { get; private set; }
 
+        public Func<PostFlightFacts, Task<PostFlightFacts>>? Hook { get; set; }
+
         public Task<PostFlightFacts> ReadAsync(CancellationToken cancellationToken)
         {
             Reads++;
-            return Task.FromResult(Facts);
+            return Hook is { } hook ? hook(Facts) : Task.FromResult(Facts);
         }
     }
 
@@ -119,7 +123,7 @@ public sealed partial class InstallScriptUpgradeViewTests : IDisposable
 
     private static string Sha256(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
-    private Rig Build(InstallationContext? installation = null, bool serveScript = true, TimeProvider? time = null)
+    private Rig Build(InstallationContext? installation = null, bool serveScript = true, TimeProvider? time = null, Func<Task<CosignStatus>>? cosign = null)
     {
         var services = TestServices.Create(_temp, installation: installation);
         _owned.Add(services);
@@ -147,7 +151,7 @@ public sealed partial class InstallScriptUpgradeViewTests : IDisposable
             runner,
             probes,
             postFlight,
-            () => Task.FromResult(Ready),
+            cosign ?? (() => Task.FromResult(Ready)),
             reveal: _ => { },
             open: _ => { },
             leftovers: new Leftovers(),

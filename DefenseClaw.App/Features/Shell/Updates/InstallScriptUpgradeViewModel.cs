@@ -152,6 +152,12 @@ public sealed partial class InstallScriptUpgradeViewModel : ObservableObject, ID
     // Bumped by every read of the install state; a read that finds it changed was overtaken by a newer one and drops its answer.
     private int _readGeneration;
 
+    /// <summary>Moves whenever the staged script stops being current (a new target, a new download): a download that ends after it moved is dropped.</summary>
+    private int _stagingGeneration;
+
+    /// <summary>Moves with every pre-flight run: only the newest run's rows are shown, and only it clears the busy flag.</summary>
+    private int _preflightGeneration;
+
     // What the last run in this window says about the Roll back button: install.ps1 offers none after a usage error or a rollback.
     private bool _resultOffersRollback = true;
     private string? _resultRollbackNote;
@@ -522,6 +528,7 @@ public sealed partial class InstallScriptUpgradeViewModel : ObservableObject, ID
 
     private void ClearStaging()
     {
+        _stagingGeneration++;
         _staged = null;
         IsStaged = false;
         StagedPath = string.Empty;
@@ -544,6 +551,7 @@ public sealed partial class InstallScriptUpgradeViewModel : ObservableObject, ID
             return;
         }
 
+        var generation = ++_preflightGeneration;
         IsCheckingPreflight = true;
         try
         {
@@ -556,6 +564,12 @@ public sealed partial class InstallScriptUpgradeViewModel : ObservableObject, ID
             var recoverConfig = RecoverConfigInstalled();
 
             var report = await Task.Run(() => InstallScriptPreflight.Evaluate(_probes, blocked, dataDirectory, verification, detail, target, installedNow, recoverConfig)).ConfigureAwait(true);
+
+            // A newer run started while this one read (a download finished, the target or the installation changed): its rows win.
+            if (generation != _preflightGeneration)
+            {
+                return;
+            }
 
             PreflightRows.Clear();
             foreach (var row in report.Rows)
@@ -572,7 +586,10 @@ public sealed partial class InstallScriptUpgradeViewModel : ObservableObject, ID
         }
         finally
         {
-            IsCheckingPreflight = false;
+            if (generation == _preflightGeneration)
+            {
+                IsCheckingPreflight = false;
+            }
         }
     }
 
@@ -588,8 +605,11 @@ public sealed partial class InstallScriptUpgradeViewModel : ObservableObject, ID
         }
 
         ClearStaging();
+        var generation = _stagingGeneration;
+        var version = ScriptVersion;
+        var token = _disposed ? new CancellationToken(canceled: true) : _cts.Token;
         IsStaging = true;
-        StagingSummary = $"Downloading install.ps1 from release {ScriptVersion}…";
+        StagingSummary = $"Downloading install.ps1 from release {version}…";
 
         try
         {
@@ -604,8 +624,13 @@ public sealed partial class InstallScriptUpgradeViewModel : ObservableObject, ID
                 // No cosign answer; the signature is then reported as not verified.
             }
 
-            var result = await _upgrade.DownloadAndVerifyInstallScriptAsync(ScriptVersion, cosignPath, _cts.Token).ConfigureAwait(true);
-            ApplyStaging(result);
+            var result = await _upgrade.DownloadAndVerifyInstallScriptAsync(version, cosignPath, token).ConfigureAwait(true);
+
+            // The target changed while this downloaded: that release's script must not be staged under the new one.
+            if (generation == _stagingGeneration && string.Equals(version, ScriptVersion, StringComparison.OrdinalIgnoreCase))
+            {
+                ApplyStaging(result);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -788,10 +813,16 @@ public sealed partial class InstallScriptUpgradeViewModel : ObservableObject, ID
 
         IsReviewVisible = false;
         ReviewPhase = CommandReviewPhase.Running;
-        await RunInstallerAsync(kind == InstallReviewKind.Rollback).ConfigureAwait(true);
-        ReviewPhase = CommandReviewPhase.Review;
-        ReviewKind = InstallReviewKind.None;
-        Review = null;
+        try
+        {
+            await RunInstallerAsync(kind == InstallReviewKind.Rollback).ConfigureAwait(true);
+        }
+        finally
+        {
+            ReviewPhase = CommandReviewPhase.Review;
+            ReviewKind = InstallReviewKind.None;
+            Review = null;
+        }
     }
 
     private async Task StartGatewayAsync()
@@ -824,6 +855,10 @@ public sealed partial class InstallScriptUpgradeViewModel : ObservableObject, ID
     private async Task RunInstallerAsync(bool rollback)
     {
         var staged = _staged!;
+
+        // A post-flight read started before the run must not put pre-run facts back on screen during or after it.
+        _readGeneration++;
+        IsReadingPostFlight = false;
         HasResult = false;
         HasPostFlight = false;
         ClearVerdict();
