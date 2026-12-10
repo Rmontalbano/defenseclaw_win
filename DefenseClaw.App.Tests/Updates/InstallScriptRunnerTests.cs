@@ -425,6 +425,36 @@ public sealed class InstallScriptRunnerTests : IDisposable
         Assert.Equal(1, blocking.Starts);
     }
 
+    [Fact]
+    public async Task An_upgrade_started_while_a_change_is_running_is_refused_with_that_reason_and_nothing_is_launched()
+    {
+        var rig = await BuildAsync();
+        using var started = new ManualResetEventSlim();
+        CliInvocation? live = null;
+        _services.Cli.InvocationStarted += (_, i) => live ??= i;
+
+        // A state-changing run is held in flight (a synthetic child that waits); the upgrade is asked for while it runs.
+        var change = _services.Cli.RunExecutableAsync(
+            Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+            ["/c", "ping -n 30 127.0.0.1 >nul"],
+            options: CliRunOptions.Default with { OnProcessStarted = started.Set });
+        Assert.True(started.Wait(TestTimeouts.Ceiling));
+        Assert.True(_services.Cli.HasStateChangingRun);
+
+        var result = await rig.Runner.RunAsync(Request(rig));
+
+        Assert.False(result.Started);
+        Assert.Equal(CliRunner.ChangeStillRunningReason, result.FailureReason);
+        Assert.Equal(InstallOutcome.CouldNotStart, result.Exit.Outcome);
+        Assert.Empty(rig.Launcher.Requests);
+        Assert.Empty(rig.Events.Log);
+        Assert.False(_services.Cli.IsUpgradeRunning);
+        Assert.False(rig.Runner.IsRunning);
+
+        Assert.True(_services.Cli.Cancel(live!, out _));
+        _ = await change;
+    }
+
     private sealed class ThrowingSession(Events events) : IUpgradeSession
     {
         public void Begin()

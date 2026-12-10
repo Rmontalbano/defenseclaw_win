@@ -156,8 +156,15 @@ public sealed class InstallScriptRunner
             return Refused(request, "An install.ps1 run is already in flight.");
         }
 
-        // Every other change is refused for as long as the installer may be replacing the install (CliRunner.EnterUpgradeRun).
-        var upgradeScope = _cli.EnterUpgradeRun();
+        // Every other change is refused for as long as the installer may be replacing the install, and the upgrade does not begin under a change
+        // that is still running (CliRunner.TryEnterUpgradeRun).
+        var upgradeScope = _cli.TryEnterUpgradeRun(out var refusal);
+        if (upgradeScope is null)
+        {
+            Volatile.Write(ref _running, 0);
+            return Refused(request, refusal ?? CliRunner.ChangeStillRunningReason);
+        }
+
         try
         {
             return await RunCoreAsync(request, cancellationToken).ConfigureAwait(false);
