@@ -10,6 +10,22 @@ using Wpf.Ui.Controls;
 
 namespace DefenseClaw.App.ViewModels;
 
+/// <summary>What a Govern panel is running. Only one at a time: a second request waits (a read) or is refused (a command).</summary>
+internal enum GovernActivity
+{
+    /// <summary>Nothing runs.</summary>
+    Idle,
+
+    /// <summary>The list is being read (<c>&lt;noun&gt; list --json</c>).</summary>
+    Reading,
+
+    /// <summary>A reviewed, state-changing command runs.</summary>
+    Mutating,
+
+    /// <summary>A read-only detail command runs (<c>info</c> / <c>status</c>).</summary>
+    Inspecting,
+}
+
 /// <summary>Where a Govern list is in its life. "Nothing found" and "could not look" are different states.</summary>
 public enum GovernState
 {
@@ -81,7 +97,15 @@ public abstract partial class GovernPanelViewModelBase : PanelViewModelBase, IGo
 
     private readonly List<GovernRow> _allRows = new();
     private readonly List<GovernRow> _artifacts = new();
-    private bool _loadRunning;
+
+    /// <summary>
+    /// What the panel is running: the one place a read, a state-changing command or a detail read may start (<see cref="TryBegin"/>).
+    /// <see cref="IsBusy"/> is derived from it, so one run ending can never clear the busy state of another (CUST-507).
+    /// </summary>
+    private GovernActivity _activity = GovernActivity.Idle;
+
+    /// <summary>A read was asked for while a command or a detail read ran: it runs when that ends, not beside it.</summary>
+    private bool _readAfterCommand;
     private bool _reloadRequested;
     private bool _everRequested;
     private bool _scopeReloadEnabled;
@@ -96,6 +120,8 @@ public abstract partial class GovernPanelViewModelBase : PanelViewModelBase, IGo
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsIdle))]
     [NotifyPropertyChangedFor(nameof(CanScan))]
+    [NotifyCanExecuteChangedFor(nameof(RefreshCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmYesCommand))]
     private bool _isBusy;
 
     [ObservableProperty] private string _filterText = string.Empty;
@@ -346,6 +372,36 @@ public abstract partial class GovernPanelViewModelBase : PanelViewModelBase, IGo
 
     public bool IsIdle => !IsBusy;
 
+    /// <summary>What the panel is running now (test seam and the header caption).</summary>
+    internal GovernActivity Activity => _activity;
+
+    /// <summary>
+    /// Starts <paramref name="activity"/> when nothing else runs; false (and nothing changed) otherwise. Every read, state-changing command
+    /// and detail read of the panel starts here, so two of them never overlap.
+    /// </summary>
+    private bool TryBegin(GovernActivity activity)
+    {
+        if (_activity != GovernActivity.Idle || IsBusy)
+        {
+            return false;
+        }
+
+        _activity = activity;
+        IsBusy = true;
+        return true;
+    }
+
+    /// <summary>Ends what <see cref="TryBegin"/> started.</summary>
+    private void EndActivity()
+    {
+        _activity = GovernActivity.Idle;
+        IsBusy = false;
+    }
+
+    /// <summary>Shows that the panel is busy and the request was not started.</summary>
+    private void ShowStillRunning() =>
+        ShowResult("Please wait", "Another command is running. Try again when it finishes.", InfoBarSeverity.Informational);
+
     /// <summary>The review's fields, flat, for callers that only need one of them.</summary>
     public string ConfirmHeading => ConfirmReview?.Title ?? string.Empty;
 
@@ -414,7 +470,7 @@ public abstract partial class GovernPanelViewModelBase : PanelViewModelBase, IGo
 
     /// <summary>The header caption: what the numbers are as of, or that a read is in flight.</summary>
     public string HeaderStatusText =>
-        IsBusy && _loadRunning ? "Reading…"
+        _activity == GovernActivity.Reading ? "Reading…"
         : _lastLoadedAt is { } at ? $"as of {at.LocalDateTime:HH:mm}"
         : string.Empty;
 
@@ -459,8 +515,11 @@ public abstract partial class GovernPanelViewModelBase : PanelViewModelBase, IGo
 
     protected override void OnDeactivated() => Services.ConfigReloaded -= OnConfigReloaded;
 
-    /// <summary>Re-read the list (Refresh button, F5). Also looks for the scanner again, so installing it needs no restart.</summary>
-    [RelayCommand]
+    /// <summary>
+    /// Re-read the list (Refresh button, F5). Also looks for the scanner again, so installing it needs no restart. Off while anything runs, so
+    /// F5 (which asks <c>CanExecute</c>) obeys the same rule as the button.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private Task RefreshAsync()
     {
         _scannerProbeStarted = false;
@@ -557,26 +616,31 @@ public abstract partial class GovernPanelViewModelBase : PanelViewModelBase, IGo
     /// <summary>
     /// Reads the list. A request that arrives while a read is running is dropped (activation and Refresh: the
     /// running read is about to deliver the same data), or queued when <paramref name="queueIfBusy"/> is set (a
-    /// scope change: the running read asked for the wrong scope).
+    /// scope change: the running read asked for the wrong scope). A request that arrives while a command or a detail read runs is
+    /// remembered and runs when that ends: a read never starts beside a command, so it can never end the command's busy state.
     /// </summary>
     protected async Task LoadAsync(bool queueIfBusy = false)
     {
         _everRequested = true;
         Trust.MarkPending();
 
-        if (_loadRunning)
+        if (_activity == GovernActivity.Reading)
         {
             _reloadRequested |= queueIfBusy;
             return;
         }
 
-        _loadRunning = true;
+        if (!TryBegin(GovernActivity.Reading))
+        {
+            _readAfterCommand = true;
+            return;
+        }
+
         try
         {
             do
             {
                 _reloadRequested = false;
-                IsBusy = true;
                 NotifyStateFlags();
                 await LoadOnceAsync().ConfigureAwait(true);
             }
@@ -589,10 +653,21 @@ public abstract partial class GovernPanelViewModelBase : PanelViewModelBase, IGo
         }
         finally
         {
-            _loadRunning = false;
-            IsBusy = false;
+            EndActivity();
             NotifyStateFlags();
         }
+    }
+
+    /// <summary>Runs the read that was asked for while a command or a detail read ran (see <see cref="LoadAsync"/>); nothing when none was.</summary>
+    private Task RunDeferredReadAsync()
+    {
+        if (!_readAfterCommand)
+        {
+            return Task.CompletedTask;
+        }
+
+        _readAfterCommand = false;
+        return LoadAsync(queueIfBusy: true);
     }
 
     private async Task LoadOnceAsync()
@@ -736,6 +811,9 @@ public abstract partial class GovernPanelViewModelBase : PanelViewModelBase, IGo
         _artifacts.Clear();
         _lastLoadedAt = null;
         _loadedScopeKey = null;
+
+        // The error state replaces the rows: a warning about "the last good read" would describe rows that are gone.
+        RefreshWarning = null;
         ErrorTitle = title;
         ErrorMessage = message;
         State = failedState;
@@ -957,7 +1035,7 @@ public abstract partial class GovernPanelViewModelBase : PanelViewModelBase, IGo
 
         if (IsBusy)
         {
-            ShowResult("Please wait", "Another command is running. Try again when it finishes.", InfoBarSeverity.Informational);
+            ShowStillRunning();
             return;
         }
 
@@ -1187,7 +1265,12 @@ public abstract partial class GovernPanelViewModelBase : PanelViewModelBase, IGo
             return;
         }
 
-        IsBusy = true;
+        if (!TryBegin(GovernActivity.Inspecting))
+        {
+            ShowStillRunning();
+            return;
+        }
+
         try
         {
             var invocation = await RunCliAsync(argv, ExactTargetsJson).ConfigureAwait(true);
@@ -1217,8 +1300,10 @@ public abstract partial class GovernPanelViewModelBase : PanelViewModelBase, IGo
         }
         finally
         {
-            IsBusy = false;
+            EndActivity();
         }
+
+        await RunDeferredReadAsync().ConfigureAwait(true);
     }
 
     /// <summary>Scope flags for the read-only detail verb. Default: the row's connector.</summary>
@@ -1273,6 +1358,13 @@ public abstract partial class GovernPanelViewModelBase : PanelViewModelBase, IGo
     /// <summary>Opens the confirm overlay for <paramref name="plan"/>. Nothing runs until the operator confirms.</summary>
     protected void BeginReview(GovernPlan plan)
     {
+        // Nothing is reviewed while something runs (the install forms and the bulk Scan come here without a check of their own).
+        if (IsBusy)
+        {
+            ShowStillRunning();
+            return;
+        }
+
         // Every state-changing command of every Govern panel passes through here: a partial, failed, unfinished or old list
         // never gets as far as a review, whatever button or menu item asked.
         if (RefuseUntrustedChange() || RefuseExpandingTarget(plan.Argv))
@@ -1297,9 +1389,19 @@ public abstract partial class GovernPanelViewModelBase : PanelViewModelBase, IGo
         IsConfirmOpen = true;
     }
 
-    [RelayCommand]
+    /// <summary>
+    /// Runs the reviewed plan. Off while anything runs (a read that started after the review opened, from a scope change or a re-activation);
+    /// the review then stays open and is confirmed once that ends, so a second command can never run beside the first.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ConfirmYesAsync()
     {
+        if (IsBusy)
+        {
+            ShowStillRunning();
+            return;
+        }
+
         IsConfirmOpen = false;
         var plan = _pendingPlan;
         _pendingPlan = null;
@@ -1350,8 +1452,13 @@ public abstract partial class GovernPanelViewModelBase : PanelViewModelBase, IGo
 
     private async Task RunMutationAsync(GovernPlan plan)
     {
+        if (!TryBegin(GovernActivity.Mutating))
+        {
+            ShowStillRunning();
+            return;
+        }
+
         var succeeded = false;
-        IsBusy = true;
         try
         {
             var options = plan.Timeout is { } timeout ? ExactTargets with { Timeout = timeout } : ExactTargets;
@@ -1382,16 +1489,28 @@ public abstract partial class GovernPanelViewModelBase : PanelViewModelBase, IGo
         {
             ShowResult("Command refused", ex.Message, InfoBarSeverity.Error);
         }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Anything else: whether the command ran is unknown, so it is shown as failed and the list is read again.
+            ShowResult("Command failed", $"{ex.Message} The list is read again.", InfoBarSeverity.Error);
+            _readAfterCommand = true;
+        }
         finally
         {
-            IsBusy = false;
+            EndActivity();
         }
 
-        // Follow-up reads are gated on the exit code: a failed command leaves the list as it was.
+        // Follow-up reads are gated on the exit code: a failed command leaves the list as it was. A read asked for while the command ran
+        // (Refresh, a scope change, a re-activation) runs now.
         if (succeeded)
         {
+            _readAfterCommand = false;
             plan.OnSuccess?.Invoke();
             await LoadAsync(queueIfBusy: true).ConfigureAwait(true);
+        }
+        else
+        {
+            await RunDeferredReadAsync().ConfigureAwait(true);
         }
     }
 
