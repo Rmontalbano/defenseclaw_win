@@ -256,6 +256,30 @@ public sealed class AlertsPanelQueueTests : IDisposable
     }
 
     [Fact]
+    public void An_audit_fallback_that_ends_after_the_gateway_came_back_does_not_replace_the_gateways_rows()
+    {
+        StaThread.Run(async () =>
+        {
+            var held = new TaskCompletionSource<AuditPage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var vm = new AlertsPanelViewModel(_services) { FallbackQuery = _ => held.Task };
+
+            // The gateway is not serving alerts: the audit fallback starts and is slow.
+            vm.Apply(GatewaySnapshot.Initial with { PolledAt = DateTimeOffset.UtcNow, AlertsUnavailable = "The gateway is not answering." });
+            Assert.False(vm.LastFallbackLoad.IsCompleted);
+
+            // The gateway answers before the fallback does.
+            vm.Apply(Snapshot(GatewayAlertRow("g1", "HIGH")));
+            Assert.Equal(new[] { "g1" }, Ids(vm));
+
+            held.SetResult(new AuditPage(Array.Empty<AuditEvent>(), null, false));
+            await vm.LastFallbackLoad;
+
+            Assert.Equal(new[] { "g1" }, Ids(vm));
+            Assert.Contains("GET /alerts", vm.SourceNote, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
     public void A_queue_that_stops_being_usable_gives_the_list_back_to_the_gateway()
     {
         Finding("a", 1, "HIGH");

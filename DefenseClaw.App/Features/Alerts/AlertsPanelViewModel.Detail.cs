@@ -284,6 +284,12 @@ public sealed partial class AlertsPanelViewModel
     /// </summary>
     private async Task OpenIdReviewAsync(string verb, (List<string> Ids, int Skipped) set, string setName)
     {
+        // The confirmed command of the open review is running: it must not be reset under it (see OpenReviewAsync).
+        if (!CanCancelReview)
+        {
+            return;
+        }
+
         var (ids, skipped) = set;
         if (ids.Count == 0)
         {
@@ -317,7 +323,7 @@ public sealed partial class AlertsPanelViewModel
             CommandNote = "This command runs when you confirm. --yes is the CLI's confirmation for more than one id.";
             SetChunkText();
             SetReviewError(string.Empty);
-            IsReviewOpen = true;
+            EnterReviewPhase(AckReviewPhase.Reviewing);
         }
         finally
         {

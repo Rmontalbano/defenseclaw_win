@@ -439,7 +439,51 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
     /// The confirm button is live only for a preview that ran to exit 0, matched something, and is
     /// not being redone or applied right now - the follow-up is gated on the previous exit code.
     /// </summary>
-    public bool CanConfirmReview => PreviewSucceeded && PreviewMatched > 0 && !IsPreviewing && !IsApplying && CanChangeInstallation;
+    public bool CanConfirmReview => _reviewPhase == AckReviewPhase.Reviewing && PreviewSucceeded && PreviewMatched > 0 && CanChangeInstallation;
+
+    /// <summary>
+    /// Where the acknowledge / dismiss review stands. <see cref="IsReviewOpen"/>, <see cref="IsPreviewing"/> and <see cref="IsApplying"/> are
+    /// derived from it and set only in <see cref="EnterReviewPhase"/>. Whether the last preview can be applied (ready or failed) is
+    /// <see cref="PreviewSucceeded"/> within <see cref="AckReviewPhase.Reviewing"/>.
+    /// </summary>
+    internal enum AckReviewPhase
+    {
+        /// <summary>No dialog.</summary>
+        Closed,
+
+        /// <summary>The dialog is up and the dry run is running.</summary>
+        Previewing,
+
+        /// <summary>The dialog is up and the dry run has ended (ok or not).</summary>
+        Reviewing,
+
+        /// <summary>The confirmed command is running. It cannot be stopped, so the dialog cannot be closed or replaced until it ends.</summary>
+        Applying,
+    }
+
+    private AckReviewPhase _reviewPhase;
+
+    /// <summary>Where the review stands (see <see cref="AckReviewPhase"/>).</summary>
+    internal AckReviewPhase ReviewPhase => _reviewPhase;
+
+    /// <summary>Cancel and Esc close the dialog, except while the confirmed command runs: it would go on behind a closed dialog.</summary>
+    public bool CanCancelReview => _reviewPhase != AckReviewPhase.Applying;
+
+    /// <summary>The dialog's ring: a dry run or the confirmed command is running.</summary>
+    public bool IsReviewBusy => _reviewPhase is AckReviewPhase.Previewing or AckReviewPhase.Applying;
+
+    /// <summary>The one place the review's phase changes; the flags the dialog binds follow it.</summary>
+    private void EnterReviewPhase(AckReviewPhase phase)
+    {
+        _reviewPhase = phase;
+        IsReviewOpen = phase != AckReviewPhase.Closed;
+        IsPreviewing = phase == AckReviewPhase.Previewing;
+        IsApplying = phase == AckReviewPhase.Applying;
+        OnPropertyChanged(nameof(CanConfirmReview));
+        OnPropertyChanged(nameof(CanCancelReview));
+        OnPropertyChanged(nameof(IsReviewBusy));
+        CancelReviewCommand.NotifyCanExecuteChanged();
+    }
 
     /// <summary>
     /// The dialog's note when the installation is managed or invalid: the preview (the CLI's own dry run, a read) still works, the confirm
@@ -706,12 +750,17 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
     [RelayCommand]
     private Task OpenDismissAsync() => OpenReviewAsync(DismissVerb);
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanCancelReview))]
     private void CancelReview()
     {
+        // Esc calls this without asking CanExecute: the confirmed command cannot be stopped, so the dialog stays up until it ends.
+        if (!CanCancelReview)
+        {
+            return;
+        }
+
         CancelPreview();
-        IsPreviewing = false;
-        IsReviewOpen = false;
+        EnterReviewPhase(AckReviewPhase.Closed);
         if (_anyChunkApplied)
         {
             // An earlier run of a split review already changed alerts: the list and the badge must not keep showing them.
@@ -735,6 +784,12 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
 
     private async Task OpenReviewAsync(string verb)
     {
+        // A shortcut or the palette can ask while the confirmed command of the open review runs: it must not reset that review under it.
+        if (!CanCancelReview)
+        {
+            return;
+        }
+
         _reviewVerb = verb;
         _idChunks = new List<List<string>>();
         _chunkIndex = 0;
@@ -751,7 +806,7 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
             ReviewHeading = string.Equals(verb, DismissVerb, StringComparison.Ordinal) ? "Dismiss alerts by severity" : "Acknowledge alerts by severity";
             ReviewSeverity = DefaultReviewSeverity();
             SetReviewError(string.Empty);
-            IsReviewOpen = true;
+            EnterReviewPhase(AckReviewPhase.Reviewing);
         }
         finally
         {
@@ -799,6 +854,12 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
     /// </summary>
     private async Task PreviewAsync()
     {
+        // Only an open dialog previews, and never while its confirmed command runs (a severity picked then is not a new command).
+        if (_reviewPhase is AckReviewPhase.Closed or AckReviewPhase.Applying)
+        {
+            return;
+        }
+
         var byIds = !IsSeverityReview && _chunkIndex < _idChunks.Count;
         SeverityChoice? choice = null;
         if (!byIds)
@@ -861,7 +922,7 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
                 : (choice!.IsAll ? "Acknowledge all alerts" : $"Acknowledge all {choice.Value}");
         }
 
-        IsPreviewing = true;
+        EnterReviewPhase(AckReviewPhase.Previewing);
         PreviewSucceeded = false;
         PreviewMatched = 0;
         PreviewOutput = string.Empty;
@@ -932,9 +993,10 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
         }
         finally
         {
-            if (version == Volatile.Read(ref _previewVersion))
+            // The newest preview ends the dry run; one superseded (another pick, Cancel) leaves the phase to whoever superseded it.
+            if (version == Volatile.Read(ref _previewVersion) && _reviewPhase == AckReviewPhase.Previewing)
             {
-                IsPreviewing = false;
+                EnterReviewPhase(AckReviewPhase.Reviewing);
             }
 
             if (ReferenceEquals(_previewCts, cts))
@@ -975,7 +1037,7 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
 
         var previewed = PreviewMatched;
 
-        IsApplying = true;
+        EnterReviewPhase(AckReviewPhase.Applying);
         SetReviewError(string.Empty);
 
         try
@@ -1017,7 +1079,7 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
                     // the last one is done (or the dialog is closed early).
                     _chunkIndex++;
                     SetChunkText();
-                    IsApplying = false;
+                    EnterReviewPhase(AckReviewPhase.Reviewing);
                     await PreviewAsync();
                     return;
                 }
@@ -1031,7 +1093,7 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
                 _anyChunkApplied = false;
             }
 
-            IsReviewOpen = false;
+            EnterReviewPhase(AckReviewPhase.Closed);
             ShowActionResult(result + note, isError: false);
 
             // The sidebar badge and the tray follow the acknowledge at once, not on the next 30 s tick.
@@ -1044,7 +1106,11 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
         }
         finally
         {
-            IsApplying = false;
+            // A failed or refused run leaves the dialog up with its error; a finished one has already closed it.
+            if (_reviewPhase == AckReviewPhase.Applying)
+            {
+                EnterReviewPhase(AckReviewPhase.Reviewing);
+            }
         }
     }
 
@@ -1379,7 +1445,7 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
 
             if (Services.Audit.Exists && DefenseClaw.Core.Time.WallClock.Elapsed(_lastFallbackLoad) > TimeSpan.FromSeconds(30))
             {
-                _ = LoadFallbackAsync();
+                LastFallbackLoad = LoadFallbackAsync();
             }
             else if (_all.Count == 0)
             {
@@ -1471,6 +1537,12 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
         _appliedAlerts = alerts;
     }
 
+    /// <summary>Test seam: the audit fallback's query instead of <see cref="AppServices.Audit"/>.</summary>
+    internal Func<AuditQuery, Task<AuditPage>>? FallbackQuery { get; set; }
+
+    /// <summary>The last audit fallback read started (tests await it); a completed task when none has.</summary>
+    internal Task LastFallbackLoad { get; private set; } = Task.CompletedTask;
+
     /// <summary>
     /// Fallback source. <c>security.finding</c> rows carry the same dotted attribute keys
     /// as the REST payload, so the same item shape renders either way.
@@ -1491,11 +1563,17 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
                 IncludePayload = true,
             };
 
-            var page = await Services.Audit.QueryAsync(query, CancellationToken.None);
+            var page = await (FallbackQuery is { } read ? read(query) : Services.Audit.QueryAsync(query, CancellationToken.None));
             _lastFallbackLoad = DateTimeOffset.UtcNow;
 
             // The queue became the source while this ran: its rows are the list now, and these are not what it holds.
             if (_queueActive)
+            {
+                return;
+            }
+
+            // The gateway came back while this ran (a poll cleared the reason and projected /alerts): its rows are the list now.
+            if (_alertsUnavailableReason is null)
             {
                 return;
             }
@@ -1516,8 +1594,7 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
             _appliedAlerts = null;
 
             // Rebuilt from the reason rather than appended to whatever the note is now: a poll
-            // may have replaced it while the query ran, and the gateway may even have come
-            // back (then the next poll re-projects /alerts and the note is not this one's).
+            // may have replaced it while the query ran.
             if (_alertsUnavailableReason is { } reason)
             {
                 SourceNote = WithFallbackNote(reason);

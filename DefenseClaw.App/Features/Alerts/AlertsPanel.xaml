@@ -811,7 +811,7 @@
                                          Height="18"
                                          Margin="0,0,8,0"
                                          IsIndeterminate="True"
-                                         Visibility="{Binding IsPreviewing, Converter={StaticResource BoolToVisibility}}" />
+                                         Visibility="{Binding IsReviewBusy, Converter={StaticResource BoolToVisibility}}" />
                         <TextBlock Style="{StaticResource DcBody}"
                                    FontWeight="SemiBold"
                                    AutomationProperties.LiveSetting="Polite"

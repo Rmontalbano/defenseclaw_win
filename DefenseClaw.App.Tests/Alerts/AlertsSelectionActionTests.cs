@@ -342,4 +342,58 @@ public sealed class AlertsSelectionActionTests : IDisposable
             Assert.Single(calls);
         });
     }
+
+    // ------------------------------------------------------------------ the review while its command runs
+
+    [Fact]
+    public void Esc_while_a_run_of_a_split_review_is_applying_leaves_the_dialog_up_and_the_next_run_is_reviewed_in_it()
+    {
+        StaThread.Run(async () =>
+        {
+            var calls = new List<string[]>();
+            var apply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var vm = new AlertsPanelViewModel(_services)
+            {
+                RunCli = async (argv, _) =>
+                {
+                    calls.Add(argv.ToArray());
+                    if (!argv.Contains("--dry-run"))
+                    {
+                        await apply.Task.ConfigureAwait(false);
+                    }
+
+                    return Answer(argv.ToArray(), "Acknowledged");
+                },
+                AfterApply = () => Task.CompletedTask,
+            };
+            vm.NoteSelection(Enumerable.Range(1, 250).Select(i => Row($"id-{i:D3}")).ToList());
+            await vm.OpenAcknowledgeSelectionCommand.ExecuteAsync(null);
+            Assert.Equal(AlertsPanelViewModel.AckReviewPhase.Reviewing, vm.ReviewPhase);
+
+            var confirm = vm.ConfirmReviewCommand.ExecuteAsync(null);
+            Assert.True(vm.IsApplying);
+
+            // Esc (the view calls Execute without CanExecute) and Cancel: the run cannot be stopped, so the dialog stays.
+            Assert.False(vm.CancelReviewCommand.CanExecute(null));
+            vm.CancelReviewCommand.Execute(null);
+            Assert.True(vm.IsReviewOpen);
+            Assert.True(vm.IsReviewBusy);
+
+            // A shortcut for another review while it runs does not reset this one.
+            await vm.OpenAcknowledgeCommand.ExecuteAsync(null);
+            Assert.False(vm.IsSeverityReview);
+            Assert.Equal(2, calls.Count);
+
+            apply.SetResult();
+            await confirm;
+
+            // The second run is reviewed in the same dialog, on its own dry run.
+            Assert.True(vm.IsReviewOpen);
+            Assert.Contains("Run 2 of 2", vm.ChunkText, StringComparison.Ordinal);
+            Assert.Equal(3, calls.Count);
+            Assert.Contains("--dry-run", calls[2]);
+            Assert.Equal(50, IdsIn(calls[2]).Length);
+            Assert.True(vm.CanCancelReview);
+        });
+    }
 }
