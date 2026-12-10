@@ -123,6 +123,14 @@ workflow uses that section as the release's Highlights and fails when it is empt
 - First run: the "policy" fail mode choice now says it keeps a mode saved earlier, and that other hook failures always block.
 
 ### Fixed
+- State handling (CUST-507): an audit of states kept in separate flags closed these gaps. Upgrades: a change started just as a runtime upgrade began is refused, an upgrade does not start while a change or a gateway start, stop or restart is running, quitting during an in-app upgrade asks first, and a download for a release or channel that changed mid-download is no longer staged.
+- Self-update: Cancel during an install stops it before any file is replaced and the window stays open until it has stopped; an install that fails unexpectedly says so and the window can close. Exit and Restart cannot run twice at once.
+- Gateway: start, stop and restart from the tray, the automatic start and Activity Rerun cannot run at the same time; a Rerun follows administrator mode and checks that the gateway stays up. Restart Gateway as Administrator says when it left the gateway stopped. Turning administrator mode on or off applies to the next start at once. The tray and title no longer show "live" after monitoring is paused.
+- Skills, MCP Servers, Plugins and Tools: a refresh, F5 or scope change during a running command no longer lets a second command run beside it.
+- Alerts: the acknowledge and dismiss review stays open while its command runs and a split review no longer continues behind a closed dialog. The sidebar badge and tray keep runtime-only alerts after one failed read and mark them stale. Alert counts follow a filter change at once.
+- Stale or failed reads no longer pass as fresh: the tray flyout marks hook and block numbers "(last read)", "Audit database unavailable" clears when the database can be read again, Logs Verdicts and Events no longer freeze behind slow reads, Agents no longer shows another agent's tree, and a page whose first load failed loads again when you return to it.
+- Settings and Setup: page toggles no longer clear a typed runtime or archive path; the config editor's Reload closes the save review and waits for a running save; a failed AI Discovery tuning or connector batch run keeps your edits; a wizard run that fails unexpectedly says it failed.
+- Clear stuck write: if a move or Put back fails half-way, the files already handled stay on record so Put back finds them; a data folder with very many write receipts no longer leads to a finished write being called stuck, and Overview says when the receipts could not all be checked.
 - Overview rule-pack rows (the connector table's "Rule pack" column, the scoped Configuration row, "Policy posture", the scoped policy row) and the strict-pack
   fail-mode note now name the pack the runtime picks: the connector's entry before the global one, and `rule_pack` before `rule_pack_dir`. Before, only a
   connector's `rule_pack_dir` was read, so a `rule_pack: strict` (what `defenseclaw setup` writes) showed "default". A folder whose `defenseclaw-pack.json` posture
@@ -144,6 +152,8 @@ workflow uses that section as the release's Highlights and fails when it is empt
 - The rollback note for settings an older release refuses is shorter (199 characters for one setting) and keeps where today's file is and how to bring it back.
 
 ### Security
+- Setup: a guardrail change reviewed for one connector always runs for that connector, even if the guardrail status is read again while the review is open (it could run for all connectors) (CUST-507).
+- Managed installs keep their own defenseclaw.exe: the Settings "Use this defenseclaw.exe" value can no longer replace it (CUST-507).
 - Hardening of the gateway connection (only the local gateway, owner-checked), of file and process handling, and of the
   repository itself: pinned CI actions, a read-only token everywhere except the release job, secret scanning, and dependency audits
   that fail the build.
