@@ -142,6 +142,8 @@ public sealed partial class CredentialsViewModel : ObservableObject
     private MonotonicStamp _loadedAt = MonotonicStamp.Never;
     private bool _awaitingReturn;
     private bool _reading;
+    private bool _rereadWanted;
+    private Task _read = Task.CompletedTask;
 
     /// <param name="services">The app's services.</param>
     /// <param name="terminal">The console route; null is the real one.</param>
@@ -244,26 +246,45 @@ public sealed partial class CredentialsViewModel : ObservableObject
 
     /// <summary>
     /// <c>keys list --json</c>, once at a time. A failure (not found, non-zero exit, unreadable JSON) is shown in the card and keeps the last
-    /// good rows: a credential list that blanks on a transient error would read as "nothing is missing".
+    /// good rows: a credential list that blanks on a transient error would read as "nothing is missing". A call that arrives while a read is
+    /// in flight is not dropped: that read runs once more when it ends (it may have started before the change the caller wants to see), and
+    /// the caller waits for it.
     /// </summary>
     [RelayCommand]
-    public async Task RefreshAsync()
+    public Task RefreshAsync()
     {
         if (_reading)
         {
-            return;
+            _rereadWanted = true;
+            return _read;
         }
 
+        return _read = RefreshLoopAsync();
+    }
+
+    /// <summary>The read in flight, or a finished task: what a caller that must not open a box under a landing read waits for.</summary>
+    internal Task ReadInFlight => _read;
+
+    private async Task RefreshLoopAsync()
+    {
         _reading = true;
         IsLoading = true;
         try
         {
-            var invocation = await Read(ListArgv).ConfigureAwait(true);
-            Apply(invocation);
-        }
-        catch (CliNotFoundException ex)
-        {
-            Fail("defenseclaw was not found, so the credential list cannot be read. " + ex.Message);
+            do
+            {
+                _rereadWanted = false;
+                try
+                {
+                    var invocation = await Read(ListArgv).ConfigureAwait(true);
+                    Apply(invocation);
+                }
+                catch (CliNotFoundException ex)
+                {
+                    Fail("defenseclaw was not found, so the credential list cannot be read. " + ex.Message);
+                }
+            }
+            while (_rereadWanted);
         }
         finally
         {

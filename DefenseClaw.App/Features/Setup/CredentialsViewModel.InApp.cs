@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -241,10 +240,9 @@ public sealed partial class CredentialsViewModel
         }
 
         // A read in flight (the panel just came on screen) lands first: it would close a box opened before it.
-        var waited = Stopwatch.StartNew();
-        while (_reading && waited.Elapsed < ReadWait)
+        if (_reading)
         {
-            await Task.Delay(25).ConfigureAwait(true);
+            _ = await Task.WhenAny(ReadInFlight, Task.Delay(ReadWait)).ConfigureAwait(true);
         }
 
         if (!HasLoaded && !_reading)
