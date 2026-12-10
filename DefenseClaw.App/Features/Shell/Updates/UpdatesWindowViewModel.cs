@@ -28,6 +28,8 @@ public sealed partial class UpdatesWindowViewModel : ObservableObject, IDisposab
     private readonly ProvenanceInspector _provenanceInspector;
     private readonly UpgradeRunner _upgradeRunner;
     private readonly CancellationTokenSource _cts = new();
+    private bool _rerunPending;
+    private bool _rerunForce;
     private bool _disposed;
 
     [ObservableProperty]
@@ -136,6 +138,7 @@ public sealed partial class UpdatesWindowViewModel : ObservableObject, IDisposab
         _services = services ?? throw new ArgumentNullException(nameof(services));
         _http = UpdateChecker.CreateHttpClient();
         _updateChecker = new UpdateChecker(_services, _http, ownsHttpClient: true);
+        CheckRelease = _updateChecker.CheckAsync;
         _provenanceInspector = new ProvenanceInspector(_http, ownsHttpClient: false);
         _upgradeRunner = new UpgradeRunner(_services.Cli, _http);
 
@@ -295,13 +298,45 @@ public sealed partial class UpdatesWindowViewModel : ObservableObject, IDisposab
         _ = Views.Controls.DcClipboard.TrySetText(text);
     }
 
+    /// <summary>
+    /// One check at a time. A check asked for while one runs (the re-check after an upgrade, a Refresh) is remembered and runs once the
+    /// current one ends, so the window never keeps showing the version from before the upgrade.
+    /// </summary>
     private async Task RunCheckAsync(bool forceRefresh)
     {
-        if (IsChecking)
+        if (_disposed)
         {
             return;
         }
 
+        if (IsChecking)
+        {
+            _rerunForce |= forceRefresh;
+            _rerunPending = true;
+            return;
+        }
+
+        do
+        {
+            if (_rerunPending)
+            {
+                forceRefresh = _rerunForce;
+                _rerunPending = false;
+                _rerunForce = false;
+            }
+
+            await RunOneCheckAsync(forceRefresh).ConfigureAwait(true);
+        }
+        while (_rerunPending && !_disposed);
+    }
+
+    /// <summary>The release check (forceRefresh, token). <see cref="UpdateChecker.CheckAsync"/>; a test holds it on a gate.</summary>
+    internal Func<bool, CancellationToken, Task<UpdateCheckResult>> CheckRelease { get; set; }
+
+    private async Task RunOneCheckAsync(bool forceRefresh)
+    {
+        // Read once, before any await: the window can close (and dispose the source) while the check runs.
+        var token = _cts.Token;
         IsChecking = true;
         StateLabel = "Checking…";
         StateDetail = forceRefresh ? "Checking GitHub for a newer release…" : "Checking for updates…";
@@ -309,13 +344,13 @@ public sealed partial class UpdatesWindowViewModel : ObservableObject, IDisposab
 
         try
         {
-            var result = await _updateChecker.CheckAsync(forceRefresh, _cts.Token).ConfigureAwait(true);
+            var result = await CheckRelease(forceRefresh, token).ConfigureAwait(true);
             ApplyResult(result);
 
             if (result.Assets.Count > 0)
             {
                 var provenance = await _provenanceInspector
-                    .InspectAsync(result.Assets, _cts.Token)
+                    .InspectAsync(result.Assets, token)
                     .ConfigureAwait(true);
                 ApplyProvenance(provenance);
             }
