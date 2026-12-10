@@ -38,6 +38,12 @@ public sealed partial class SettingsPanelViewModel
     /// <summary>The most recent Apply (a finished one once it has settled); tests await it.</summary>
     internal Task LastArchiveApply { get; private set; } = Task.CompletedTask;
 
+    /// <summary>Bumped by every Apply and Clear: an Apply whose check lands after a newer Apply or a Clear saves nothing and says nothing.</summary>
+    private int _archiveGeneration;
+
+    /// <summary>How the typed path is checked; a test replaces it to hold the check open. Null is <see cref="AuditArchive.InspectAsync"/> off the UI thread.</summary>
+    internal Func<string, string, Task<AuditArchiveCheck>>? InspectArchive { get; set; }
+
     private void LoadArchiveFromSettings()
     {
         var path = Services.Settings.Current.Archive.Path ?? string.Empty;
@@ -65,6 +71,7 @@ public sealed partial class SettingsPanelViewModel
 
     private async Task ApplyArchiveCoreAsync()
     {
+        var generation = ++_archiveGeneration;
         ArchiveMessage = string.Empty;
         var typed = ArchivePathText;
         if (string.IsNullOrWhiteSpace(typed))
@@ -76,7 +83,15 @@ public sealed partial class SettingsPanelViewModel
         ArchiveProblem = string.Empty;
         ArchiveMessage = "Checking the archive…";
         var dataDirectory = Services.Paths.DataDirectory;
-        var check = await Task.Run(() => AuditArchive.InspectAsync(typed, dataDirectory));
+        var check = InspectArchive is { } inspect
+            ? await inspect(typed, dataDirectory)
+            : await Task.Run(() => AuditArchive.InspectAsync(typed, dataDirectory));
+
+        // A Clear or a newer Apply came while this path was being checked: theirs is the answer, and this check must not re-add the archive.
+        if (generation != _archiveGeneration)
+        {
+            return;
+        }
 
         if (!check.IsUsable)
         {
@@ -97,6 +112,7 @@ public sealed partial class SettingsPanelViewModel
     [RelayCommand(CanExecute = nameof(HasSavedArchive))]
     private void ClearArchive()
     {
+        _archiveGeneration++;
         ArchiveProblem = string.Empty;
         Write(settings => settings with { Archive = settings.Archive with { Path = null } });
         LoadArchiveFromSettings();

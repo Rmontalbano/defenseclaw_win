@@ -723,7 +723,9 @@ public sealed partial class SettingsPanelViewModel : PanelViewModelBase
             return;
         }
 
-        OnUiThread(LoadFromSettings);
+        // Only the sections that changed are copied in: this page's own toggles (notifications, close to tray) and the tray's Pause write the
+        // store too, and must not wipe a developer-runtime or archive path that is half typed and waits for its Apply.
+        OnUiThread(() => LoadFromSettings(e.Sections));
     }
 
     private void OnConfigReloaded(object? sender, EventArgs e) => ShowGateway();
@@ -738,7 +740,10 @@ public sealed partial class SettingsPanelViewModel : PanelViewModelBase
     /// Copies the store's values into the properties the page shows, without writing them back. What the tray flyout's Pause changed, a hand edit of
     /// the file, or a save that just finished is what shows; a slider still being dragged is left alone.
     /// </summary>
-    private void LoadFromSettings()
+    private void LoadFromSettings() => LoadFromSettings(AppSettingsSections.All);
+
+    /// <param name="sections">The sections that changed; the developer runtime and the archive forms are copied in only when theirs did.</param>
+    private void LoadFromSettings(AppSettingsSections sections)
     {
         var settings = Services.Settings.Current;
         var intervalPending = _intervalTimer is { IsEnabled: true };
@@ -760,8 +765,15 @@ public sealed partial class SettingsPanelViewModel : PanelViewModelBase
             CliOverridePath = settings.Connection.CliPathOverride;
         });
 
-        LoadDeveloperFromSettings();
-        LoadArchiveFromSettings();
+        if ((sections & AppSettingsSections.Developer) != AppSettingsSections.None)
+        {
+            LoadDeveloperFromSettings();
+        }
+
+        if ((sections & AppSettingsSections.Archive) != AppSettingsSections.None)
+        {
+            LoadArchiveFromSettings();
+        }
     }
 
     /// <summary>Saves a change to the settings store, unless the page is only copying the store's values in; a write the file refuses is reported.</summary>
