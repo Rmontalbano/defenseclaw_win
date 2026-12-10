@@ -38,8 +38,9 @@ public static class RuntimeEnvironment
                     installation: installation);
 
                 // The managed gateway answers for the managed install, so its own CLI is the one that talks to it. While the file is missing the
-                // lookup carries on as usual (SetCliPathOverride), so a managed layout without a CLI still finds one.
-                managed.SetCliPathOverride(layout.CliPath);
+                // lookup carries on as usual (SetCliPathOverride), so a managed layout without a CLI still finds one. A pin, not a setting: the
+                // operator's "use this defenseclaw.exe" (applied later at start, blank or not) cannot replace it.
+                managed.PinCliPath(layout.CliPath, CliPathOverrideSource.Managed);
                 return managed;
             }
 
@@ -56,7 +57,7 @@ public static class RuntimeEnvironment
                     searchPath: Array.Empty<string>(),
                     runtime: selection,
                     installation: installation);
-                paths.SetCliPathOverride(cli);
+                paths.PinCliPath(cli, CliPathOverrideSource.Runtime);
                 return paths;
             }
 

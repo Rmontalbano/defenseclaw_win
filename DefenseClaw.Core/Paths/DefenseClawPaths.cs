@@ -52,6 +52,22 @@ public sealed class CliPathOverrideRefusedEventArgs(string path, string reason) 
     public string Reason { get; } = reason;
 }
 
+/// <summary>Who pinned the <c>defenseclaw</c> executable the lookups answer with (<see cref="DefenseClawPaths.CliPathOverrideSource"/>).</summary>
+public enum CliPathOverrideSource
+{
+    /// <summary>Nothing is pinned: the CLI is looked up as usual.</summary>
+    None,
+
+    /// <summary>The operator's "use this defenseclaw.exe" setting (<see cref="DefenseClawPaths.SetCliPathOverride"/>).</summary>
+    User,
+
+    /// <summary>A managed layout's own CLI, pinned when the paths were built. A user setting does not replace it.</summary>
+    Managed,
+
+    /// <summary>The CLI of a runtime chosen under Settings → Advanced, pinned when the paths were built. A user setting does not replace it.</summary>
+    Runtime,
+}
+
 /// <summary>The file that answers for <see cref="Name"/> changed from <see cref="Previous"/> to <see cref="Current"/>.</summary>
 public sealed class ExecutableResolutionChangedEventArgs(string name, string previous, string current) : EventArgs
 {
@@ -164,14 +180,34 @@ public sealed class DefenseClawPaths
     private int _generation;
 
     /// <summary>
-    /// The operator's "use this defenseclaw.exe" choice (the app's <c>connection.cliPathOverride</c>), or null. Volatile: scans read
-    /// it on the pool while the settings page writes it on the UI thread. See <see cref="SetCliPathOverride"/>.
+    /// Everything about the pinned CLI in one immutable value, replaced whole under <see cref="_publishGate"/>: scans read it on the pool while
+    /// the settings page and start-up write it, and two writers can no longer leave "requested B, in force A".
     /// </summary>
-    private volatile string? _cliPathOverride;
+    private volatile CliPin _cliPin = CliPin.Empty;
 
-    // What SetCliPathOverride was last given (trimmed), accepted or not, so an unchanged value is a no-op; and why it was refused, if it was.
-    private volatile string? _requestedCliPathOverride;
-    private volatile string? _cliPathOverrideRefusal;
+    /// <summary>
+    /// Serialises publishing a scan's answer against forgetting the CLI's answers when the pin changes, so a scan that read the old generation
+    /// cannot write its answer after <see cref="SetCliPathOverride"/> has removed the remembered ones. Never held across a scan or an event.
+    /// </summary>
+    private readonly object _publishGate = new();
+
+    /// <summary>
+    /// The pin's state. <paramref name="Pin"/> is a layout's or runtime's own CLI (<paramref name="PinSource"/> says which) and outranks the
+    /// operator's setting; <paramref name="UserRequested"/> is what <see cref="SetCliPathOverride"/> was last given (trimmed), accepted or not,
+    /// so an unchanged value is a no-op; <paramref name="Refusal"/> is why that value is not in force, if it is not.
+    /// </summary>
+    private sealed record CliPin(string? Pin, CliPathOverrideSource PinSource, string? UserRequested, string? Refusal)
+    {
+        public static readonly CliPin Empty = new(null, CliPathOverrideSource.None, null, null);
+
+        /// <summary>The file every lookup of the CLI answers with while it exists; null when none is pinned.</summary>
+        public string? Effective => Pin ?? (Refusal is null ? UserRequested : null);
+
+        public CliPathOverrideSource Source => Pin is not null ? PinSource : Effective is not null ? CliPathOverrideSource.User : CliPathOverrideSource.None;
+    }
+
+    /// <summary>Why an operator's setting is not used while a layout or runtime has pinned its own CLI.</summary>
+    public const string PinnedCliRefusal = "This install uses its own defenseclaw.exe.";
 
     /// <summary>One remembered <see cref="FindExecutable"/> answer, when it was taken, and under which generation.</summary>
     private readonly record struct ExecutableLookup(string? Path, long Timestamp, int Generation);
@@ -377,13 +413,17 @@ public sealed class DefenseClawPaths
     /// The full path the operator chose for <c>defenseclaw.exe</c> (Settings → Connection), or null when the CLI is looked up as usual.
     /// What is set is not necessarily usable: while the file is missing the lookup ignores it (see <see cref="SetCliPathOverride"/>).
     /// </summary>
-    public string? CliPathOverride => _cliPathOverride;
+    public string? CliPathOverride => _cliPin.Effective;
+
+    /// <summary>Who pinned <see cref="CliPathOverride"/>: nobody, the operator, a managed layout or a runtime chosen under Advanced.</summary>
+    public CliPathOverrideSource CliPathOverrideSource => _cliPin.Source;
 
     /// <summary>
-    /// Why the last value handed to <see cref="SetCliPathOverride"/> is being ignored (not a local, fully rooted path to <c>defenseclaw.exe</c>), or
-    /// null when it was accepted or none was set. While this is set <see cref="CliPathOverride"/> is null and the automatic lookup is in force.
+    /// Why the last value handed to <see cref="SetCliPathOverride"/> is being ignored (not a local, fully rooted path to <c>defenseclaw.exe</c>, or
+    /// a layout's own CLI is pinned: <see cref="PinnedCliRefusal"/>), or null when it was accepted or none was set. While a syntax refusal is set
+    /// <see cref="CliPathOverride"/> is null and the automatic lookup is in force.
     /// </summary>
-    public string? CliPathOverrideRefusal => _cliPathOverrideRefusal;
+    public string? CliPathOverrideRefusal => _cliPin.Refusal;
 
     /// <summary>Raised when <see cref="SetCliPathOverride"/> refuses a value; the app records it in Activity. May fire on any thread.</summary>
     public event EventHandler<CliPathOverrideRefusedEventArgs>? CliPathOverrideRefused;
@@ -406,27 +446,75 @@ public sealed class DefenseClawPaths
     public void SetCliPathOverride(string? path)
     {
         var chosen = string.IsNullOrWhiteSpace(path) ? null : path.Trim();
-        if (string.Equals(_requestedCliPathOverride, chosen, StringComparison.Ordinal))
+        string? refusal;
+        lock (_publishGate)
         {
-            return;
+            var current = _cliPin;
+            if (string.Equals(current.UserRequested, chosen, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            // The syntactic check runs here as well as in Settings: the value also arrives from the settings file at start and on a live reload, and
+            // a hand-edited file must not be able to point every CLI run at a network share or a lookalike name. A refused choice is ignored (the
+            // lookup carries on as if nothing were set) and says why; whether the file exists is not part of this, a missing one is just skipped.
+            // A layout's or runtime's own CLI outranks the setting: the managed gateway is driven by the managed CLI, never by a user copy.
+            refusal = chosen is null ? null : current.Pin is not null ? PinnedCliRefusal : CheckCliPathOverrideSyntax(chosen);
+            var next = current with { UserRequested = chosen, Refusal = refusal };
+            _cliPin = next;
+            if (!string.Equals(current.Effective, next.Effective, StringComparison.Ordinal))
+            {
+                ForgetCliAnswers();
+            }
         }
 
-        _requestedCliPathOverride = chosen;
-
-        // The syntactic check runs here as well as in Settings: the value also arrives from the settings file at start and on a live reload, and
-        // a hand-edited file must not be able to point every CLI run at a network share or a lookalike name. A refused choice is ignored (the
-        // lookup carries on as if nothing were set) and says why; whether the file exists is not part of this, a missing one is just skipped.
-        var refusal = chosen is null ? null : CheckCliPathOverrideSyntax(chosen);
-        _cliPathOverrideRefusal = refusal;
-        _cliPathOverride = refusal is null ? chosen : null;
         if (refusal is not null)
         {
             CliPathOverrideRefused?.Invoke(this, new CliPathOverrideRefusedEventArgs(chosen!, refusal));
         }
+    }
 
-        // A scan already running answers for the old choice and must not publish: the bump sees to that. And what is remembered for the CLI is
-        // forgotten outright, not left to be served stale while a refresh runs behind it (which is what a remembered answer that is merely
-        // out of date gets): the choice is the operator's, and the very next lookup has to honour it.
+    /// <summary>
+    /// Pins <paramref name="path"/> as the CLI for this install's life: a managed layout's own <c>defenseclaw.exe</c>, or the CLI of a runtime
+    /// chosen under Settings → Advanced (<see cref="RuntimeEnvironment"/> calls it once, when the paths are built). The operator's setting
+    /// (<see cref="SetCliPathOverride"/>) then cannot replace it. A path that fails the syntax check is not pinned and is reported like a refused setting.
+    /// </summary>
+    internal void PinCliPath(string path, CliPathOverrideSource source)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (source is not (CliPathOverrideSource.Managed or CliPathOverrideSource.Runtime))
+        {
+            throw new ArgumentOutOfRangeException(nameof(source), source, "Only a managed layout or a selected runtime pins the CLI.");
+        }
+
+        var chosen = path.Trim();
+        var refusal = CheckCliPathOverrideSyntax(chosen);
+        lock (_publishGate)
+        {
+            var current = _cliPin;
+            var next = refusal is null
+                ? current with { Pin = chosen, PinSource = source, Refusal = current.UserRequested is null ? null : PinnedCliRefusal }
+                : current with { Pin = null, PinSource = CliPathOverrideSource.None };
+            _cliPin = next;
+            if (!string.Equals(current.Effective, next.Effective, StringComparison.Ordinal))
+            {
+                ForgetCliAnswers();
+            }
+        }
+
+        if (refusal is not null)
+        {
+            CliPathOverrideRefused?.Invoke(this, new CliPathOverrideRefusedEventArgs(chosen, refusal));
+        }
+    }
+
+    /// <summary>
+    /// A scan already running answers for the old pin and must not publish: the bump sees to that, and <see cref="_publishGate"/> (held by the
+    /// caller) keeps a scan from writing between the bump and the removal. What is remembered for the CLI is forgotten outright, not left to be
+    /// served stale while a refresh runs behind it: the very next lookup has to honour the pin.
+    /// </summary>
+    private void ForgetCliAnswers()
+    {
         _ = Interlocked.Increment(ref _generation);
         _flights.Clear();
         _ = _lookups.TryRemove(CliExecutableName, out _);
@@ -712,18 +800,25 @@ public sealed class DefenseClawPaths
     {
         var found = ScanForExecutable(name);
 
-        // A scan that began before an invalidation describes a PATH the caller asked us to forget.
-        if (generation == Volatile.Read(ref _generation))
+        // A scan that began before an invalidation describes a PATH the caller asked us to forget. Checked and written under the gate a pin
+        // change forgets the CLI's answers under, so the check cannot pass, the pin change run, and this write then land an old answer.
+        ExecutableLookup before;
+        lock (_publishGate)
         {
-            _lookups.TryGetValue(name, out var before);
-            _lookups[name] = new ExecutableLookup(found, _time.GetTimestamp(), generation);
-
-            // Which copy answers for a name moved while the app was running (a copy earlier in the order appeared, or the one in use went away
-            // and another took over): say so instead of quietly switching what the app starts.
-            if (before.Path is { } was && found is { } now && !string.Equals(was, now, StringComparison.OrdinalIgnoreCase))
+            if (generation != Volatile.Read(ref _generation))
             {
-                ExecutableResolutionChanged?.Invoke(this, new ExecutableResolutionChangedEventArgs(name, was, now));
+                return found;
             }
+
+            _lookups.TryGetValue(name, out before);
+            _lookups[name] = new ExecutableLookup(found, _time.GetTimestamp(), generation);
+        }
+
+        // Which copy answers for a name moved while the app was running (a copy earlier in the order appeared, or the one in use went away
+        // and another took over): say so instead of quietly switching what the app starts.
+        if (before.Path is { } was && found is { } now && !string.Equals(was, now, StringComparison.OrdinalIgnoreCase))
+        {
+            ExecutableResolutionChanged?.Invoke(this, new ExecutableResolutionChangedEventArgs(name, was, now));
         }
 
         return found;
@@ -732,7 +827,7 @@ public sealed class DefenseClawPaths
     private string? ScanForExecutable(string name)
     {
         // The operator's choice comes first, while it is there (see SetCliPathOverride).
-        if (IsCliName(name) && _cliPathOverride is { } pinned && _fileExists(pinned))
+        if (IsCliName(name) && _cliPin.Effective is { } pinned && _fileExists(pinned))
         {
             return pinned;
         }
@@ -773,7 +868,7 @@ public sealed class DefenseClawPaths
     /// <summary>Ordered probe list for <paramref name="name"/>; useful for diagnostics UI.</summary>
     public IEnumerable<string> CandidatesFor(string name)
     {
-        if (IsCliName(name) && _cliPathOverride is { } pinned)
+        if (IsCliName(name) && _cliPin.Effective is { } pinned)
         {
             yield return pinned;
         }
@@ -844,7 +939,9 @@ public sealed class DefenseClawPaths
                 }
                 catch (Exception ex) when (ex is System.Security.SecurityException or IOException or UnauthorizedAccessException)
                 {
-                    // The registry could not be read: keep the list we have.
+                    // The registry could not be read: keep the list we have, and leave the request standing so the next scan tries again
+                    // rather than the refresh being lost until the next manual Refresh.
+                    Interlocked.Exchange(ref _pathRefreshRequested, 1);
                 }
             }
         }
