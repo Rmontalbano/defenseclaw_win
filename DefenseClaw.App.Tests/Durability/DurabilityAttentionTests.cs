@@ -150,6 +150,19 @@ public sealed class DurabilityAttentionTests
     }
 
     [Fact]
+    public void A_stuck_write_list_from_a_scan_that_hit_its_bound_says_it_may_be_incomplete_and_a_whole_one_does_not()
+    {
+        var whole = Assert.Single(Rows(Snapshot(AppGatewayState.Running, Facts(pending: true))));
+        var cut = new DurabilityFacts(null, new[] { Pending() }, Array.Empty<ConnectorFailMode>(), null, pendingWritesIncomplete: true);
+        var partial = Assert.Single(Rows(Snapshot(AppGatewayState.Running, cut)));
+
+        Assert.DoesNotContain(DurabilityAttention.IncompleteSentence, whole.Detail, StringComparison.Ordinal);
+        Assert.Contains(" The list may be incomplete. ", partial.Detail, StringComparison.Ordinal);
+        Assert.Equal(whole.Title, partial.Title);
+        Assert.Equal(whole.SeverityKey, partial.SeverityKey);
+    }
+
+    [Fact]
     public void A_stuck_write_that_the_log_names_as_the_reason_the_gateway_stops_is_critical()
     {
         var stuck = new GatewayExitReason.StuckConfigWrite("codex", Toml);

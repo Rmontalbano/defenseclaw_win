@@ -171,6 +171,7 @@ internal static class DurabilityAttention
                     ? "A write to Codex's config.toml is stuck"
                     : $"{facts.PendingWrites.Count.ToString(CultureInfo.CurrentCulture)} guarded config write{(facts.PendingWrites.Count == 1 ? string.Empty : "s")} never finished",
                 Detail = Describe(facts.PendingWrites, now) + (StateSentence(facts.PendingWrites) is { Length: > 0 } states ? " " + states : string.Empty) +
+                         (facts.PendingWritesIncomplete ? " " + IncompleteSentence : string.Empty) +
                          " If the agent rewrote the file, later writes fail (\"unrecognized inode\") and the gateway exits at start. " +
                          (recoverConfig
                              ? ConnectorRecovery.OverviewSentence
@@ -216,6 +217,9 @@ internal static class DurabilityAttention
         var more = writes.Count > 3 ? $" and {(writes.Count - 3).ToString(CultureInfo.CurrentCulture)} more" : string.Empty;
         return "Guarded write of " + string.Join("; ", parts) + more + " never finished.";
     }
+
+    /// <summary>Added to the stuck-write row when the receipt scan hit its bound (<see cref="DurabilityFacts.PendingWritesIncomplete"/>).</summary>
+    internal const string IncompleteSentence = "The list may be incomplete.";
 
     /// <summary>The plain-English state of one write (CUST-360), from its hash check (<see cref="CasWriteText.State"/>).</summary>
     internal static string StateText(CasWriteState state) => CasWriteText.State(state);
