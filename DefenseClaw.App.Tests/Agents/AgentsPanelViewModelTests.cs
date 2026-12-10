@@ -132,6 +132,54 @@ public sealed class AgentsPanelViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Picking_an_agent_with_no_session_retires_the_open_still_running_so_its_tree_never_lands_under_the_new_pick()
+    {
+        // The first agent's session read is held until the test lets it go; it honours its token like the real client.
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var heldToken = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var heldEnded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var vm = await _scene.OpenAsync(model =>
+        {
+            var inner = model.Fetch!;
+            model.Fetch = async (path, max, ct) =>
+            {
+                if (path.Contains("session_id=" + AgentsScene.Session, StringComparison.Ordinal) && heldToken.TrySetResult(ct))
+                {
+                    try
+                    {
+                        await held.Task.WaitAsync(ct).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        heldEnded.TrySetResult();
+                    }
+                }
+
+                return await inner(path, max, ct).ConfigureAwait(false);
+            };
+        });
+
+        _scene.Ui(() => vm.SelectedAgent = vm.Agents.Single(a => a.AgentId == CodexIdentity));
+        UiThread.WaitFor(() => heldToken.Task.IsCompleted, "the first agent's session read to start");
+        Assert.True(_scene.Ui(() => vm.IsOpening));
+
+        // The retired account has no session: nothing is read for it.
+        _scene.Ui(() => vm.SelectedAgent = vm.Agents.Single(a => a.AgentId == RetiredIdentity));
+
+        Assert.True((await heldToken.Task).IsCancellationRequested, "the first agent's read must be cancelled by the new pick");
+        Assert.False(_scene.Ui(() => vm.IsOpening));
+
+        held.TrySetResult();
+        UiThread.WaitFor(() => heldEnded.Task.IsCompleted, "the first agent's read to end");
+        UiThread.Run(UiThread.Settle);
+
+        Assert.False(_scene.Ui(() => vm.HasLedger));
+        Assert.Empty(_scene.Ui(() => vm.TreeRoots.ToArray()));
+        Assert.StartsWith("This agent has not reported a session yet.", _scene.Ui(() => vm.OpenMessage), StringComparison.Ordinal);
+        Assert.Equal(RetiredIdentity, _scene.Ui(() => vm.SelectedAgent?.AgentId));
+    }
+
+    [Fact]
     public async Task The_timeline_is_in_time_order_grouped_by_turn_with_a_header_per_group()
     {
         _ = await OpenWithRootAsync();

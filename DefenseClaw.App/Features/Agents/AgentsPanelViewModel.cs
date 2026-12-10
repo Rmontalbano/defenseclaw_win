@@ -564,7 +564,7 @@ public sealed partial class AgentsPanelViewModel : PanelViewModelBase, IAcceptsN
 
         if (row.LastSessionId.Length == 0)
         {
-            ClearLedger();
+            EndOpenWithoutRead();
             OpenMessage = "This agent has not reported a session yet. Open it by id with the lookup box.";
             return Task.CompletedTask;
         }
@@ -572,12 +572,33 @@ public sealed partial class AgentsPanelViewModel : PanelViewModelBase, IAcceptsN
         var anchor = CorrelationAnchor.ForSession(row.LastSessionId);
         if (anchor.Problem() is { } problem)
         {
-            ClearLedger();
+            EndOpenWithoutRead();
             OpenMessage = "The session this agent last reported cannot be queried: " + problem;
             return Task.CompletedTask;
         }
 
         return OpenAsync(row.LastSessionId, [], string.Empty);
+    }
+
+    /// <summary>
+    /// The one place an open begins: the open still running (and its paging) is cancelled and its version retired, so its answer
+    /// can never land under the new selection. Every open goes through here, including the ones that read nothing.
+    /// </summary>
+    private (CancellationTokenSource Cts, int Version) BeginOpen()
+    {
+        _openCts?.Cancel();
+        _openCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _openCts = cts;
+        return (cts, ++_openVersion);
+    }
+
+    /// <summary>An open that reads nothing (the selected agent has no session to query): the previous open is retired and the panel is idle.</summary>
+    private void EndOpenWithoutRead()
+    {
+        _ = BeginOpen();
+        ClearLedger();
+        IsOpening = false;
     }
 
     internal Task OpenAgentIdAsync(string agentId)
@@ -597,11 +618,7 @@ public sealed partial class AgentsPanelViewModel : PanelViewModelBase, IAcceptsN
 
     private async Task OpenAsync(string? sessionId, IReadOnlyList<string> startAgents, string label)
     {
-        _openCts?.Cancel();
-        _openCts?.Dispose();
-        var cts = new CancellationTokenSource();
-        _openCts = cts;
-        var version = ++_openVersion;
+        var (cts, version) = BeginOpen();
         OpenedLabel = label;
         OnPropertyChanged(nameof(SelectedTitle));
         ClearLedger();
