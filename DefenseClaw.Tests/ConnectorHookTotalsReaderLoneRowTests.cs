@@ -281,6 +281,52 @@ public sealed class ConnectorHookTotalsReaderLoneRowTests : IDisposable
         Assert.True(after.CallsComplete);
     }
 
+    /// <summary>A reader that has rebuilt its lone tally once (after a prune), so its rebuild cooldown is running.</summary>
+    private async Task<ConnectorHookTotalsReader> ReaderInItsRebuildCooldownAsync(TestAuditDatabase database)
+    {
+        Write(database, Times(30, () => LoneAllow()));
+        var reader = Reader(database);
+        Assert.Equal(30, (await reader.ReadAsync(Patience)).Fleet.Calls);
+        Execute(database, "DELETE FROM audit_events WHERE id < 'row-000005'");
+        var rebuilt = await reader.ReadAsync(Patience);
+        Assert.Equal(25, rebuilt.Fleet.Calls);
+        Assert.True(rebuilt.CallsComplete);
+        return reader;
+    }
+
+    [Fact]
+    public async Task A_lone_row_that_lands_behind_the_watermark_inside_the_cooldown_leaves_calls_marked_not_exact()
+    {
+        var database = Database(tracked: true);
+        var reader = await ReaderInItsRebuildCooldownAsync(database);
+
+        // A queued write that commits late, with a timestamp older than everything already walked.
+        Execute(database, """
+            INSERT INTO audit_events (id, timestamp, action, target, actor, connector, enforced, payload_json)
+            VALUES ('late-1', '2026-01-01T00:00:00.0000000Z', 'hook_decision', '', 'defenseclaw', 'claudecode', 0, '{}');
+            INSERT INTO audit_hook_lone (audit_event_id) VALUES ('late-1');
+            """);
+        var totals = await reader.ReadAsync(Patience);
+
+        Assert.Equal(26, totals.HookRows);
+        Assert.True(totals.Fleet.Calls < 26);
+        Assert.False(totals.CallsComplete);   // an undercount is never shown as exact
+    }
+
+    [Fact]
+    public async Task A_second_prune_inside_the_cooldown_leaves_calls_marked_not_exact()
+    {
+        var database = Database(tracked: true);
+        var reader = await ReaderInItsRebuildCooldownAsync(database);
+
+        Execute(database, "DELETE FROM audit_events WHERE id < 'row-000010'");
+        var totals = await reader.ReadAsync(Patience);
+
+        Assert.Equal(20, totals.HookRows);
+        Assert.False(totals.CallsComplete);   // the tally still holds the pruned rows: an overcount is never shown as exact
+        Assert.False(totals.BlocksComplete);
+    }
+
     [Fact]
     public async Task A_second_launch_resumes_the_lone_tally_from_the_cache()
     {
@@ -348,6 +394,9 @@ public sealed class ConnectorHookTotalsReaderLoneRowTests : IDisposable
         var plan = await Reader(database).ExplainAsync();
 
         Assert.Contains(plan, line => line.Contains("audit_hook_lone", StringComparison.Ordinal));
+        // One lone lookup per row in the walk and one in the captions' window; a lone row's body is read by rowid.
+        Assert.Equal(2, plan.Count(line => line.StartsWith("SEARCH hook_lone ", StringComparison.Ordinal) && line.EndsWith("(audit_event_id=?)", StringComparison.Ordinal)));
+        Assert.Contains(plan, line => line.StartsWith("SEARCH e USING INTEGER PRIMARY KEY", StringComparison.Ordinal));
         Assert.DoesNotContain(plan, line => line.StartsWith("SCAN audit_events", StringComparison.Ordinal) || line.StartsWith("SCAN d", StringComparison.Ordinal));
     }
 

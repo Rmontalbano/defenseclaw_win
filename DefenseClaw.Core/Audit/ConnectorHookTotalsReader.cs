@@ -123,8 +123,9 @@ public sealed record ConnectorHookTotals(ConnectorHookTotalsStatus Status, TimeS
 /// <c>hook_decision</c> row; every other call keeps its <c>connector-hook</c> row beside it. A call counts once: its <c>connector-hook</c> row, or
 /// its <c>hook_decision</c> row when the gateway listed that row in <c>audit_hook_lone</c>. Those lone rows are counted by a second incremental
 /// walk with its own watermark, against the cheap <c>COUNT(*)</c> of <c>audit_hook_lone</c>; their verdict fields are in the record body
-/// (<c>payload_json</c>, else the projected record's <c>body</c>). A database without <c>audit_hook_lone</c> (no 1.0.10 gateway has opened it)
-/// runs exactly the statements it ran before.
+/// (<c>payload_json</c>, else the projected record's <c>body</c>). Since 1.0.10 the table lists every benign allow, so it holds most calls.
+/// A database without <c>audit_hook_lone</c> (no 1.0.10 gateway has opened it) runs the statements it ran before, plus one
+/// <c>sqlite_master</c> lookup per read to find that out.
 /// </para>
 /// </summary>
 public sealed class ConnectorHookTotalsReader
@@ -549,7 +550,7 @@ public sealed class ConnectorHookTotalsReader
             return new ConnectorHookTotals(ConnectorHookTotalsStatus.Ok, clock.Elapsed)
             {
                 ByConnector = byConnector,
-                BlocksComplete = !_scanIncomplete && !_loneIncomplete,
+                BlocksComplete = !_scanIncomplete && !_scanStale && !_loneIncomplete,
                 CallsComplete = !_loneIncomplete,
                 BlocksScanned = Math.Min(_scanned, total) + Math.Min(_loneScanned, loneTotal),
                 HookRows = total + loneTotal,
@@ -564,6 +565,10 @@ public sealed class ConnectorHookTotalsReader
     }
 
     private bool _scanIncomplete;
+
+    // The connector-hook tally has caught up but disagrees with the cheap count while a rebuild waits for its cooldown. Kept apart from
+    // _scanIncomplete, which also holds the lone walk back for the budget, so the lone walk still runs then.
+    private bool _scanStale;
 
     private void ResetTally()
     {
@@ -695,7 +700,7 @@ public sealed class ConnectorHookTotalsReader
         return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null;
     }
 
-    /// <summary>How many lone rows exist: one entry per row, kept by the gateway and removed with its row by a delete trigger. A small table.</summary>
+    /// <summary>How many lone rows exist: one entry per row, kept by the gateway and removed with its row by a delete trigger. Since 1.0.10 it lists every benign allow, so it holds most calls.</summary>
     private static async Task<long> LoneTotalAsync(SqliteConnection connection, SqliteTransaction transaction, CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
@@ -739,6 +744,7 @@ public sealed class ConnectorHookTotalsReader
         var resetIfStale = true;
         var fullChunks = 0;
         _scanIncomplete = false;
+        _scanStale = false;
 
         while (true)
         {
@@ -790,6 +796,9 @@ public sealed class ConnectorHookTotalsReader
                     continue;
                 }
 
+                // Still disagreeing inside the cooldown (a row landed behind the watermark, or a second prune): blocks are not shown as
+                // exact until the next rebuild brings the tally back to the cheap count.
+                _scanStale = _scanned != total;
                 return fullChunks;
             }
 
@@ -880,6 +889,9 @@ public sealed class ConnectorHookTotalsReader
                     continue;
                 }
 
+                // Caught up, but the count still disagrees (a row landed behind the watermark, or rows were pruned again inside the
+                // cooldown): calls stay marked as not exact until the next rebuild brings the tally back to the table's count.
+                _loneIncomplete = _loneScanned != loneTotal;
                 return;
             }
 
@@ -905,7 +917,7 @@ public sealed class ConnectorHookTotalsReader
         {
             command.Transaction = transaction;
             // nosemgrep: csharp-sqli -- allow-list: RecentSql emits fixed text with the const DetailsLimit and literal columns; $limit is bound
-            command.CommandText = RecentSql(columns);
+            command.CommandText = RecentSql(columns, tracked);
             _ = command.Parameters.AddWithValue("$limit", RecentWindow);
 
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -915,7 +927,9 @@ public sealed class ConnectorHookTotalsReader
                 var target = reader.IsDBNull(1) ? string.Empty : reader.GetString(1).Trim();
                 var details = reader.IsDBNull(2) ? null : reader.GetString(2);
                 long? enforced = reader.IsDBNull(3) ? null : reader.GetInt64(3);
-                rows.Add(new RecentRow(reader.GetString(4), reader.GetInt64(5), connector, target, Decision(details, enforced)));
+                rows.Add(tracked
+                    ? new RecentRow(reader.GetString(4), reader.GetInt64(5), connector, target, Decision(details, enforced))
+                    : new RecentRow(string.Empty, 0, connector, target, Decision(details, enforced)));   // kept in the statement's order: no merge
             }
         }
 
@@ -1047,8 +1061,9 @@ public sealed class ConnectorHookTotalsReader
                "ORDER BY timestamp, rowid LIMIT $limit";
     }
 
-    private static string RecentSql(HashSet<string> columns) =>
-        $"SELECT {ConnectorColumn(columns)}, {TargetColumn(columns)}, {DetailsExpression(columns)}, {EnforcedColumn(columns)}, timestamp, rowid " +
+    /// <summary>The newest connector-hook rows; with <paramref name="tracked"/> also their timestamp and rowid, to merge them with the lone rows.</summary>
+    private static string RecentSql(HashSet<string> columns, bool tracked = false) =>
+        $"SELECT {ConnectorColumn(columns)}, {TargetColumn(columns)}, {DetailsExpression(columns)}, {EnforcedColumn(columns)}{(tracked ? ", timestamp, rowid" : string.Empty)} " +
         "FROM audit_events WHERE action = 'connector-hook' ORDER BY timestamp DESC, rowid DESC LIMIT $limit";
 
     /// <summary>
@@ -1072,10 +1087,12 @@ public sealed class ConnectorHookTotalsReader
     {
         var connector = columns.Contains("connector") ? "d.connector" : "NULL";
         var enforced = columns.Contains("enforced") ? "d.enforced" : "NULL";
-        var lone = LoneExists("d");
-        return $"SELECT d.rowid, d.timestamp, {connector}, CASE WHEN {lone} THEN 1 ELSE 0 END, {enforced}, CASE WHEN {lone} THEN {BodyExpression(columns, "d")} END " +
+        // The chunk is a co-routine (its LIMIT keeps it from being flattened), so the lone lookup runs once per row; a lone row's body is
+        // then read by rowid, and a paired row's never.
+        return $"SELECT c.rid, c.ts, c.connector, c.lone, c.enforced, CASE WHEN c.lone = 1 THEN (SELECT {BodyExpression(columns, "e")} FROM audit_events AS e WHERE e.rowid = c.rid) END " +
+               $"FROM (SELECT d.rowid AS rid, d.timestamp AS ts, {connector} AS connector, CASE WHEN {LoneExists("d")} THEN 1 ELSE 0 END AS lone, {enforced} AS enforced " +
                "FROM audit_events AS d WHERE d.action = 'hook_decision' AND d.timestamp >= $ts AND (d.timestamp > $ts OR d.rowid > $rid) " +
-               "ORDER BY d.timestamp, d.rowid LIMIT $limit";
+               "ORDER BY d.timestamp, d.rowid LIMIT $limit) AS c";
     }
 
     /// <summary>

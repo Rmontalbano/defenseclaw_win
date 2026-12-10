@@ -193,6 +193,55 @@ public sealed class ConnectorHookTotalsReaderTests : IDisposable
         Assert.True(after.BlocksComplete);
     }
 
+    /// <summary>A reader that has rebuilt its block tally once (after a prune), so its rebuild cooldown is running.</summary>
+    private async Task<ConnectorHookTotalsReader> ReaderInItsRebuildCooldownAsync()
+    {
+        Bulk(300, "connector-hook", "claudecode", Hook("block"));
+        Bulk(100, "connector-hook", "claudecode", Hook("allow"));
+        var reader = Reader(chunk: 50);
+        _ = await reader.ReadAsync(Patience);
+        Execute("DELETE FROM audit_events WHERE id < 'row-000100'");
+        var rebuilt = await reader.ReadAsync(Patience);
+        Assert.Equal(200, rebuilt.Fleet.Blocks);
+        Assert.True(rebuilt.BlocksComplete);
+        return reader;
+    }
+
+    private void Execute(string sql)
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = _database.Path, Pooling = false }.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        _ = command.ExecuteNonQuery();
+    }
+
+    [Fact]
+    public async Task A_second_prune_inside_the_rebuild_cooldown_leaves_blocks_marked_not_exact()
+    {
+        var reader = await ReaderInItsRebuildCooldownAsync();
+
+        Execute("DELETE FROM audit_events WHERE id < 'row-000150'");
+        var totals = await reader.ReadAsync(Patience);
+
+        Assert.Equal(250, totals.Fleet.Calls);   // calls stay exact: they are counted, not tallied
+        Assert.False(totals.BlocksComplete);    // the tally still holds the pruned blocks
+        Assert.True(totals.CallsComplete);
+    }
+
+    [Fact]
+    public async Task A_hook_row_behind_the_watermark_inside_the_rebuild_cooldown_leaves_blocks_marked_not_exact()
+    {
+        var reader = await ReaderInItsRebuildCooldownAsync();
+
+        Execute("INSERT INTO audit_events (id, timestamp, action, target, actor, details, connector) " +
+                "VALUES ('late-1', '2026-01-01T00:00:00.0000000Z', 'connector-hook', '', 'x', 'action=block mode=action', 'claudecode')");
+        var totals = await reader.ReadAsync(Patience);
+
+        Assert.Equal(301, totals.Fleet.Calls);
+        Assert.False(totals.BlocksComplete);   // the late block is not in the tally yet
+    }
+
     // ---- The captions' window ----
 
     [Fact]
