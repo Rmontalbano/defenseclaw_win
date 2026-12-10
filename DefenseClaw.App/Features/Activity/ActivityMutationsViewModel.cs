@@ -34,9 +34,30 @@ public sealed partial class ActivityMutationsViewModel : ObservableObject
     /// <summary>The first entry of <see cref="Connectors"/>: no connector filter.</summary>
     public const string AllConnectors = "All connectors";
 
-    private readonly MutationReader _reader;
+    /// <summary>
+    /// Where the tab's reads stand. <see cref="IsLoading"/> and <see cref="HasLoaded"/> are derived from it, set only in
+    /// <see cref="EnterPhase"/>. A read that is cancelled goes back to where it started from: a first read to
+    /// <see cref="NeverLoaded"/> (so the next look reads again), a refresh to <see cref="Loaded"/>.
+    /// </summary>
+    internal enum LoadPhase
+    {
+        /// <summary>No read has finished.</summary>
+        NeverLoaded,
+
+        /// <summary>The first read is running.</summary>
+        FirstLoading,
+
+        /// <summary>A read finished (ok or not).</summary>
+        Loaded,
+
+        /// <summary>A read finished before, and another one is running.</summary>
+        Refreshing,
+    }
+
+    private readonly Func<int, TimeSpan?, CancellationToken, Task<MutationResult>> _read;
     private readonly TimeSpan? _timeout;
     private CancellationTokenSource _generation = new();
+    private LoadPhase _phase;
     private IReadOnlyList<MutationRow> _loaded = Array.Empty<MutationRow>();
 
     /// <summary>The read <see cref="_loaded"/> was built from; a read of the same changes leaves the list alone.</summary>
@@ -84,11 +105,28 @@ public sealed partial class ActivityMutationsViewModel : ObservableObject
     /// own filter. Null (tests without a shell) means no shared scope.
     /// </param>
     internal ActivityMutationsViewModel(MutationReader reader, TimeSpan? timeout = null, ConnectorScope? scope = null)
+        : this((reader ?? throw new ArgumentNullException(nameof(reader))).ReadAsync, timeout, scope)
     {
-        _reader = reader ?? throw new ArgumentNullException(nameof(reader));
+    }
+
+    /// <summary>Tests: reads through <paramref name="read"/> (limit, timeout, token) instead of a database.</summary>
+    internal ActivityMutationsViewModel(Func<int, TimeSpan?, CancellationToken, Task<MutationResult>> read, TimeSpan? timeout = null, ConnectorScope? scope = null)
+    {
+        _read = read ?? throw new ArgumentNullException(nameof(read));
         _timeout = timeout;
         _scope = scope;
         Connectors.Add(AllConnectors);
+    }
+
+    /// <summary>Where the reads stand (see <see cref="LoadPhase"/>).</summary>
+    internal LoadPhase Phase => _phase;
+
+    /// <summary>The one place the read state changes; the two flags the view binds follow it.</summary>
+    private void EnterPhase(LoadPhase phase)
+    {
+        _phase = phase;
+        IsLoading = phase is LoadPhase.FirstLoading or LoadPhase.Refreshing;
+        HasLoaded = phase is LoadPhase.Loaded or LoadPhase.Refreshing;
     }
 
     /// <summary>How long a read of the Mutations tab may run; null is the reader's own default.</summary>
@@ -140,10 +178,10 @@ public sealed partial class ActivityMutationsViewModel : ObservableObject
         await previous.CancelAsync().ConfigureAwait(true);
         previous.Dispose();
 
-        IsLoading = true;
+        EnterPhase(_phase is LoadPhase.Loaded or LoadPhase.Refreshing ? LoadPhase.Refreshing : LoadPhase.FirstLoading);
         try
         {
-            var result = await _reader.ReadAsync(MutationReader.DefaultLimit, _timeout, next.Token).ConfigureAwait(true);
+            var result = await _read(MutationReader.DefaultLimit, _timeout, next.Token).ConfigureAwait(true);
             if (next.IsCancellationRequested)
             {
                 return;
@@ -183,10 +221,10 @@ public sealed partial class ActivityMutationsViewModel : ObservableObject
         }
         finally
         {
+            // Only the current read finishes the phase; a cancelled one was already put back by Cancel or superseded.
             if (ReferenceEquals(_generation, next))
             {
-                IsLoading = false;
-                HasLoaded = true;
+                EnterPhase(LoadPhase.Loaded);
             }
         }
     }
@@ -251,8 +289,24 @@ public sealed partial class ActivityMutationsViewModel : ObservableObject
     /// <summary>The shared connector scope changed: the loaded changes are listed again under it (no new read).</summary>
     public void ReapplyScope() => ApplyFilters();
 
-    /// <summary>Stops a read that is running (the panel left the screen).</summary>
-    public void Cancel() => _generation.Cancel();
+    /// <summary>
+    /// Stops a read that is running (the panel left the screen). The stopped read is no longer current, so it cannot mark the tab as
+    /// loaded: a first read goes back to never loaded (the next look reads again), a refresh to loaded with the rows it had.
+    /// </summary>
+    public void Cancel()
+    {
+        var stopped = Interlocked.Exchange(ref _generation, new CancellationTokenSource());
+        stopped.Cancel();
+        stopped.Dispose();
+        if (_phase == LoadPhase.FirstLoading)
+        {
+            EnterPhase(LoadPhase.NeverLoaded);
+        }
+        else if (_phase == LoadPhase.Refreshing)
+        {
+            EnterPhase(LoadPhase.Loaded);
+        }
+    }
 
     private void RebuildConnectors()
     {

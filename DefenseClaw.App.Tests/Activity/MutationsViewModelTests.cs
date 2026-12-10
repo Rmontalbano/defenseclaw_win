@@ -222,4 +222,61 @@ public sealed class MutationsViewModelTests : IDisposable
         Assert.False(model.IsLoading);
         Assert.True(model.HasLoaded);
     }
+
+    /// <summary>A read the test controls: it waits until <see cref="Finish"/>, and honours the token.</summary>
+    private sealed class HeldRead
+    {
+        private readonly TaskCompletionSource<MutationResult> _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int Calls { get; private set; }
+
+        public async Task<MutationResult> ReadAsync(int limit, TimeSpan? timeout, CancellationToken token)
+        {
+            Calls++;
+            await _done.Task.WaitAsync(token).ConfigureAwait(false);
+            return _done.Task.Result;
+        }
+
+        public void Finish() => _done.TrySetResult(MutationResult.Empty(MutationStatus.Ok, TimeSpan.Zero));
+    }
+
+    [Fact]
+    public async Task A_first_read_cancelled_by_leaving_the_tab_is_not_taken_for_an_empty_history()
+    {
+        var read = new HeldRead();
+        var model = new ActivityMutationsViewModel(read.ReadAsync);
+
+        var load = model.LoadAsync();
+        Assert.True(model.IsLoading);
+        model.Cancel();
+        await load;
+
+        // Nothing was read: the tab must not claim "No mutations" as a finished read, and the next look reads again.
+        Assert.False(model.HasLoaded);
+        Assert.False(model.IsLoading);
+        Assert.Equal(ActivityMutationsViewModel.LoadPhase.NeverLoaded, model.Phase);
+    }
+
+    [Fact]
+    public async Task A_refresh_cancelled_by_leaving_the_tab_keeps_the_tab_loaded_and_idle()
+    {
+        var first = new HeldRead();
+        var calls = 0;
+        var second = new HeldRead();
+        var model = new ActivityMutationsViewModel((limit, timeout, token) => ++calls == 1 ? first.ReadAsync(limit, timeout, token) : second.ReadAsync(limit, timeout, token));
+
+        var load = model.LoadAsync();
+        first.Finish();
+        await load;
+        Assert.True(model.HasLoaded);
+
+        var refresh = model.LoadAsync();
+        Assert.True(model.IsLoading);
+        model.Cancel();
+        await refresh;
+
+        Assert.True(model.HasLoaded);
+        Assert.False(model.IsLoading);
+        Assert.Equal(ActivityMutationsViewModel.LoadPhase.Loaded, model.Phase);
+    }
 }
