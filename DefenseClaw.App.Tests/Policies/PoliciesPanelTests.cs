@@ -132,6 +132,35 @@ public sealed class PoliciesPanelTests : IDisposable
     // ------------------------------------------------------------------ reading
 
     [Fact]
+    public async Task Selecting_an_unsafe_name_while_a_detail_read_runs_does_not_leave_the_spinner_on()
+    {
+        var (vm, cli, _) = await OpenAsync();
+        var gate = new TaskCompletionSource();
+        vm.RunCli = async (argv, _) =>
+        {
+            if (argv.Count == 3 && argv[1] == "show")
+            {
+                await gate.Task;
+            }
+
+            return cli.Handle(argv);
+        };
+
+        vm.SelectedRow = Row(vm, "strict");
+        Assert.True(vm.IsDetailLoading);
+
+        // CUST-507: the unsafe row supersedes the running read; that read's end no longer touches the spinner, so this selection must.
+        vm.SelectedRow = new PolicyRow(new PolicySummary("-bad name", string.Empty, IsBuiltIn: false, IsActive: false));
+        Assert.False(vm.IsDetailLoading);
+        Assert.Contains("cannot take safely", vm.DetailError, StringComparison.Ordinal);
+
+        gate.SetResult();
+        await Task.Yield();
+        Assert.False(vm.IsDetailLoading);
+        Assert.Null(vm.Detail);
+    }
+
+    [Fact]
     public async Task The_list_fills_the_table_marks_the_active_policy_and_reads_the_selected_one_with_show()
     {
         var (vm, cli, _) = await OpenAsync();

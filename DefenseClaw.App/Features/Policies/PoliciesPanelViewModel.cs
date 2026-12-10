@@ -660,6 +660,8 @@ public sealed partial class PoliciesPanelViewModel : PanelViewModelBase
         var generation = ++_detailGeneration;
         if (!row.HasSafeName)
         {
+            // This selection supersedes a read still running for the previous one, whose finally will not touch the spinner (CUST-507).
+            IsDetailLoading = false;
             DetailError = "This name has characters the CLI cannot take safely, so its detail is not read.";
             return;
         }
