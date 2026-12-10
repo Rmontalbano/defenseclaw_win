@@ -678,7 +678,7 @@ public sealed partial class TrayFlyoutViewModel : ObservableObject, IDisposable
             var calls = (int)Math.Min(counts.Calls, int.MaxValue);
             var blocked = (int)Math.Min(counts.Blocks, int.MaxValue);
 
-            hooks.Value = counts.Calls.ToString("N0", CultureInfo.CurrentCulture);
+            hooks.Value = counts.Calls.ToString("N0", CultureInfo.CurrentCulture) + (metrics.CallsComplete ? string.Empty : "+");
             hooks.ValueTone = counts.Calls > 0 ? "Primary" : "Neutral";
             hooks.Detail = where;
             hooks.SetProgress(TrayFlyoutText.ActivityProgress(calls), calls);

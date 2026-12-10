@@ -192,6 +192,40 @@ public sealed class OverviewEnforcementTests : IDisposable
     }
 
     [Fact]
+    public async Task On_runtime_1_0_10_and_later_an_allow_kept_only_as_its_hook_decision_row_is_a_hook_call()
+    {
+        // CUST-506: a 1.0.10+ gateway keeps a benign per-user allow as its hook_decision row alone, listed in audit_hook_lone.
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = _scene.Temp.File("audit.db"), Pooling = false }.ToString()))
+        {
+            connection.Open();
+            using var transaction = connection.BeginTransaction();
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                CREATE TABLE audit_hook_lone (audit_event_id TEXT PRIMARY KEY, semantic_event_id TEXT) WITHOUT ROWID;
+                INSERT INTO audit_events (id, timestamp, action, target, actor, connector, enforced, payload_json)
+                VALUES ('lone-1', '2099-01-01T00:00:01.0000000Z', 'hook_decision', '', 'defenseclaw', 'claudecode', 0,
+                        '{"defenseclaw.guardrail.effective_action":"allow","defenseclaw.guardrail.raw_action":"allow","defenseclaw.hook.event":"PreToolUse"}'),
+                       ('lone-2', '2099-01-01T00:00:02.0000000Z', 'hook_decision', '', 'defenseclaw', 'claudecode', 0,
+                        '{"defenseclaw.guardrail.effective_action":"allow","defenseclaw.guardrail.raw_action":"allow","defenseclaw.hook.event":"PreToolUse"}');
+                INSERT INTO audit_hook_lone (audit_event_id) VALUES ('lone-1'), ('lone-2');
+                """;
+            _ = command.ExecuteNonQuery();
+            transaction.Commit();
+        }
+
+        SqlitePools.Release(_scene.Temp.Path);
+        var vm = Panel();
+        _scene.Publish(OverviewScene.Snapshot());
+        vm.Apply(OverviewScene.Snapshot());
+        await vm.RefreshMetricsAsync(force: true, CancellationToken.None);
+
+        Assert.Equal("12", vm.HookCallsTile.Value);
+        Assert.Equal("recent a11 w0 b1 · top: PreToolUse", vm.HookCallsTile.Caption);
+        Assert.Equal("1", vm.BlocksTile.Value);
+    }
+
+    [Fact]
     public async Task The_window_is_read_when_due_not_on_every_poll()
     {
         var vm = Panel();

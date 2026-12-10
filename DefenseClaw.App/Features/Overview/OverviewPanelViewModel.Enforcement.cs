@@ -169,7 +169,7 @@ public sealed partial class OverviewPanelViewModel
 
             hooks.Set(
                 scope is null ? $"Hook Calls ({roster} connector{(roster == 1 ? string.Empty : "s")})" : $"Hook Calls ({scope})",
-                Count(counts.Calls),
+                Count(counts.Calls) + (metrics.CallsComplete ? string.Empty : "+"),
                 "Accent",
                 string.Join(" · ", callParts));
             blocks.Set(

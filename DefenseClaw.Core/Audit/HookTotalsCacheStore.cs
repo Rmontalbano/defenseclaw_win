@@ -22,7 +22,23 @@ public sealed record HookTotalsCacheState(
     string MarkTimestamp,
     long MarkRowId,
     long Scanned,
-    IReadOnlyDictionary<string, long> Blocks);
+    IReadOnlyDictionary<string, long> Blocks)
+{
+    /// <summary>The lone <c>hook_decision</c> walk (runtime 1.0.10+); null when it has walked nothing, as on an older runtime's database.</summary>
+    public HookTotalsLoneState? Lone { get; init; }
+}
+
+/// <summary>
+/// Where the lone <c>hook_decision</c> walk of <see cref="ConnectorHookTotalsReader"/> had got to: its watermark, how many lone rows it
+/// counted, their calls and blocks per connector, and the fail-mode entries listed when it saved.
+/// </summary>
+public sealed record HookTotalsLoneState(
+    string MarkTimestamp,
+    long MarkRowId,
+    long Scanned,
+    IReadOnlyDictionary<string, long> Calls,
+    IReadOnlyDictionary<string, long> Blocks,
+    IReadOnlyList<string> Awaiting);
 
 /// <summary>
 /// The block tally of <see cref="ConnectorHookTotalsReader"/> kept on disk between launches (CUST-279), so a second launch resumes from the
@@ -98,7 +114,10 @@ public sealed class HookTotalsCacheStore
                 dto.MarkTimestamp,
                 dto.MarkRowId,
                 dto.Scanned,
-                blocks);
+                blocks)
+            {
+                Lone = LoadLone(dto),
+            };
         }
 #pragma warning disable CA1031 // A cache is an optimisation: whatever is wrong with it, the answer is a full catch-up.
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or InvalidOperationException)
@@ -124,6 +143,15 @@ public sealed class HookTotalsCacheStore
             Scanned = state.Scanned,
             Blocks = new Dictionary<string, long>(state.Blocks, StringComparer.OrdinalIgnoreCase),
         };
+        if (state.Lone is { } lone)
+        {
+            dto.LoneMarkTimestamp = lone.MarkTimestamp;
+            dto.LoneMarkRowId = lone.MarkRowId;
+            dto.LoneScanned = lone.Scanned;
+            dto.LoneCalls = new Dictionary<string, long>(lone.Calls, StringComparer.OrdinalIgnoreCase);
+            dto.LoneBlocks = new Dictionary<string, long>(lone.Blocks, StringComparer.OrdinalIgnoreCase);
+            dto.LoneAwaiting = [.. lone.Awaiting];
+        }
 
         var temp = FilePath + "." + Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".tmp";
         try
@@ -182,6 +210,50 @@ public sealed class HookTotalsCacheStore
         }
     }
 
+    /// <summary>
+    /// The lone part of a saved cache, or null when there is none or it does not add up (each lone row is one call of one connector, and a
+    /// connector's blocks are among its calls). A bad lone part costs a lone catch-up only; the connector-hook tally beside it still loads.
+    /// </summary>
+    private static HookTotalsLoneState? LoadLone(Dto dto)
+    {
+        if (dto.LoneMarkTimestamp is null || dto.LoneCalls is null || dto.LoneBlocks is null || dto.LoneScanned < 0 || dto.LoneMarkRowId < -1)
+        {
+            return null;
+        }
+
+        long sum = 0;
+        foreach (var (connector, calls) in dto.LoneCalls)
+        {
+            if (calls < 0 || (dto.LoneBlocks.TryGetValue(connector, out var blocks) && (blocks < 0 || blocks > calls)))
+            {
+                return null;
+            }
+
+            sum += calls;
+        }
+
+        foreach (var connector in dto.LoneBlocks.Keys)
+        {
+            if (!dto.LoneCalls.ContainsKey(connector))
+            {
+                return null;
+            }
+        }
+
+        if (sum != dto.LoneScanned)
+        {
+            return null;
+        }
+
+        return new HookTotalsLoneState(
+            dto.LoneMarkTimestamp,
+            dto.LoneMarkRowId,
+            dto.LoneScanned,
+            new Dictionary<string, long>(dto.LoneCalls, StringComparer.OrdinalIgnoreCase),
+            new Dictionary<string, long>(dto.LoneBlocks, StringComparer.OrdinalIgnoreCase),
+            dto.LoneAwaiting?.ToArray() ?? []);
+    }
+
     private sealed class Dto
     {
         public int Version { get; set; }
@@ -199,5 +271,18 @@ public sealed class HookTotalsCacheStore
         public long Scanned { get; set; }
 
         public Dictionary<string, long>? Blocks { get; set; }
+
+        // Since runtime 1.0.12 support (CUST-506): absent in an older cache file, which then loads with no lone part.
+        public string? LoneMarkTimestamp { get; set; }
+
+        public long LoneMarkRowId { get; set; } = -1;
+
+        public long LoneScanned { get; set; }
+
+        public Dictionary<string, long>? LoneCalls { get; set; }
+
+        public Dictionary<string, long>? LoneBlocks { get; set; }
+
+        public List<string>? LoneAwaiting { get; set; }
     }
 }
