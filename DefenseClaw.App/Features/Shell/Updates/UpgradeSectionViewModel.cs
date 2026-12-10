@@ -92,6 +92,12 @@ public sealed partial class UpgradeSectionViewModel : ObservableObject, IDisposa
     private StagedUpgradeAsset? _staged;
     private CliInvocation? _invocation;
 
+    /// <summary>Moves whenever the staging stops being current (a new target, a channel switch, a new download): a download that ends after it moved is dropped.</summary>
+    private int _stagingGeneration;
+
+    /// <summary>How the last run ended. The badge is drawn from it (<see cref="SetOutcome"/>); nothing reads the badge strings as state.</summary>
+    private UpgradeRunOutcome _outcome;
+
     /// <summary>
     /// Position in <see cref="_invocation"/>'s monotonic append sequence, not an index into
     /// its retained lines — see <see cref="CliInvocation.CopyNewLines"/>. Reset to 0 with the
@@ -533,7 +539,7 @@ public sealed partial class UpgradeSectionViewModel : ObservableObject, IDisposa
 
         // After a successful run the check is re-run so the installed version comes from the new
         // binaries. That answer, not the one this app remembered, is what the confirmation shows.
-        if (HasRun && ExitBadgeKey == "Ok" && _versionBeforeUpgrade is { Length: > 0 } before)
+        if (HasRun && _outcome == UpgradeRunOutcome.Succeeded && _versionBeforeUpgrade is { Length: > 0 } before)
         {
             var now = result.InstalledVersion;
             HasVersionConfirmation = true;
@@ -694,8 +700,12 @@ public sealed partial class UpgradeSectionViewModel : ObservableObject, IDisposa
         var assetName = IsInstallerChannel ? UpgradeRunner.InstallerAssetName : UpgradeRunner.ScriptAssetName;
 
         ClearStaging();
+        var generation = _stagingGeneration;
+        var version = TargetVersion;
+        var installerChannel = IsInstallerChannel;
+        var token = LifetimeToken;
         IsStaging = true;
-        StagingSummary = $"Downloading {assetName} from release {TargetVersion}…";
+        StagingSummary = $"Downloading {assetName} from release {version}…";
         VerificationBadgeKey = "Neutral";
         _lastProgressText = string.Empty;
         DownloadProgressText = string.Empty;
@@ -708,19 +718,23 @@ public sealed partial class UpgradeSectionViewModel : ObservableObject, IDisposa
             // waited for, because "cosign was not found yet" is not the same answer as "cosign is not installed".
             var cosignPath = await CosignPathAsync().ConfigureAwait(true);
 
-            var result = IsInstallerChannel
+            var result = installerChannel
                 ? await _runner
                     .DownloadAndVerifyInstallerAsync(
-                        TargetVersion,
+                        version,
                         cosignPath,
                         new DownloadProgressSink(this),
-                        _cts.Token)
+                        token)
                     .ConfigureAwait(true)
                 : await _runner
-                    .DownloadAndVerifyAsync(TargetVersion, cosignPath, _cts.Token)
+                    .DownloadAndVerifyAsync(version, cosignPath, token)
                     .ConfigureAwait(true);
 
-            ApplyStaging(result);
+            // The channel or the target changed while this downloaded: its asset must not be staged under the new choice.
+            if (generation == _stagingGeneration)
+            {
+                ApplyStaging(result);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -898,8 +912,7 @@ public sealed partial class UpgradeSectionViewModel : ObservableObject, IDisposa
               "See Activity for the result."
             : "The resolver is running. Its output appears below and in Activity.";
 
-        ExitBadgeText = "running";
-        ExitBadgeKey = "Neutral";
+        SetOutcome(UpgradeRunOutcome.Running, "running");
         IsRunning = true;
         RaiseState();
 
@@ -926,15 +939,16 @@ public sealed partial class UpgradeSectionViewModel : ObservableObject, IDisposa
             // Nothing here passes a token that can be cancelled, so this is not expected. It is kept
             // so that a stray cancellation from the runner cannot escape as an unhandled fault — and
             // worded so as not to claim the install stopped, which nothing here can know.
-            ExitBadgeText = "interrupted";
-            ExitBadgeKey = "Warn";
-            ResultMessage = $"The {RanNoun} run was interrupted and may " +
-                            "still be running. Check Activity, then run 'defenseclaw --version' in a " +
-                            "terminal before starting it again.";
-            ShowRollbackGuidance = true;
+            ShowInterrupted();
         }
         finally
         {
+            // A run that ended without an outcome (a fault from the runner) must not keep saying "running".
+            if (_outcome == UpgradeRunOutcome.Running && !_disposed)
+            {
+                ShowInterrupted();
+            }
+
             _timer.Stop();
             _closeRefused = false;
             IsRunning = false;
@@ -956,6 +970,29 @@ public sealed partial class UpgradeSectionViewModel : ObservableObject, IDisposa
         return cut >= 0 ? trimmed[..cut] : trimmed;
     }
 
+    private void ShowInterrupted()
+    {
+        SetOutcome(UpgradeRunOutcome.Interrupted, "interrupted");
+        ResultMessage = $"The {RanNoun} run was interrupted and may " +
+                        "still be running. Check Activity, then run 'defenseclaw --version' in a " +
+                        "terminal before starting it again.";
+        ShowRollbackGuidance = true;
+    }
+
+    /// <summary>The one place the run's outcome and its badge change together.</summary>
+    private void SetOutcome(UpgradeRunOutcome outcome, string badgeText)
+    {
+        _outcome = outcome;
+        ExitBadgeText = badgeText;
+        ExitBadgeKey = outcome switch
+        {
+            UpgradeRunOutcome.Succeeded => "Ok",
+            UpgradeRunOutcome.Failed or UpgradeRunOutcome.NotRun => "Bad",
+            UpgradeRunOutcome.Interrupted => "Warn",
+            _ => "Neutral",
+        };
+    }
+
     /// <summary>What to call the thing that just ran. Follows the run, not the current selection.</summary>
     private string RanNoun => _ranChannel == UpgradeChannel.SetupInstaller ? "installer" : "resolver";
 
@@ -963,8 +1000,7 @@ public sealed partial class UpgradeSectionViewModel : ObservableObject, IDisposa
     {
         if (result.FailureReason is { Length: > 0 } failure)
         {
-            ExitBadgeText = "not run";
-            ExitBadgeKey = "Bad";
+            SetOutcome(UpgradeRunOutcome.NotRun, "not run");
             ResultMessage = failure;
             ShowRollbackGuidance = false;
             return;
@@ -972,19 +1008,18 @@ public sealed partial class UpgradeSectionViewModel : ObservableObject, IDisposa
 
         if (result.ExitCode is not { } code)
         {
-            ExitBadgeText = "exit unknown";
-            ExitBadgeKey = "Neutral";
+            SetOutcome(UpgradeRunOutcome.ExitUnknown, "exit unknown");
             ResultMessage = $"The {RanNoun} ended without an exit code, so the install state is unknown. " +
                             "Run 'defenseclaw --version' in a terminal before relying on it.";
             ShowRollbackGuidance = true;
             return;
         }
 
-        ExitBadgeText = "exit " + code.ToString(CultureInfo.CurrentCulture);
+        var exitText = "exit " + code.ToString(CultureInfo.CurrentCulture);
 
         if (code == 0)
         {
-            ExitBadgeKey = "Ok";
+            SetOutcome(UpgradeRunOutcome.Succeeded, exitText);
             ResultMessage = $"The {RanNoun} exited 0. Checking the running version…";
 
             try
@@ -1017,7 +1052,7 @@ public sealed partial class UpgradeSectionViewModel : ObservableObject, IDisposa
             return;
         }
 
-        ExitBadgeKey = "Bad";
+        SetOutcome(UpgradeRunOutcome.Failed, exitText);
         ShowRollbackGuidance = true;
         ResultMessage =
             $"The {RanNoun} exited {code}. The output is above and the command is in Activity.";
@@ -1100,6 +1135,7 @@ public sealed partial class UpgradeSectionViewModel : ObservableObject, IDisposa
 
     private void ClearStaging()
     {
+        _stagingGeneration++;
         _staged = null;
         IsStaged = false;
         IsConfirmVisible = false;
@@ -1327,4 +1363,16 @@ public sealed partial class UpgradeSectionViewModel : ObservableObject, IDisposa
         public void Report((long BytesRead, long? TotalBytes) value) =>
             _owner.OnDownloadProgress(value.BytesRead, value.TotalBytes);
     }
+}
+
+/// <summary>How the last legacy upgrade run ended: what the section's badge shows and what the post-upgrade re-check tests.</summary>
+internal enum UpgradeRunOutcome
+{
+    None,
+    Running,
+    Succeeded,
+    Failed,
+    NotRun,
+    ExitUnknown,
+    Interrupted,
 }
