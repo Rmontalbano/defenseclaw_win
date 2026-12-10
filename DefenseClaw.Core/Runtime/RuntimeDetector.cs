@@ -73,6 +73,9 @@ public sealed class RuntimeDetector
     private RuntimeSnapshot _current = RuntimeSnapshot.NotProbed;
     private Task<RuntimeSnapshot>? _flight;
 
+    /// <summary>True when <see cref="_flight"/> re-probes whatever the fingerprint says, so a forced caller may join it. Guarded by <see cref="_gate"/>.</summary>
+    private bool _flightForced;
+
     /// <param name="runner">Runs one probe against the selected runtime.</param>
     /// <param name="fingerprint">
     /// The cache key for the runtime as it is now (see <see cref="RuntimeFingerprint"/>), or null when there is no runtime to
@@ -130,7 +133,8 @@ public sealed class RuntimeDetector
     /// <summary>
     /// Brings <see cref="Current"/> up to date. Returns the existing answer without probing when the runtime's fingerprint is
     /// unchanged and the answer was known (or unknown less than <see cref="UnknownRetryAfter"/> ago), unless
-    /// <paramref name="force"/>. Concurrent calls share one round; the caller's token only stops that caller waiting.
+    /// <paramref name="force"/>. Concurrent calls share one round; the caller's token only stops that caller waiting. A forced call that finds a
+    /// round in flight that was not forced (it may answer from the cache) does not take that round's answer: a forced round runs after it.
     /// </summary>
     public Task<RuntimeSnapshot> RefreshAsync(bool force = false, CancellationToken cancellationToken = default)
     {
@@ -138,7 +142,23 @@ public sealed class RuntimeDetector
         lock (_gate)
         {
             // The fingerprint (a PATH lookup, a file stamp) and the probes both run on the pool: a caller on the UI thread never waits on a disk.
-            flight = _flight is { IsCompleted: false } running ? running : (_flight = Task.Run(() => RoundAsync(force)));
+            if (_flight is { IsCompleted: false } running)
+            {
+                if (force && !_flightForced)
+                {
+                    // Remember the force and run it once the round in flight is over (never two rounds at once).
+                    _flight = running.ContinueWith(_ => RoundAsync(force: true), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
+                    _flightForced = true;
+                }
+
+                flight = _flight;
+            }
+            else
+            {
+                _flight = Task.Run(() => RoundAsync(force));
+                _flightForced = force;
+                flight = _flight;
+            }
         }
 
         return flight.WaitAsync(cancellationToken);
@@ -221,7 +241,16 @@ public sealed class RuntimeDetector
 
         if (changed)
         {
-            Changed?.Invoke(this, EventArgs.Empty);
+            try
+            {
+                Changed?.Invoke(this, EventArgs.Empty);
+            }
+#pragma warning disable CA1031 // The new answer is already in force: a subscriber that throws must not turn it into a failed round for every caller.
+            catch (Exception ex)
+#pragma warning restore CA1031
+            {
+                System.Diagnostics.Trace.TraceError($"runtime: a Changed handler failed: {ex.GetType().Name}");
+            }
         }
 
         return snapshot;
