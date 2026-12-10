@@ -432,8 +432,31 @@ public sealed partial class CliRunner : IDisposable
     /// </summary>
     private readonly CancellationTokenSource _shutdown = new();
 
-    /// <summary>Set once by <see cref="Shutdown"/>. Guarded by <see cref="_gate"/>.</summary>
-    private bool _shuttingDown;
+    /// <summary>
+    /// What the runner admits, in one value: whether <see cref="Shutdown"/> has begun and how many runtime-upgrade scopes are open. Read and
+    /// written only under <see cref="_gate"/>, and the one place a run is admitted (<see cref="TryRegister"/>) asks it there, so an upgrade or a
+    /// shutdown that begins while a run is still being looked up is seen before that run is tracked or started.
+    /// </summary>
+    private RunnerPhase _phase = RunnerPhase.Open;
+
+    /// <summary>Running entries <see cref="BeginExternalRun"/> made and <see cref="CompleteExternalRun"/> has not finished. Guarded by <see cref="_gate"/>.</summary>
+    private readonly List<CliInvocation> _externalRuns = new();
+
+    private const string NotStartedExitingReason = "not started — DefenseClaw for Windows is exiting, so no new commands are launched";
+
+    /// <summary>See <see cref="_phase"/>.</summary>
+    private readonly record struct RunnerPhase(bool ShuttingDown, int UpgradeScopes)
+    {
+        public static readonly RunnerPhase Open = new(false, 0);
+
+        public bool Upgrading => UpgradeScopes > 0;
+
+        /// <summary>The admission rule: why a run with these traits may not start now, or null when it may.</summary>
+        public string? Refusal(bool survivesShutdown, bool changesState) =>
+            ShuttingDown && !survivesShutdown ? NotStartedExitingReason
+            : Upgrading && changesState ? RefusedPrefix + " — " + UpgradeInProgressReason
+            : null;
+    }
 
     /// <param name="paths">Where the DefenseClaw install lives.</param>
     /// <param name="activityCapacity">Ring size of <see cref="Activity"/>.</param>
@@ -476,13 +499,17 @@ public sealed partial class CliRunner : IDisposable
     /// </summary>
     private static readonly System.Text.UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
+    /// <remarks>
+    /// The in-app install.ps1 upgrade is not a runner child: it is recorded with <see cref="BeginExternalRun"/>, and counts here until
+    /// <see cref="CompleteExternalRun"/> finishes it, so the exit prompt sees it.
+    /// </remarks>
     public bool HasShutdownSurvivingRun
     {
         get
         {
             lock (_gate)
             {
-                return _inFlight.Any(r => r.SurvivesShutdown);
+                return _inFlight.Any(r => r.SurvivesShutdown) || _externalRuns.Count > 0;
             }
         }
     }
@@ -494,7 +521,7 @@ public sealed partial class CliRunner : IDisposable
         {
             lock (_gate)
             {
-                return _shuttingDown;
+                return _phase.ShuttingDown;
             }
         }
     }
@@ -711,6 +738,13 @@ public sealed partial class CliRunner : IDisposable
         var invocation = new CliInvocation(executable, argv.ToArray(), now) { SurvivesShutdown = true };
         invocation.Append(new CliOutputLine(now, CliStream.Notice, note ?? string.Empty));
         Record(invocation);
+
+        // Tracked as a shutdown-surviving run until it is completed, so the exit prompt (HasShutdownSurvivingRun) and Cancel both know it.
+        lock (_gate)
+        {
+            _externalRuns.Add(invocation);
+        }
+
         InvocationStarted?.Invoke(this, invocation);
         return invocation;
     }
@@ -730,14 +764,17 @@ public sealed partial class CliRunner : IDisposable
                 return;
             }
 
-            invocation.FinishedAt = DateTimeOffset.UtcNow;
-        }
+            // The outcome first and FinishedAt last, as RunGatedExecutableAsync does: a reader that sees "finished" also sees its code, reason and
+            // closing line, never "finished, no code, no reason". All under the gate, so a second call still does nothing.
+            invocation.ExitCode = exitCode;
+            invocation.FailureReason = failureReason;
+            if (!string.IsNullOrEmpty(note))
+            {
+                invocation.Append(new CliOutputLine(DateTimeOffset.UtcNow, CliStream.Notice, note));
+            }
 
-        invocation.ExitCode = exitCode;
-        invocation.FailureReason = failureReason;
-        if (!string.IsNullOrEmpty(note))
-        {
-            invocation.Append(new CliOutputLine(DateTimeOffset.UtcNow, CliStream.Notice, note));
+            _ = _externalRuns.Remove(invocation);
+            invocation.FinishedAt = DateTimeOffset.UtcNow;
         }
 
         InvocationCompleted?.Invoke(this, invocation);
@@ -748,6 +785,9 @@ public sealed partial class CliRunner : IDisposable
     /// entry "refused" rather than "failed": the command never started.
     /// </summary>
     public const string RefusedPrefix = "refused";
+
+    /// <summary>The first words of the only output line of a refused entry.</summary>
+    private const string RefusedNotice = "Refused before it started: nothing was run and nothing was changed. ";
 
     /// <summary>
     /// Records, in <see cref="Activity"/>, a command this app declined to start: it was reviewed and confirmed, and a check made right before it
@@ -766,7 +806,7 @@ public sealed partial class CliRunner : IDisposable
 
         var now = DateTimeOffset.UtcNow;
         var invocation = new CliInvocation(executable, argv.ToArray(), now);
-        invocation.Append(new CliOutputLine(now, CliStream.Notice, "Refused before it started: nothing was run and nothing was changed. " + reason));
+        invocation.Append(new CliOutputLine(now, CliStream.Notice, RefusedNotice + reason));
         invocation.FailureReason = RefusedPrefix + " — " + reason;
         invocation.FinishedAt = now;
         Record(invocation);
@@ -811,7 +851,7 @@ public sealed partial class CliRunner : IDisposable
         var path = await _paths.FindExecutableAsync(executableName).ConfigureAwait(true)
             ?? throw new CliNotFoundException(executableName, _paths.CandidatesFor(executableName));
 
-        return await RunGatedExecutableAsync(path, args, stdinSecret, cancellationToken, options).ConfigureAwait(true);
+        return await RunGatedExecutableAsync(path, args, stdinSecret, cancellationToken, options, ChangesState(executableName, args)).ConfigureAwait(true);
     }
 
     /// <summary>
@@ -844,22 +884,71 @@ public sealed partial class CliRunner : IDisposable
     /// <summary>The reason every state-changing run is refused while a runtime upgrade runs.</summary>
     public const string UpgradeInProgressReason = "A runtime upgrade is in progress. Wait for it to finish before making other changes.";
 
-    private int _upgradeRuns;
+    /// <summary>Why an upgrade cannot begin while a command that changes DefenseClaw is still running (<see cref="TryEnterUpgradeRun"/>).</summary>
+    public const string ChangeStillRunningReason = "A command that changes DefenseClaw is still running. Wait for it to finish, then upgrade.";
+
+    /// <summary>True when a run with this tool and argv would change something: what the upgrade guard refuses and waits for.</summary>
+    private static bool ChangesState(string executable, IReadOnlyList<string> args) => !InstallationGate.IsReadOnly(executable, args);
 
     /// <summary>True from <see cref="EnterUpgradeRun"/> until the returned scope is disposed: the runtime is being replaced.</summary>
-    public bool IsUpgradeRunning => Volatile.Read(ref _upgradeRuns) > 0;
+    public bool IsUpgradeRunning
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _phase.Upgrading;
+            }
+        }
+    }
+
+    /// <summary>True while a run that changes DefenseClaw is tracked by this runner (started, or about to start).</summary>
+    public bool HasStateChangingRun
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _inFlight.Any(r => r.ChangesState);
+            }
+        }
+    }
 
     /// <summary>Raised (any thread) when <see cref="IsUpgradeRunning"/> changes.</summary>
     public event EventHandler? UpgradeRunChanged;
 
     /// <summary>
     /// Marks a runtime upgrade as running. While the scope is open this runner refuses every run <see cref="InstallationGate"/> does not call
-    /// read-only, with <see cref="UpgradeInProgressReason"/>; the upgrade itself is launched outside the runner (<see cref="BeginExternalRun"/>), so
-    /// it is not refused. Dispose the scope when the installer has ended.
+    /// read-only, with <see cref="UpgradeInProgressReason"/>, including one that passed the first check before the scope opened and was still being
+    /// looked up (the admission is checked again, under the same lock, when the run is tracked). The upgrade itself is launched outside the runner
+    /// (<see cref="BeginExternalRun"/>), so it is not refused. Dispose the scope when the installer has ended.
+    /// <para>This always enters, even while a change is running; <see cref="TryEnterUpgradeRun"/> is the call that refuses then.</para>
     /// </summary>
-    public IDisposable EnterUpgradeRun()
+    public IDisposable EnterUpgradeRun() => EnterUpgradeRunCore(refuseWhileChanging: false, out _)!;
+
+    /// <summary>
+    /// <see cref="EnterUpgradeRun"/>, unless a run that changes DefenseClaw is in flight under this runner (a <c>setup</c> wizard, a policy change):
+    /// then nothing is entered, <paramref name="refusal"/> says why (<see cref="ChangeStillRunningReason"/>) and the result is null. The check and the
+    /// entry are one step under the runner's lock, so no change can start between them, and none already running is left to race the installer.
+    /// </summary>
+    public IDisposable? TryEnterUpgradeRun(out string? refusal) => EnterUpgradeRunCore(refuseWhileChanging: true, out refusal);
+
+    private IDisposable? EnterUpgradeRunCore(bool refuseWhileChanging, out string? refusal)
     {
-        var first = Interlocked.Increment(ref _upgradeRuns) == 1;
+        bool first;
+        lock (_gate)
+        {
+            if (refuseWhileChanging && _inFlight.Any(r => r.ChangesState))
+            {
+                refusal = ChangeStillRunningReason;
+                return null;
+            }
+
+            first = !_phase.Upgrading;
+            _phase = _phase with { UpgradeScopes = _phase.UpgradeScopes + 1 };
+        }
+
+        refusal = null;
         if (first)
         {
             UpgradeRunChanged?.Invoke(this, EventArgs.Empty);
@@ -868,19 +957,28 @@ public sealed partial class CliRunner : IDisposable
         return new UpgradeScope(this);
     }
 
+    private void ExitUpgradeRun()
+    {
+        bool last;
+        lock (_gate)
+        {
+            _phase = _phase with { UpgradeScopes = Math.Max(0, _phase.UpgradeScopes - 1) };
+            last = !_phase.Upgrading;
+        }
+
+        if (last)
+        {
+            UpgradeRunChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
     private sealed class UpgradeScope : IDisposable
     {
         private CliRunner? _owner;
 
         public UpgradeScope(CliRunner owner) => _owner = owner;
 
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _owner, null) is { } owner && Interlocked.Decrement(ref owner._upgradeRuns) == 0)
-            {
-                owner.UpgradeRunChanged?.Invoke(owner, EventArgs.Empty);
-            }
-        }
+        public void Dispose() => Interlocked.Exchange(ref _owner, null)?.ExitUpgradeRun();
     }
 
     /// <summary>
@@ -913,7 +1011,8 @@ public sealed partial class CliRunner : IDisposable
             wrapped,
             stdinSecret,
             cancellationToken,
-            effective with { Timeout = timeout ?? System.Threading.Timeout.InfiniteTimeSpan }).ConfigureAwait(true);
+            effective with { Timeout = timeout ?? System.Threading.Timeout.InfiniteTimeSpan },
+            ChangesState(tool, args)).ConfigureAwait(true);
     }
 
     /// <summary>
@@ -950,7 +1049,7 @@ public sealed partial class CliRunner : IDisposable
             return refused;
         }
 
-        return await RunGatedExecutableAsync(executablePath, args, stdinSecret, cancellationToken, options).ConfigureAwait(false);
+        return await RunGatedExecutableAsync(executablePath, args, stdinSecret, cancellationToken, options, ChangesState(executablePath, args)).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -962,7 +1061,8 @@ public sealed partial class CliRunner : IDisposable
         IReadOnlyList<string> args,
         SecretValue? stdinSecret,
         CancellationToken cancellationToken,
-        CliRunOptions? options)
+        CliRunOptions? options,
+        bool changesState)
     {
         // Resolved before anything is recorded so a bad option is a plain argument error and
         // leaves no half-recorded invocation behind.
@@ -990,7 +1090,7 @@ public sealed partial class CliRunner : IDisposable
         // Registered before the started event so that Shutdown, which reads this list, cannot
         // slip between "recorded" and "tracked" and miss a run. It is also what Cancel looks a
         // run up in, so the invocation travels with it.
-        var run = TryRegister(survivesShutdown, invocation);
+        var run = TryRegister(survivesShutdown, changesState, invocation, out var refusal);
 
         try
         {
@@ -998,8 +1098,7 @@ public sealed partial class CliRunner : IDisposable
 
             if (run is null)
             {
-                invocation.FailureReason =
-                    "not started — DefenseClaw for Windows is exiting, so no new commands are launched";
+                NoteRefusal(invocation, refusal);
             }
             else
             {
@@ -1075,7 +1174,7 @@ public sealed partial class CliRunner : IDisposable
         InFlightRun[] victims;
         lock (_gate)
         {
-            _shuttingDown = true;
+            _phase = _phase with { ShuttingDown = true };
             victims = _inFlight.Where(r => !r.SurvivesShutdown).ToArray();
         }
 
@@ -1142,18 +1241,20 @@ public sealed partial class CliRunner : IDisposable
         }
 
         InFlightRun? run;
+        bool external;
         lock (_gate)
         {
             run = _inFlight.FirstOrDefault(r => ReferenceEquals(r.Invocation, invocation));
+            external = run is null && _externalRuns.Any(r => ReferenceEquals(r, invocation));
         }
 
-        if (run is null)
+        if (run is null && !external)
         {
             reason = "This invocation is not running under this runner, so it cannot be cancelled from here.";
             return false;
         }
 
-        if (run.SurvivesShutdown)
+        if (run is null || run.SurvivesShutdown)
         {
             reason =
                 "This run survives app shutdown. It is the DefenseClaw upgrade installer, and killing it part-way " +
@@ -1209,19 +1310,39 @@ public sealed partial class CliRunner : IDisposable
     /// (so that a later diagnostic can see them, and so <see cref="Cancel(CliInvocation, out string)"/>
     /// can say why it refuses them) but are never selected as shutdown victims.
     /// </summary>
-    private InFlightRun? TryRegister(bool survivesShutdown, CliInvocation invocation)
+    /// <remarks>
+    /// This is the one admission point (<see cref="RunnerPhase.Refusal"/>), under the lock <see cref="EnterUpgradeRun"/> and <see cref="Shutdown"/>
+    /// take: a change that passed the first upgrade check before an upgrade began, and was still being looked up when it did, is refused here
+    /// and never started. <paramref name="refusal"/> is the reason when the result is null.
+    /// </remarks>
+    private InFlightRun? TryRegister(bool survivesShutdown, bool changesState, CliInvocation invocation, out string? refusal)
     {
         lock (_gate)
         {
-            if (_shuttingDown && !survivesShutdown)
+            refusal = _phase.Refusal(survivesShutdown, changesState);
+            if (refusal is not null)
             {
                 return null;
             }
 
-            var run = new InFlightRun(survivesShutdown, invocation);
+            var run = new InFlightRun(survivesShutdown, changesState, invocation);
             _inFlight.Add(run);
             return run;
         }
+    }
+
+    /// <summary>
+    /// Finishes the outcome of a run <see cref="TryRegister"/> did not admit: the exiting reason as it always read, or an upgrade refusal worded as
+    /// <see cref="RecordRefusal"/> words one (the "refused" badge and its "nothing was run" line).
+    /// </summary>
+    private static void NoteRefusal(CliInvocation invocation, string? refusal)
+    {
+        if (refusal is not null && refusal.StartsWith(RefusedPrefix, StringComparison.Ordinal))
+        {
+            invocation.Append(new CliOutputLine(DateTimeOffset.UtcNow, CliStream.Notice, RefusedNotice + UpgradeInProgressReason));
+        }
+
+        invocation.FailureReason = refusal ?? NotStartedExitingReason;
     }
 
     /// <summary>
@@ -1390,8 +1511,28 @@ public sealed partial class CliRunner : IDisposable
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
-            invocation.FailureReason = DescribeStop(ClassifyStop(callerToken, run), timeout, processStarted: true);
-            await KillAndSettleAsync(process, run.Job, stdoutDone.Task, stderrDone.Task).ConfigureAwait(false);
+            var kind = ClassifyStop(callerToken, run);
+            if (kind == StopKind.TimedOut && process.HasExited)
+            {
+                // The limit fired as the child was finishing on its own. Only the clock stops a run on a timeout, so nothing killed it: the exit
+                // code it left is its outcome, not "timed out, no code".
+                try
+                {
+                    await Task.WhenAll(stdoutDone.Task, stderrDone.Task).WaitAsync(StreamDrainTimeout).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    // Streams did not close cleanly; the exit code is still meaningful.
+                }
+
+                invocation.ExitCode = process.ExitCode;
+            }
+            else
+            {
+                invocation.FailureReason = DescribeStop(kind, timeout, processStarted: true);
+                await KillAndSettleAsync(process, run.Job, stdoutDone.Task, stderrDone.Task).ConfigureAwait(false);
+            }
+
             settled = true;
         }
         catch (TimeoutException)
@@ -1922,13 +2063,17 @@ public sealed partial class CliRunner : IDisposable
         /// </summary>
         private readonly CancellationTokenSource _cancel = new();
 
-        public InFlightRun(bool survivesShutdown, CliInvocation invocation)
+        public InFlightRun(bool survivesShutdown, bool changesState, CliInvocation invocation)
         {
             SurvivesShutdown = survivesShutdown;
+            ChangesState = changesState;
             Invocation = invocation;
         }
 
         public bool SurvivesShutdown { get; }
+
+        /// <summary>True when the run is not a read (<see cref="InstallationGate"/>): an upgrade must not begin under it.</summary>
+        public bool ChangesState { get; }
 
         /// <summary>The live invocation this run is producing; how <c>Cancel</c> finds it by reference.</summary>
         public CliInvocation Invocation { get; }

@@ -94,7 +94,8 @@ public sealed partial class CliRunner
         invocation.Append(new CliOutputLine(invocation.StartedAt, CliStream.Notice, PtyNotice));
 
         Record(invocation);
-        var run = TryRegister(survivesShutdown: false, invocation);
+        // Admitted again here, under the lock an upgrade enters under: the lookup above can take a while, and an upgrade that began meanwhile refuses it.
+        var run = TryRegister(survivesShutdown: false, ChangesState(executable, args), invocation, out var refusal);
 
         var outcome = SecretPtyOutcome.Cancelled;
         var typed = 0;
@@ -105,7 +106,11 @@ public sealed partial class CliRunner
 
             if (run is null)
             {
-                invocation.FailureReason = "not started — DefenseClaw for Windows is exiting, so no new commands are launched";
+                NoteRefusal(invocation, refusal);
+                if (refusal is not null && refusal.StartsWith(RefusedPrefix, StringComparison.Ordinal))
+                {
+                    outcome = SecretPtyOutcome.Refused;
+                }
             }
             else
             {
