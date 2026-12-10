@@ -81,6 +81,7 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
     private List<LogEntry> _selectedEntries = new();
     private EventStreamReader? _reader;
     private CancellationTokenSource? _loadCts;
+    private StreamPhase _streamPhase;
     private DispatcherTimer? _pollTimer;
     private int _matching;
     private int _suspend;
@@ -1106,14 +1107,39 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
         }
 
         _pollTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = StructuredPollInterval };
-        _pollTimer.Tick += (_, _) =>
-        {
-            if (IsActive && IsStructuredSource && !IsLoading)
-            {
-                _ = LoadStructuredAsync();
-            }
-        };
+        _pollTimer.Tick += (_, _) => PollTick();
         _pollTimer.Start();
+    }
+
+    /// <summary>
+    /// Where the database stream's reads stand. A poll starts a read only from <see cref="StreamPhase.Stopped"/> or <see cref="StreamPhase.Idle"/>:
+    /// a read slower than the poll interval is left to finish, never cancelled by the next tick (which would freeze the stream on its last rows).
+    /// </summary>
+    internal enum StreamPhase
+    {
+        /// <summary>No read in flight, and none since the panel left (or ever).</summary>
+        Stopped,
+
+        /// <summary>The first read of the stream on screen is running (<see cref="IsLoading"/> is true).</summary>
+        FirstLoad,
+
+        /// <summary>No read in flight; the stream is polled.</summary>
+        Idle,
+
+        /// <summary>A later read is running behind the rows already shown.</summary>
+        Refreshing,
+    }
+
+    /// <summary>Where the stream's reads stand (see <see cref="StreamPhase"/>).</summary>
+    internal StreamPhase StructuredPhase => _streamPhase;
+
+    /// <summary>The poll timer's tick: a read, unless one is already running.</summary>
+    internal void PollTick()
+    {
+        if (IsActive && IsStructuredSource && _streamPhase is not (StreamPhase.FirstLoad or StreamPhase.Refreshing))
+        {
+            _ = LoadStructuredAsync();
+        }
     }
 
     /// <summary>Stops polling and interrupts a read in flight: nothing reads the database while the panel is away.</summary>
@@ -1129,8 +1155,12 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
             cts.Dispose();
         }
 
+        _streamPhase = StreamPhase.Stopped;
         IsLoading = false;
     }
+
+    /// <summary>Test seam: the stream read (kind, telemetry, hide inventory diagnostics, timeout, token) instead of <see cref="StreamReader"/>.</summary>
+    internal Func<EventStreamKind, bool, bool, TimeSpan?, CancellationToken, Task<EventStreamResult>>? ReadStream { get; set; }
 
     /// <summary>
     /// Reads the database stream on screen and projects it. A read that is already running is cancelled (its statement is interrupted) in
@@ -1153,7 +1183,23 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
             previous.Dispose();
         }
 
-        var token = cts.Token;
+        _streamPhase = state.Loaded ? StreamPhase.Refreshing : StreamPhase.FirstLoad;
+        try
+        {
+            await ReadStructuredAsync(state, cts.Token);
+        }
+        finally
+        {
+            // Only the newest read ends the phase; one that was superseded or stopped left it to the read (or the stop) that replaced it.
+            if (ReferenceEquals(_loadCts, cts))
+            {
+                _streamPhase = StreamPhase.Idle;
+            }
+        }
+    }
+
+    private async Task ReadStructuredAsync(StructuredState state, CancellationToken token)
+    {
         var includeTelemetry = IncludeTelemetry;
         var hideInventoryDiagnostics = HidesInventoryDiagnostics;
         var wasLoaded = state.Loaded;
@@ -1167,7 +1213,9 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
         string? failure = null;
         try
         {
-            result = await StreamReader.ReadAsync(state.Kind, includeTelemetry, hideInventoryDiagnostics, Services.ReaderTimeouts.EventStream, token);
+            result = ReadStream is { } read
+                ? await read(state.Kind, includeTelemetry, hideInventoryDiagnostics, Services.ReaderTimeouts.EventStream, token)
+                : await StreamReader.ReadAsync(state.Kind, includeTelemetry, hideInventoryDiagnostics, Services.ReaderTimeouts.EventStream, token);
         }
         catch (OperationCanceledException)
         {

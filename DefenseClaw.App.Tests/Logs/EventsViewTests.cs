@@ -455,4 +455,48 @@ public sealed class EventsViewTests : IDisposable
         Assert.Equal(EventStreamReader.AlertBuckets.Select(b => "id-" + b), Ids(panel));
         Assert.DoesNotContain("id-telemetry", Ids(panel));
     }
+
+    // ---- Polling ----
+
+    [Fact]
+    public async Task A_poll_tick_while_a_read_is_still_running_leaves_that_read_alone()
+    {
+        var path = Mixed();
+        var reader = new EventStreamReader(path);
+        var tokens = new List<CancellationToken>();
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var panel = EventsPanel(path);
+        panel.ReadStream = async (kind, telemetry, hide, timeout, token) =>
+        {
+            tokens.Add(token);
+            if (tokens.Count == 2)
+            {
+                // The second read is slower than the poll interval (a busy audit.db).
+                await held.Task.WaitAsync(token);
+            }
+
+            return await reader.ReadAsync(kind, telemetry, hide, timeout, token);
+        };
+
+        await panel.LoadStructuredAsync();
+        Assert.Equal(LogsPanelViewModel.StreamPhase.Idle, panel.StructuredPhase);
+
+        var slow = panel.LoadStructuredAsync();
+        Assert.Equal(LogsPanelViewModel.StreamPhase.Refreshing, panel.StructuredPhase);
+        Assert.False(panel.IsLoading);
+
+        // The next tick comes while it runs: it must not cancel it and start over (that freezes the stream on a slow database).
+        panel.PollTick();
+        Assert.Equal(2, tokens.Count);
+        Assert.False(tokens[1].IsCancellationRequested);
+
+        held.SetResult();
+        await slow;
+        Assert.Equal(LogsPanelViewModel.StreamPhase.Idle, panel.StructuredPhase);
+
+        // Idle again: the tick reads.
+        panel.PollTick();
+        Assert.Equal(3, tokens.Count);
+        await panel.LoadStructuredAsync();
+    }
 }
