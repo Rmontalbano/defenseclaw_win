@@ -178,6 +178,13 @@ public sealed partial class ActivityMutationsViewModel : ObservableObject
         await previous.CancelAsync().ConfigureAwait(true);
         previous.Dispose();
 
+        // A Cancel (or a newer read) landed during that await: this read is no longer current, must not show a spinner nobody will clear, and
+        // its source may already be disposed.
+        if (!ReferenceEquals(_generation, next))
+        {
+            return;
+        }
+
         EnterPhase(_phase is LoadPhase.Loaded or LoadPhase.Refreshing ? LoadPhase.Refreshing : LoadPhase.FirstLoading);
         try
         {

@@ -262,6 +262,44 @@ public sealed class MutationsViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task A_cancel_that_lands_while_a_new_read_waits_for_the_old_one_to_stop_leaves_no_spinner()
+    {
+        // The first read's cancellation callback is held, so the second read's "await previous.CancelAsync()" stays open (CUST-507 review nit).
+        using var inCallback = new ManualResetEventSlim();
+        using var releaseCallback = new ManualResetEventSlim();
+        var calls = 0;
+        var model = new ActivityMutationsViewModel(async (_, _, token) =>
+        {
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                using var registration = token.Register(() =>
+                {
+                    inCallback.Set();
+                    _ = releaseCallback.Wait(TimeSpan.FromSeconds(30));
+                });
+                await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
+            }
+
+            return MutationResult.Empty(MutationStatus.Ok, TimeSpan.Zero);
+        });
+
+        var first = model.LoadAsync();
+        var second = model.LoadAsync();
+        Assert.True(inCallback.Wait(TimeSpan.FromSeconds(30)), "the first read's cancellation did not start");
+        Assert.False(second.IsCompleted);
+
+        // The panel leaves while the second read is still waiting for the first to stop.
+        model.Cancel();
+        releaseCallback.Set();
+        await second.WaitAsync(TimeSpan.FromSeconds(30));
+        await first.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.False(model.IsLoading);
+        Assert.Equal(ActivityMutationsViewModel.LoadPhase.NeverLoaded, model.Phase);
+        Assert.Equal(1, Volatile.Read(ref calls));
+    }
+
+    [Fact]
     public async Task A_refresh_cancelled_by_leaving_the_tab_keeps_the_tab_loaded_and_idle()
     {
         var first = new HeldRead();
