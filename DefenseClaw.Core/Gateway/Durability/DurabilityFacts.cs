@@ -23,12 +23,14 @@ public sealed class DurabilityFacts : IEquatable<DurabilityFacts>
         AgentExecutablePin? codexPin,
         IReadOnlyList<CasPendingWrite> pendingWrites,
         IReadOnlyList<ConnectorFailMode> failModes,
-        CasQuarantineInfo? quarantine)
+        CasQuarantineInfo? quarantine,
+        bool pendingWritesIncomplete = false)
     {
         CodexPin = codexPin;
         PendingWrites = pendingWrites;
         FailModes = failModes;
         Quarantine = quarantine;
+        PendingWritesIncomplete = pendingWritesIncomplete;
     }
 
     /// <summary>The Codex executable the gateway has pinned, or null when the lock names none.</summary>
@@ -36,6 +38,9 @@ public sealed class DurabilityFacts : IEquatable<DurabilityFacts>
 
     /// <summary>Guarded writes that began at least two minutes ago and never finished.</summary>
     public IReadOnlyList<CasPendingWrite> PendingWrites { get; }
+
+    /// <summary>True when the receipt folder held more than the bounded scan reads: <see cref="PendingWrites"/> may not be all of them.</summary>
+    public bool PendingWritesIncomplete { get; }
 
     /// <summary>The fail mode of every connector in <c>.hookcfg</c>, sorted by name.</summary>
     public IReadOnlyList<ConnectorFailMode> FailModes { get; }
@@ -58,6 +63,7 @@ public sealed class DurabilityFacts : IEquatable<DurabilityFacts>
         (ReferenceEquals(this, other) ||
          (EqualityComparer<AgentExecutablePin?>.Default.Equals(CodexPin, other.CodexPin) &&
           EqualityComparer<CasQuarantineInfo?>.Default.Equals(Quarantine, other.Quarantine) &&
+          PendingWritesIncomplete == other.PendingWritesIncomplete &&
           PendingWrites.SequenceEqual(other.PendingWrites) &&
           FailModes.SequenceEqual(other.FailModes)));
 
@@ -82,11 +88,13 @@ public static class DurabilityReader
         ArgumentException.ThrowIfNullOrEmpty(hooksDirectory);
         ArgumentException.ThrowIfNullOrEmpty(quarantineRoot);
 
+        var scan = CasReceipts.Scan(dataDirectory, now);
         return new DurabilityFacts(
             AgentExecutablePin.Read(dataDirectory, "codex", now, exists) is { Executable: not null } pin ? pin : null,
-            CasReceipts.FindPending(dataDirectory, now).Select(w => w.WithAssessment(CasReceipts.Classify(w))).ToArray(),
+            scan.Writes.Select(w => w.WithAssessment(CasReceipts.Classify(w))).ToArray(),
             ReadFailModes(Path.Combine(hooksDirectory, ".hookcfg")),
-            CasQuarantine.LatestUnrestored(quarantineRoot));
+            CasQuarantine.LatestUnrestored(quarantineRoot),
+            scan.Incomplete);
     }
 
     /// <summary>The <c>fail_modes</c> object of <c>.hookcfg</c> (connector name to <c>open</c> or <c>closed</c>); nothing else in the file is read.</summary>

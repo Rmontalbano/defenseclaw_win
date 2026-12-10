@@ -96,10 +96,12 @@ public static class CasQuarantine
             return new CasQuarantineResult(false, "Nothing was moved: the pending write is no longer there. It finished or was already moved.", null, 0);
         }
 
+        string? directory = null;
+        Manifest? manifest = null;
         try
         {
-            var directory = NewFolder(quarantineRoot, now);
-            var manifest = new Manifest { CreatedUtc = now, StateDirectory = stateDirectory };
+            directory = NewFolder(quarantineRoot, now);
+            manifest = new Manifest { CreatedUtc = now, StateDirectory = stateDirectory };
             var skipped = new List<string>();
             var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -142,13 +144,15 @@ public static class CasQuarantine
                 return new CasQuarantineResult(false, "Nothing was moved: " + (skipped.Count > 0 ? string.Join("; ", skipped) : "the files are gone."), null, 0);
             }
 
-            // The manifest first: if the process dies half-way, what was moved is still written down.
+            // The manifest first, and again after each move: if the process dies or a move fails half-way, what was moved is written down,
+            // so Put back sees it.
             Save(directory, manifest);
 
             foreach (var entry in manifest.Entries)
             {
                 Move(entry.Original, Path.Combine(directory, entry.Stored));
                 entry.Moved = true;
+                Save(directory, manifest);
             }
 
             Save(directory, manifest);
@@ -161,7 +165,13 @@ public static class CasQuarantine
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return new CasQuarantineResult(false, "Not everything could be moved: " + ex.Message + " Files already moved are listed in the folder's manifest.json. Put back restores them.", null, 0);
+            var moved = manifest?.Entries.Count(e => e.Moved) ?? 0;
+            if (moved > 0 && !TrySave(directory!, manifest!))
+            {
+                return new CasQuarantineResult(false, "Not everything could be moved: " + ex.Message + " The manifest could not be saved, so Put back may miss files in " + directory + ".", directory, moved);
+            }
+
+            return new CasQuarantineResult(false, "Not everything could be moved: " + ex.Message + " Files already moved are listed in the folder's manifest.json. Put back restores them.", moved > 0 ? directory : null, moved);
         }
     }
 
@@ -175,15 +185,16 @@ public static class CasQuarantine
             return new CasQuarantineResult(false, "The gateway is running, so nothing was put back. Stop it first.", quarantineDirectory, 0);
         }
 
+        Manifest? manifest = null;
+        var restored = 0;
         try
         {
-            var manifest = Load(quarantineDirectory);
+            manifest = Load(quarantineDirectory);
             if (manifest is null)
             {
                 return new CasQuarantineResult(false, "That folder has no readable manifest.json, so there is nothing to put back.", quarantineDirectory, 0);
             }
 
-            var restored = 0;
             var notes = new List<string>();
             foreach (var entry in manifest.Entries.Where(e => e.Moved && e.RestoredUtc is null))
             {
@@ -220,6 +231,9 @@ public static class CasQuarantine
                 Move(stored, entry.Original);
                 entry.RestoredUtc = DateTimeOffset.UtcNow;
                 restored++;
+
+                // Written down at once: a later failure must not leave a restored file listed as still in the folder.
+                Save(quarantineDirectory, manifest);
             }
 
             if (manifest.Entries.Where(e => e.Moved).All(e => e.RestoredUtc is not null))
@@ -233,7 +247,12 @@ public static class CasQuarantine
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            return new CasQuarantineResult(false, "Not everything could be put back: " + ex.Message, quarantineDirectory, 0);
+            if (restored > 0)
+            {
+                _ = TrySave(quarantineDirectory, manifest!);
+            }
+
+            return new CasQuarantineResult(false, "Not everything could be put back: " + ex.Message, quarantineDirectory, restored);
         }
     }
 
@@ -329,5 +348,18 @@ public static class CasQuarantine
         var temp = path + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(manifest, Json));
         Move(temp, path, overwrite: true);
+    }
+
+    private static bool TrySave(string directory, Manifest manifest)
+    {
+        try
+        {
+            Save(directory, manifest);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 }

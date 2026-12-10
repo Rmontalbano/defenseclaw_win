@@ -336,6 +336,137 @@ public sealed class CasDurabilityTests : IDisposable
         Assert.Null(CasQuarantine.LatestUnrestored(Path.Combine(_temp.Path, "no-such-folder")));
     }
 
+    [Fact]
+    public void A_move_that_fails_half_way_leaves_what_it_moved_listed_so_put_back_restores_it()
+    {
+        var target = Target();
+        var staging = ".tmp-cas-v2-stage-" + new string('7', 32);
+        var receipts = new[] { Receipt(StuckId, "staging", target, new[] { staging }), Receipt(StuckId, "prepared", target) };
+        var locked = Temp(staging, content: "body");
+        var root = Path.Combine(_temp.Path, "quarantine");
+
+        CasQuarantineResult result;
+        using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            // Receipts are moved first; the staging file is held open, so its move fails after both receipts went.
+            result = CasQuarantine.MoveAside(_data, new[] { StuckId }, root, Now, gatewayRunning: false);
+        }
+
+        Assert.False(result.Succeeded);
+        Assert.All(receipts, f => Assert.False(File.Exists(f), f));
+        var open = CasQuarantine.LatestUnrestored(root);
+        Assert.NotNull(open);
+        Assert.Equal(2, open.Files);
+
+        var back = CasQuarantine.PutBack(open.Directory, gatewayRunning: false);
+
+        Assert.True(back.Succeeded, back.Message);
+        Assert.Equal(2, back.Files);
+        Assert.All(receipts, f => Assert.True(File.Exists(f), f));
+        Assert.True(File.Exists(locked));
+        Assert.Null(CasQuarantine.LatestUnrestored(root));
+    }
+
+    [Fact]
+    public void A_put_back_that_fails_half_way_records_what_it_restored()
+    {
+        var target = Target();
+        var files = new[] { Receipt(StuckId, "staging", target), Receipt(StuckId, "allocation", target), Receipt(StuckId, "prepared", target) };
+        var root = Path.Combine(_temp.Path, "quarantine");
+        var moved = CasQuarantine.MoveAside(_data, new[] { StuckId }, root, Now, gatewayRunning: false);
+        Assert.True(moved.Succeeded, moved.Message);
+
+        CasQuarantineResult first;
+        using (new FileStream(Path.Combine(moved.Directory!, Path.GetFileName(files[2])), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            first = CasQuarantine.PutBack(moved.Directory!, gatewayRunning: false);
+        }
+
+        Assert.False(first.Succeeded);
+        Assert.True(File.Exists(files[0]));
+        Assert.True(File.Exists(files[1]));
+        Assert.Equal(1, CasQuarantine.LatestUnrestored(root)!.Files);
+
+        var second = CasQuarantine.PutBack(moved.Directory!, gatewayRunning: false);
+
+        Assert.True(second.Succeeded, second.Message);
+        Assert.Equal("Put back 1 file.", second.Message);
+        Assert.All(files, f => Assert.True(File.Exists(f), f));
+        Assert.Null(CasQuarantine.LatestUnrestored(root));
+    }
+
+    // ---- the receipt scan bound ------------------------------------------------------------------------------------------------
+
+    private const string LastId = "ffffffffffffffffffffffff";
+
+    // Finished receipt files whose names sort before every test id (NTFS lists a folder in name order), "count" of them in all.
+    private void FinishedFiller(int count)
+    {
+        var n = 0;
+        for (var set = 1; n < count; set++)
+        {
+            var id = set.ToString("x24", System.Globalization.CultureInfo.InvariantCulture);
+            foreach (var suffix in count - n == 3 ? new[] { string.Empty, ".prepared", ".complete" } : new[] { string.Empty, ".complete" })
+            {
+                File.WriteAllText(Path.Combine(_data, $".defenseclaw-cas-v2-{id}.intent{suffix}"), "{}");
+                n++;
+            }
+        }
+    }
+
+    [Fact]
+    public void A_finished_set_cut_by_the_scan_bound_is_not_called_pending()
+    {
+        // 511 finished files, then this set's ".intent" is the 512th name read and its ".intent.complete" the first one past the bound.
+        FinishedFiller(511);
+        var target = Target();
+        _ = Receipt(LastId, "staging", target);
+        _ = Receipt(LastId, "complete", target);
+
+        var scan = CasReceipts.Scan(_data, Now);
+
+        Assert.Empty(scan.Writes);
+        Assert.True(scan.Incomplete);
+    }
+
+    [Fact]
+    public void Past_the_scan_bound_the_answer_says_it_is_incomplete_and_takes_no_orphans()
+    {
+        var target = Target();
+        var owned = ".tmp-cas-v2-stage-" + new string('8', 32);
+        _ = Receipt("000000000000000000000000", "staging", target, new[] { owned });
+        var ownedPath = Temp(owned);
+        var orphan = Temp(".tmp-cas-v2-marker-" + new string('9', 32));
+        FinishedFiller(600);
+
+        var scan = CasReceipts.Scan(_data, Now);
+        var hooks = Path.Combine(_data, "hooks");
+        var facts = DurabilityReader.Read(_data, hooks, Path.Combine(_temp.Path, "quarantine"), Now, _ => false);
+
+        Assert.True(scan.Incomplete);
+        var pending = Assert.Single(scan.Writes);
+        Assert.Equal(new[] { ownedPath }, pending.TempFiles);
+        Assert.DoesNotContain(orphan, pending.TempFiles);
+        Assert.True(facts.PendingWritesIncomplete);
+        Assert.False(DurabilityReader.Read(_data + "-none", hooks, Path.Combine(_temp.Path, "quarantine"), Now, _ => false).PendingWritesIncomplete);
+    }
+
+    [Fact]
+    public void Retired_receipt_names_do_not_use_up_the_scan_bound()
+    {
+        for (var i = 0; i < 600; i++)
+        {
+            File.WriteAllText(Path.Combine(_data, $".defenseclaw-cas-v2-{i.ToString("x24", System.Globalization.CultureInfo.InvariantCulture)}.intent.gc-{new string('b', 48)}"), "{}");
+        }
+
+        _ = Receipt(LastId, "staging", Target());
+
+        var scan = CasReceipts.Scan(_data, Now);
+
+        Assert.False(scan.Incomplete);
+        Assert.Equal(LastId, Assert.Single(scan.Writes).Id);
+    }
+
     // ---- the pinned Codex executable ---------------------------------------------------------------------------------------------
 
     private const string OldExe = @"C:\Users\tester\AppData\Local\OpenAI\Codex\bin\0123456789abcdef\codex.exe";

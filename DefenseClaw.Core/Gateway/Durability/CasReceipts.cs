@@ -79,6 +79,12 @@ public sealed class CasPendingWrite : IEquatable<CasPendingWrite>
     public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(Fingerprint);
 }
 
+/// <summary>The pending writes <see cref="CasReceipts.Scan"/> found, and whether there may be more it did not read.</summary>
+public sealed record CasPendingScan(IReadOnlyList<CasPendingWrite> Writes, bool Incomplete)
+{
+    public static readonly CasPendingScan None = new(Array.Empty<CasPendingWrite>(), false);
+}
+
 /// <summary>Finds pending CAS v2 writes. Reads directory listings and the small receipt files; changes nothing.</summary>
 public static partial class CasReceipts
 {
@@ -89,9 +95,15 @@ public static partial class CasReceipts
     /// <summary>A set is only called stuck once it has sat this long: a write in flight is pending for a moment.</summary>
     public static readonly TimeSpan DefaultMinimumAge = TimeSpan.FromMinutes(2);
 
+    // At most this many receipt files of live sets are looked at, and at most MaxNames names of any kind (retired ".gc-" names included) are
+    // walked past. Past either bound the answer is marked incomplete; it is never passed off as the whole list.
     private const int MaxEntries = 512;
 
+    private const int MaxNames = 8192;
+
     internal const long MaxReceiptBytes = 64 * 1024;
+
+    private static readonly string[] Phases = { "staging", "allocation", "prepared", "terminal", "complete" };
 
     // A name with a ".gc-<48 hex>" tail belongs to a retired set; it does not match, so it is never counted or moved.
     [GeneratedRegex(@"^\.defenseclaw-cas-v2-(?<id>[0-9a-fA-F]{24})\.intent(?<phase>\.allocation|\.prepared|\.terminal|\.complete)?$", RegexOptions.CultureInvariant, 250)]
@@ -100,27 +112,39 @@ public static partial class CasReceipts
     /// <summary>
     /// The pending sets in <paramref name="stateDirectory"/> whose newest file is at least <paramref name="minimumAge"/> old at <paramref name="now"/>
     /// (null: <see cref="DefaultMinimumAge"/>), oldest first. A set that has a <c>.terminal</c> or <c>.complete</c> receipt is finished and never listed.
-    /// An unreadable folder is an empty answer.
+    /// An unreadable folder is an empty answer. See <see cref="Scan"/> for whether the list is whole.
     /// </summary>
-    public static IReadOnlyList<CasPendingWrite> FindPending(string stateDirectory, DateTimeOffset now, TimeSpan? minimumAge = null)
+    public static IReadOnlyList<CasPendingWrite> FindPending(string stateDirectory, DateTimeOffset now, TimeSpan? minimumAge = null) =>
+        Scan(stateDirectory, now, minimumAge).Writes;
+
+    /// <summary>
+    /// <see cref="FindPending"/> with whether the answer is whole. Each set it lists is whole: a set whose files were cut by the scan bound is looked
+    /// up by its exact file names, so a finished set is never called pending and a pending one never loses a receipt. When the bound is reached,
+    /// <see cref="CasPendingScan.Incomplete"/> is true (more sets may exist), and staging files no listed set names are no longer taken as orphans,
+    /// because they may belong to a set that was not read.
+    /// </summary>
+    public static CasPendingScan Scan(string stateDirectory, DateTimeOffset now, TimeSpan? minimumAge = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(stateDirectory);
 
         var minAge = minimumAge ?? DefaultMinimumAge;
         var groups = new Dictionary<string, List<(string Path, string Phase, DateTimeOffset Written)>>(StringComparer.OrdinalIgnoreCase);
+        var incomplete = false;
 
         try
         {
             if (!Directory.Exists(stateDirectory))
             {
-                return Array.Empty<CasPendingWrite>();
+                return CasPendingScan.None;
             }
 
             var seen = 0;
+            var names = 0;
             foreach (var path in Directory.EnumerateFiles(stateDirectory, ReceiptPrefix + "*"))
             {
-                if (++seen > MaxEntries)
+                if (++names > MaxNames)
                 {
+                    incomplete = true;
                     break;
                 }
 
@@ -129,6 +153,12 @@ public static partial class CasReceipts
                 if (!match.Success)
                 {
                     continue;
+                }
+
+                if (++seen > MaxEntries)
+                {
+                    incomplete = true;
+                    break;
                 }
 
                 var phase = match.Groups["phase"].Success ? match.Groups["phase"].Value[1..].ToLowerInvariant() : "staging";
@@ -144,7 +174,19 @@ public static partial class CasReceipts
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return Array.Empty<CasPendingWrite>();
+            return CasPendingScan.None;
+        }
+
+        // A set that looks unfinished is completed by its exact names: the bound may have cut it, and its ".complete" may be the file not reached.
+        if (incomplete)
+        {
+            foreach (var (id, files) in groups.Where(g => !g.Value.Any(f => f.Phase is "terminal" or "complete")).ToArray())
+            {
+                if (!FillSet(stateDirectory, id, files))
+                {
+                    return new CasPendingScan(Array.Empty<CasPendingWrite>(), Incomplete: true);
+                }
+            }
         }
 
         // Only a set that is still pending is read: finished ones are many, small and of no interest. Names the pending sets stage are
@@ -169,7 +211,7 @@ public static partial class CasReceipts
         {
             var newest = files.Max(f => f.Written);
             var receipt = parsed[id];
-            var temps = TempFilesFor(receipt, referenced, now, minAge);
+            var temps = TempFilesFor(receipt, referenced, now, minAge, orphans: !incomplete, ref incomplete);
             var order = new[] { "staging", "allocation", "prepared" };
             pending.Add(new CasPendingWrite(
                 id,
@@ -181,10 +223,37 @@ public static partial class CasReceipts
                 newest));
         }
 
-        return pending.OrderBy(p => p.LastWriteUtc).ThenBy(p => p.Id, StringComparer.Ordinal).ToArray();
+        return new CasPendingScan(pending.OrderBy(p => p.LastWriteUtc).ThenBy(p => p.Id, StringComparer.Ordinal).ToArray(), incomplete);
     }
 
-    private static IReadOnlyList<string> TempFilesFor(Receipt? receipt, HashSet<string> referenced, DateTimeOffset now, TimeSpan minAge)
+    // Adds the receipt files of set <id> the scan did not reach, by their exact names. False when one could not be checked.
+    private static bool FillSet(string stateDirectory, string id, List<(string Path, string Phase, DateTimeOffset Written)> files)
+    {
+        try
+        {
+            foreach (var phase in Phases)
+            {
+                if (files.Any(f => f.Phase == phase))
+                {
+                    continue;
+                }
+
+                var path = Path.Combine(stateDirectory, $"{ReceiptPrefix}{id}.intent{(phase == "staging" ? string.Empty : "." + phase)}");
+                if (File.Exists(path))
+                {
+                    files.Add((path, phase, new DateTimeOffset(File.GetLastWriteTimeUtc(path), TimeSpan.Zero)));
+                }
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static IReadOnlyList<string> TempFilesFor(Receipt? receipt, HashSet<string> referenced, DateTimeOffset now, TimeSpan minAge, bool orphans, ref bool incomplete)
     {
         if (receipt?.Target is not { Length: > 0 } target)
         {
@@ -219,6 +288,7 @@ public static partial class CasReceipts
             {
                 if (++seen > MaxEntries)
                 {
+                    incomplete = true;
                     break;
                 }
 
@@ -226,7 +296,7 @@ public static partial class CasReceipts
                 var owned = receipt.StagingNames.Contains(name, StringComparer.OrdinalIgnoreCase);
 
                 // No receipt owns it: junk left by a set that never got as far as naming it, but only once it is as old as the stuck set.
-                var orphan = !referenced.Contains(name) && now - new DateTimeOffset(File.GetLastWriteTimeUtc(path), TimeSpan.Zero) >= minAge;
+                var orphan = orphans && !referenced.Contains(name) && now - new DateTimeOffset(File.GetLastWriteTimeUtc(path), TimeSpan.Zero) >= minAge;
                 if (owned || orphan)
                 {
                     result.Add(path);
