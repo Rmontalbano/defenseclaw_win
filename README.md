@@ -1,6 +1,6 @@
 # DefenseClaw for Windows
 
-A community Windows companion app for [Cisco DefenseClaw](https://github.com/cisco-ai-defense/defenseclaw). It shows the state of a local DefenseClaw install (gateway, alerts, audit, inventory, runtime monitoring) in a tray icon and a dashboard, and runs DefenseClaw's own CLI for every change. It works with DefenseClaw 0.8.10 and the 1.0 releases 1.0.0 to 1.0.11. It is the Windows counterpart to [defenseclaw_mac](https://github.com/keitheobrien/defenseclaw_mac).
+A community Windows companion app for [Cisco DefenseClaw](https://github.com/cisco-ai-defense/defenseclaw). It shows the state of a local DefenseClaw install (gateway, alerts, audit, inventory, runtime monitoring) in a tray icon and a dashboard, and runs DefenseClaw's own CLI for every change. It works with DefenseClaw 0.8.10 and the 1.0 releases 1.0.0 to 1.0.12. It is the Windows counterpart to [defenseclaw_mac](https://github.com/keitheobrien/defenseclaw_mac).
 
 This is a community project, not an official Cisco product.
 

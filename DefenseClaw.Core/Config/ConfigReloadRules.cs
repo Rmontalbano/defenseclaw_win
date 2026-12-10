@@ -80,7 +80,7 @@ public static class ConfigReloadRules
     /// <summary>
     /// The two fleet keys 1.0.12 moved into the restart set (<c>configwrite.restartKeys</c>, internal/config/configwrite/configwrite.go:658-664@1.0.12, and
     /// <c>config_writer.RESTART_KEYS</c>, cli/defenseclaw/config_writer.py:153-154@1.0.12): the gateway sets them up at start and holds them back on reload
-    /// (internal/gateway/config_manager.go:2450-2453@1.0.12). 1.0.11 listed them as hot (configwrite.go:651-653@1.0.11), so they restart only on a runtime with
+    /// (internal/gateway/config_manager.go:2691-2694@1.0.12). 1.0.11 listed them as hot (configwrite.go:651-653@1.0.11), so they restart only on a runtime with
     /// <see cref="DefenseClaw.Core.Runtime.RuntimeCapability.FleetRegistrationRestart"/>.
     /// </summary>
     public static IReadOnlyList<string> FleetRegistrationRestartKeys { get; } = ["fleet.auto_register", "fleet.verdict_cache_size"];

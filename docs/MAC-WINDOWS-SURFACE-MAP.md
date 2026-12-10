@@ -812,7 +812,7 @@ Each issue below is cited in a table above. Titles are the oldest commit subject
 | CUST-249 | Ignore version and health claims from an unverified /health peer |
 | CUST-250 | Cap unbounded reads: config.yaml size and flow depth, file reads, HTTP bodies, CLI lines |
 | CUST-255 | Alerts: acknowledge/dismiss selection acts on the selected ids, not the severity class |
-| CUST-258 | Overview Hook Calls / Blocks: all-time per-connector totals, TUI captions |
+| CUST-258 | Overview Hook Calls / Blocks: all-time per-connector totals, TUI captions; counts lone `hook_decision` rows (1.0.10+) |
 | CUST-260 | Judge response history viewer on Logs -> Verdicts |
 | CUST-261 | Search tokens, correlation ids, hook rows, Current state and the Connector column for Alerts, Audit and Logs |
 | CUST-262 | Events view with the TUI's actionable filter, Audit actionable switch and live refresh |

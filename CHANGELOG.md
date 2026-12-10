@@ -13,7 +13,7 @@ workflow uses that section as the release's Highlights and fails when it is empt
   the same panels, setup flows, policy and inventory views, and runtime views, with every state-changing action reviewed and
   shown in the Activity panel before it runs.
 - Support for DefenseClaw 1.0: the app detects which runtime is installed and only offers the features that runtime has.
-  It covers the 1.0 releases 1.0.0 to 1.0.11; a feature added by a later release is offered only when the installed runtime has it.
+  It covers the 1.0 releases 1.0.0 to 1.0.12; a feature added by a later release is offered only when the installed runtime has it.
 - DefenseClaw 1.0.7: the Decision model card (`setup decision-model`, including which connectors it answers alone); an Overview row
   when the audit store is over its size cap; a "not enforced" row for a connector the gateway did not start, with reviewed Remove and
   Restart; hook refusals during a gateway outage labelled in Logs and Audit; JUDGE-UNAVAILABLE-ESCALATED labelled wherever its rule id appears; the per-user
@@ -82,6 +82,12 @@ workflow uses that section as the release's Highlights and fails when it is empt
 - DefenseClaw 1.0.11, policy and config: the Policies cascade line says the effects lane is on by default (1.0.10 reads as before, also for an explicit `lanes.effects`).
   Rollback advice knows the 25 config keys added at 1.0.11 and the note names at most 3 keys; the config editor has hints for the three 1.0.11 keys. The Overview doctor card
   shows the doctor's next step under warn and fail checks as copy-only text. Plain labels for `TRIAGE-EVALUATION-FAULT`, `ACTION-ARTIFACT-UNREAD` and `TOOLRESULT-TASK-DIRECTIVE`.
+- DefenseClaw 1.0.12: recognised. OpenCode V2 install advice is `npm install -g @opencode/cli@2.2` (the older `@2` could install a 2.3, which no release accepts);
+  the upgrade card still recognises an older installer's `@2` line. Saving `fleet.auto_register` or `fleet.verdict_cache_size` asks for a gateway restart on 1.0.12.
+  Rollback advice knows the 1.0.12 config keys and `routing.admin.budgets[].warn_at_percent`. Plain labels for `ACTION-UNCERTAIN-EFFECT` and the five Windows
+  technique rules; `ACTION-ARTIFACT-UNREAD` also covers a script too long to check fully. The Hermes setup card does not offer `--profile`, which Windows refuses.
+- Overview and tray, runtimes 1.0.10 and later: Hook Calls counts the allows the runtime keeps only as a `hook_decision` row. Each call counts once and totals on
+  older runtimes are unchanged. The number shows "+" while rows are still being counted or the count is not exact.
 - Layout follows the Mac app 1.1.40. The sidebar has Overview above four groups: Monitor (Alerts, Logs, Audit), Protect (Policies, Sandboxes, Skills,
   MCP Servers, Plugins, Tools), Discover (Inventory, AI Discovery, Runtime Sensors, Registries, Agents) and System (Setup, Model Routing, Agent Substrate, Activity),
   with Settings in the footer. One list (`Services/PanelCatalog.cs`) feeds the sidebar, the Go menu and the command palette. Panel ids and pinned shortcuts are unchanged.
