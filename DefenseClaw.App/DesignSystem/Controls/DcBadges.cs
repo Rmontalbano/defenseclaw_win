@@ -140,7 +140,8 @@ public sealed class DcSeverityBadge : Control
 }
 
 /// <summary>
-/// A state as a dot and a lowercase word on a faint tint of the tone (the Mac's <c>StatePill</c>): "enabled", "clean", "blocked".
+/// A state as a dot and a lowercase word on a faint tint of the tone (the Mac's <c>StatePill</c>, squared off to the badges' small radius): "enabled",
+/// "clean", "blocked".
 /// The word is the meaning; the dot and tint only echo it. The label stays the ordinary text colour, so it reads at 4.5:1 on the
 /// tint in every look (the tints are 12% alpha).
 /// </summary>

@@ -317,7 +317,7 @@
     <!-- ===== Badges, pills, status labels (DesignSystem\Controls\DcBadges.cs) ===================== -->
     <!--
         DcSeverityBadge  A solid small-radius rectangle: the tone's colour as the fill, black or white as the label (whichever has more contrast).
-        DcStatePill      A dot and a lowercase word on a faint tint of the tone.
+        DcStatePill      A dot and a lowercase word on a faint tint of the tone, in a small-radius rectangle (DcRadiusS).
         DcStatusLabel    The state's mark (ctl:DcStatusGlyph) and the state in words, no fill.
         All three take Text and Tone (the keys DcBadge takes: Critical|Bad, High|Warn, Medium, Low, Ok, anything else neutral).
     -->
@@ -358,9 +358,10 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type ctl:DcStatePill}">
+                    <!-- The same small-radius rectangle as DcBadge and DcSeverityBadge, not a capsule: the owner's call. -->
                     <Border Style="{DynamicResource DcBadge}"
                             Tag="{TemplateBinding Tone}"
-                            CornerRadius="{DynamicResource DcDotRadius}"
+                            CornerRadius="{DynamicResource DcRadiusS}"
                             Padding="9,3,11,3"
                             TextElement.Foreground="{DynamicResource DcTextPrimaryBrush}"
                             SnapsToDevicePixels="True">

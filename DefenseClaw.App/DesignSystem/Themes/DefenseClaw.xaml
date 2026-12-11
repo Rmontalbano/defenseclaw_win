@@ -146,7 +146,7 @@
           Low              low severity                     DcToneLow (cyan / teal in every style)
           Ok               healthy / passed / success       DcToneOk (SystemFillColorSuccess, green)
           Info | Neutral | anything else | unset            neutral grey
-          DcBadge + DcBadgeText   Pill: tinted fill, tone-coloured text. Put the TextBlock inside.
+          DcBadge + DcBadgeText   Badge: tinted fill, tone-coloured text, DcRadiusS corners. Put the TextBlock inside.
           DcChip                  Neutral metadata tag (mode, connector, "stdin secret"); no tone.
           DcBadgeText             11 semibold text for DcBadge / DcChip.
           DcToneText              Semibold text coloured by tone (bare severity column).
