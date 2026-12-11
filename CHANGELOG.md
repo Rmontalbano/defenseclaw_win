@@ -123,6 +123,9 @@ workflow uses that section as the release's Highlights and fails when it is empt
 - First run: the "policy" fail mode choice now says it keeps a mode saved earlier, and that other hook failures always block.
 
 ### Fixed
+- With the gateway stopped: Settings shows the installed runtime version from the CLI ("1.0.12 (from the CLI)") and no longer says "Up to date" beside "Not detected"; Model Routing says the gateway is not running at once, keeps the Prices tab, and reads again when the gateway is back.
+- Overview just after a gateway start: the Scanners and Services cards say "no scan yet" and leave out empty fields where they printed a zero date; the Connectors card's Last Activity header says it counts since the gateway started.
+- State pills (the Status column on Skills, Tools, Registries and elsewhere) are small-radius rectangles like the other badges, not ovals.
 - State handling (CUST-507): an audit of states kept in separate flags closed these gaps. Upgrades: a change started just as a runtime upgrade began is refused, an upgrade does not start while a change or a gateway start, stop or restart is running, quitting during an in-app upgrade asks first, and a download for a release or channel that changed mid-download is no longer staged.
 - Self-update: Cancel during an install stops it before any file is replaced and the window stays open until it has stopped; an install that fails unexpectedly says so and the window can close. Exit and Restart cannot run twice at once.
 - Gateway: start, stop and restart from the tray, the automatic start and Activity Rerun cannot run at the same time; a Rerun follows administrator mode and checks that the gateway stays up. Restart Gateway as Administrator says when it left the gateway stopped. Turning administrator mode on or off applies to the next start at once. The tray and title no longer show "live" after monitoring is paused.
