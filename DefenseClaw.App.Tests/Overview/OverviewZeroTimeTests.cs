@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Xml.Linq;
 using System.Text.Json;
 using DefenseClaw.App.Services;
 using DefenseClaw.App.Tests.TestSupport;
@@ -98,5 +99,47 @@ public sealed class OverviewConnectorZeroTimeTests
         var row = vm.ConnectorRows.Single(r => r.Name == "codex");
         Assert.Equal("never", row.LastActivityShort);
         Assert.Equal(string.Empty, row.LastActivity);
+    }
+}
+
+/// <summary>
+/// The Connectors table's Calls, Blocks and Last Activity are the gateway's own counters from <c>/health</c> (<c>connectors[]</c>: <c>requests</c>,
+/// <c>tool_blocks</c> + <c>subprocess_blocks</c>, <c>last_activity_at</c>), which start again at zero with each gateway start. The Hook Calls tile
+/// counts the audit store, all time. The table's headers say so, so a "never" beside a non-zero tile reads as what it is.
+/// </summary>
+[Collection(UiCollection.Name)]
+public sealed class OverviewConnectorCountersTests
+{
+    [Fact]
+    public void Calls_blocks_and_last_activity_are_the_gateways_since_start_counters()
+    {
+        using var scene = OverviewScene.Create(seedAudit: false, seedAgents: false);
+        var vm = new OverviewPanelViewModel(scene.Services);
+        var seen = DateTimeOffset.UtcNow.AddMinutes(-3).ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+        var health = JsonSerializer.Deserialize<GatewayHealth>(
+            "{\"uptime_ms\":1000,\"connectors\":[{\"name\":\"codex\",\"state\":\"running\",\"requests\":7,\"tool_blocks\":2,\"subprocess_blocks\":1,\"last_activity_at\":\"" + seen + "\"}]}",
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        var snapshot = OverviewScene.Snapshot(health: health);
+        scene.Publish(snapshot);
+        vm.Apply(snapshot);
+
+        var row = vm.ConnectorRows.Single(r => r.Name == "codex");
+        Assert.Equal(7, row.Calls);
+        Assert.Equal(3, row.Blocks);
+        Assert.Equal("3m ago", row.LastActivityShort);
+    }
+
+    [Theory]
+    [InlineData("Last Activity")]
+    [InlineData("Calls")]
+    [InlineData("Blocks")]
+    public void The_counter_headers_say_since_the_gateway_started(string header)
+    {
+        XNamespace presentation = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        var head = XDocument.Load(AppSource.Find("OverviewPanel.xaml"))
+            .Descendants(presentation + "TextBlock")
+            .Single(t => (string?)t.Attribute("Style") == "{StaticResource OverviewColumnHead}" && (string?)t.Attribute("Text") == header);
+
+        Assert.EndsWith("since the gateway started", (string?)head.Attribute("ToolTip") ?? string.Empty, StringComparison.Ordinal);
     }
 }

@@ -497,7 +497,7 @@
                             <TextBlock Grid.Column="1" Style="{StaticResource OverviewColumnHead}" Text="Connector" />
                             <TextBlock Grid.Column="2" Style="{StaticResource OverviewColumnHead}" Text="Mode" />
                             <TextBlock Grid.Column="3" Style="{StaticResource OverviewColumnHead}" Text="Rule Pack" />
-                            <TextBlock Grid.Column="4" Style="{StaticResource OverviewColumnHead}" Text="Last Activity" />
+                            <TextBlock Grid.Column="4" Style="{StaticResource OverviewColumnHead}" Text="Last Activity" ToolTip="Last request since the gateway started" />
                             <TextBlock Grid.Column="5" Style="{StaticResource OverviewColumnHead}" TextAlignment="Right" Text="Calls" ToolTip="Requests served since the gateway started" />
                             <TextBlock Grid.Column="6" Style="{StaticResource OverviewColumnHead}" TextAlignment="Right" Text="Blocks" ToolTip="Tool and subprocess blocks since the gateway started" />
                             <TextBlock Grid.Column="7" Style="{StaticResource OverviewColumnHead}" TextAlignment="Right" Text="Alerts" ToolTip="Unacknowledged findings for this connector" />
