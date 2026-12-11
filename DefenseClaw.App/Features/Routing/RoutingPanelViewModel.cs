@@ -47,6 +47,12 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
     /// <summary>The status line when the status could not be read.</summary>
     public const string UnreadableText = "Routing status could not be read.";
 
+    /// <summary>The status line while the gateway is known to be stopped: <c>routing status</c> is not run then.</summary>
+    public const string GatewayStoppedText = "The gateway is not running.";
+
+    /// <summary>The detail under <see cref="GatewayStoppedText"/>.</summary>
+    public const string GatewayStoppedDetail = "Start it to read routing status.";
+
     /// <summary>The status line while routing is off.</summary>
     public const string OffText = "Routing is off.";
 
@@ -102,6 +108,9 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
 
     /// <summary>Test seam: the latest <c>/health</c> answer; null reads the monitor.</summary>
     internal Func<GatewayHealth?>? HealthSource { get; set; }
+
+    /// <summary>Test seam: the shell's gateway state; null reads the monitor.</summary>
+    internal Func<AppGatewayState>? GatewayStateSource { get; set; }
 
     /// <summary>Test seam: puts text on the clipboard and says whether it worked; null uses the real clipboard.</summary>
     internal Func<string, bool>? ClipboardWriter { get; set; }
@@ -193,6 +202,8 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
     {
         _activeCts?.Dispose();
         _activeCts = new CancellationTokenSource();
+        Services.Monitor.StateChanged += OnGatewayStateChanged;
+        _gatewayStopped = IsGatewayStopped(CurrentGatewayState());
         if (_reading == 0 && _readStamp.HasElapsed(StaleAfter))
         {
             _ = ReadSafelyAsync(_activeCts.Token);
@@ -201,6 +212,7 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
 
     protected override void OnDeactivated()
     {
+        Services.Monitor.StateChanged -= OnGatewayStateChanged;
         var cts = _activeCts;
         _activeCts = null;
         if (cts is not null)
@@ -221,6 +233,32 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
     /// <summary>F5, the toolbar's Refresh and the shell's Refresh: read again.</summary>
     [RelayCommand]
     private Task RefreshAsync() => ReadSafelyAsync(_activeCts?.Token ?? CancellationToken.None);
+
+    // ---- The gateway ------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// <c>routing status</c> asks the gateway for <c>/health</c> and <c>/api/v1/routing/effective</c> (<c>cmd_routing.py</c> <c>_status_data</c>); with
+    /// nothing on the port it did not finish inside <see cref="ReadTimeout"/>. So while the shell knows the gateway is stopped it is not run.
+    /// </summary>
+    private bool _gatewayStopped;
+
+    private AppGatewayState CurrentGatewayState() => (GatewayStateSource ?? (() => Services.Monitor.Current.State))();
+
+    /// <summary>Only a gateway the monitor has seen stopped: before the first poll, or while it answers badly, the read decides.</summary>
+    private static bool IsGatewayStopped(AppGatewayState state) => state == AppGatewayState.GatewayStopped;
+
+    private void OnGatewayStateChanged(object? sender, GatewaySnapshotEventArgs e) => NoteGatewayState(e.Snapshot.State);
+
+    /// <summary>The gateway stopped or came back. Back after a stop: read again. Stopped: the next read shows it without running the CLI.</summary>
+    internal void NoteGatewayState(AppGatewayState state)
+    {
+        var wasStopped = _gatewayStopped;
+        _gatewayStopped = IsGatewayStopped(state);
+        if (wasStopped && !_gatewayStopped && _activeCts is { IsCancellationRequested: false } active)
+        {
+            _ = ReadSafelyAsync(active.Token);
+        }
+    }
 
     /// <summary>Puts one of the two copy-only commands on the clipboard. Any other text is refused.</summary>
     [RelayCommand]
@@ -262,6 +300,16 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
         var cancelled = false;
         try
         {
+            if (IsGatewayStopped(CurrentGatewayState()))
+            {
+                // Prices come from config.yaml alone (routing pricing show), so they still show; status and usage need the gateway.
+                _gatewayStopped = true;
+                _readStamp = MonotonicStamp.Never;
+                var prices = await ReadPricingAsync(cancellationToken).ConfigureAwait(true);
+                Show(null, string.Empty, prices, UsageWhileGatewayStopped(), gatewayStopped: true);
+                return;
+            }
+
             var (status, stderr) = await ReadStatusAsync(cancellationToken).ConfigureAwait(true);
             var pricing = status is null ? null : await ReadPricingAsync(cancellationToken).ConfigureAwait(true);
             var usage = await FetchUsageAsync(cancellationToken).ConfigureAwait(true);
@@ -355,7 +403,7 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
 
     // ---- Showing ----------------------------------------------------------------------------------------------------------
 
-    private void Show(RoutingStatus? status, string stderr, RoutingPricing? pricing, UsageRead usage)
+    private void Show(RoutingStatus? status, string stderr, RoutingPricing? pricing, UsageRead usage, bool gatewayStopped = false)
     {
         Warnings.Clear();
         Replace(RouteOnlyRows, []);
@@ -367,7 +415,15 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
         SetupHint = null;
         CopyNote = string.Empty;
 
-        if (status is null)
+        if (gatewayStopped)
+        {
+            _hasStatus = false;
+            StatusText = GatewayStoppedText;
+            StatusDetail = GatewayStoppedDetail;
+            StatusTone = "Neutral";
+            Replace(PriceRows, pricing is null ? Array.Empty<ModelRoutingRow>() : RoutingRowBuilder.Prices(pricing));
+        }
+        else if (status is null)
         {
             _hasStatus = false;
             StatusText = UnreadableText;
@@ -380,7 +436,7 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
             ShowStatus(status, pricing);
         }
 
-        ShowPricing(status is null ? null : pricing);
+        ShowPricing(status is null && !gatewayStopped ? null : pricing);
         ShowUsage(usage);
         NotifySections();
     }

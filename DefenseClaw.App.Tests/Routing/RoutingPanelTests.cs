@@ -921,4 +921,52 @@ public sealed class RoutingPanelTests : IDisposable
 
         Assert.Equal(RoutingPanelViewModel.OffText, vm.StatusText);
     }
+    // ------------------------------------------------------------------ the gateway stopped (r14)
+
+    [Fact]
+    public async Task With_the_gateway_stopped_routing_status_is_not_run_and_the_page_says_why()
+    {
+        var services = await ServicesAsync("1.0.12", Hook + TokenomicsOn);
+        var seam = new Seam { PricingOutput = new(0, Pricing, string.Empty) };
+        var vm = Panel(services, seam);
+        vm.GatewayStateSource = () => AppGatewayState.GatewayStopped;
+
+        await vm.ReadAsync(CancellationToken.None);
+
+        // Only the config.yaml read runs: no routing status, no GET /usage.
+        Assert.Equal(["routing pricing show --json"], seam.Argv);
+        Assert.Equal(0, seam.UsageCalls);
+        Assert.Equal("The gateway is not running.", vm.StatusText);
+        Assert.Equal("Start it to read routing status.", vm.StatusDetail);
+        Assert.Equal("Neutral", vm.StatusTone);
+        Assert.Empty(vm.Warnings);
+        Assert.False(vm.HasModels);
+        Assert.True(vm.HasPrices);
+        Assert.Equal(RoutingPanelViewModel.UsageUnreadableText, vm.UsageText);
+        Assert.False(vm.IsReading);
+    }
+
+    [Fact]
+    public async Task When_the_gateway_comes_back_the_page_reads_routing_status_again()
+    {
+        var services = await ServicesAsync("1.0.12", Hook);
+        var seam = new Seam();
+        var state = AppGatewayState.GatewayStopped;
+        var vm = Panel(services, seam);
+        vm.GatewayStateSource = () => state;
+
+        UiThread.Run(() => vm.SetActive(true));
+        UiThread.WaitFor(() => !vm.IsReading && vm.StatusText == RoutingPanelViewModel.GatewayStoppedText, "the stopped read", 10_000);
+        Assert.DoesNotContain("routing status --json", seam.Argv);
+
+        // Still stopped: nothing new runs.
+        UiThread.Run(() => vm.NoteGatewayState(AppGatewayState.GatewayStopped));
+        Assert.DoesNotContain("routing status --json", seam.Argv);
+
+        state = AppGatewayState.Running;
+        UiThread.Run(() => vm.NoteGatewayState(AppGatewayState.Running));
+        UiThread.WaitFor(() => !vm.IsReading && vm.StatusText == RoutingPanelViewModel.OffText, "the read after the gateway came back", 10_000);
+        Assert.Contains("routing status --json", seam.Argv);
+        UiThread.Run(() => vm.SetActive(false));
+    }
 }

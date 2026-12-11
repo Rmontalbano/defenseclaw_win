@@ -241,6 +241,14 @@ public sealed partial class RoutingPanelViewModel
         public static UsageRead NotRead(RoutingPanelViewModel panel) => new(null, panel.UsageWanted(), false, panel.SelectedPeriod, panel.SelectedGrouping);
     }
 
+    /// <summary>
+    /// The gateway is stopped, so <c>GET /usage</c> is not asked. Where usage is wanted it reads as unreadable: rows of the same choice stay with their
+    /// time, as after any failed read.
+    /// </summary>
+    private UsageRead UsageWhileGatewayStopped() => UsageWanted()
+        ? new UsageRead(ModelUsageReport.Unreadable, true, true, SelectedPeriod, SelectedGrouping)
+        : new UsageRead(null, false, true, SelectedPeriod, SelectedGrouping);
+
     /// <summary>After a page read that failed before its usage read: a usage line still saying "Reading usage." with no read running says it could not be read.</summary>
     private void SettleUsageAfterFailedRead()
     {
