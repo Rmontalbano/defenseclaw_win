@@ -1008,6 +1008,62 @@ public sealed class SettingsPanelViewModelTests : IDisposable
         Assert.Equal("Never", model.LastCheckedText);
     }
 
+    // ------------------------------------------------------------------ the installed version with the gateway stopped
+
+    private static readonly RuntimeSnapshot CliKnows = new(
+        new RuntimeIdentity("defenseclaw-cli", "1.0.12", 1, "synthetic"), RuntimeCapabilities.Unknown, null, null, DateTimeOffset.UnixEpoch);
+
+    [Fact]
+    public void The_installed_row_prefers_the_gateway_then_the_cli_then_the_last_check()
+    {
+        var stopped = new GatewaySnapshot { State = AppGatewayState.GatewayStopped };
+        var running = new GatewaySnapshot { State = AppGatewayState.Running, BinaryVersion = "1.0.12" };
+
+        Assert.Equal("1.0.12", SettingsPanelViewModel.InstalledVersionText(running, CliKnows, null));
+        Assert.Equal("1.0.12 (unverified)", SettingsPanelViewModel.InstalledVersionText(running with { PeerUnverified = true }, CliKnows, null));
+        Assert.Equal("1.0.12 (from the CLI)", SettingsPanelViewModel.InstalledVersionText(stopped, CliKnows, "1.0.11"));
+        Assert.Equal("1.0.11", SettingsPanelViewModel.InstalledVersionText(stopped, RuntimeSnapshot.NotProbed, "1.0.11"));
+        Assert.Equal("Not detected", SettingsPanelViewModel.InstalledVersionText(stopped, RuntimeSnapshot.NotProbed, " "));
+    }
+
+    [Fact]
+    public async Task With_the_gateway_stopped_the_installed_row_shows_the_cli_version_beside_up_to_date()
+    {
+        var runtime = new RuntimeProbeRunner((args, _) => Task.FromResult(
+            args.Contains("--version-json")
+                ? RuntimeProbeOutput.Ok("{\"name\":\"defenseclaw-cli\",\"version\":\"1.0.12\",\"schema_version\":1}")
+                : RuntimeProbeOutput.Ok("Usage: defenseclaw [OPTIONS] COMMAND [ARGS]...\n\nCommands:\n  setup  Configure.\n")));
+        var services = AppServices.CreateIsolated(
+            TestServices.IsolatedPaths(_temp.Path),
+            claudeSettingsPath: _temp.File("claude-settings.json"),
+            updateWatcherFactory: WatcherReturning(
+                new UpdateCheckResult { State = UpdateCheckState.UpToDate, InstalledVersion = "1.0.12", LatestVersion = "v1.0.12", CheckedAt = DateTimeOffset.UtcNow }),
+            runtimeProbeRunner: runtime);
+        _services.Add(services);
+        _ = await services.Runtime.RefreshAsync(force: true);
+        var model = Build(services);
+
+        await UiThread.Run(() => model.CheckNowCommand.ExecuteAsync(null));
+
+        Assert.Null(services.Monitor.Current.BinaryVersion);
+        Assert.Equal("1.0.12 (from the CLI)", model.RuntimeVersionText);
+        Assert.Equal("Up to date", model.UpdateStatusText);
+    }
+
+    [Fact]
+    public async Task Up_to_date_is_not_claimed_for_a_version_nobody_read()
+    {
+        var services = Create(watcher: WatcherReturning(
+            new UpdateCheckResult { State = UpdateCheckState.UpToDate, LatestVersion = "v1.0.12", CheckedAt = DateTimeOffset.UtcNow }));
+        var model = Build(services);
+
+        await UiThread.Run(() => model.CheckNowCommand.ExecuteAsync(null));
+
+        Assert.Equal("Not detected", model.RuntimeVersionText);
+        Assert.Equal("Version not detected", model.UpdateStatusText);
+        Assert.Equal("Neutral", model.UpdateStatusTone);
+    }
+
     [Fact]
     public void Open_updates_opens_the_updates_window()
     {

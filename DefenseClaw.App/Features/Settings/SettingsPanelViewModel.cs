@@ -11,6 +11,7 @@ using DefenseClaw.App.Services.Settings;
 using DefenseClaw.App.Services.Updates;
 using DefenseClaw.Core.Config;
 using DefenseClaw.Core.Paths;
+using DefenseClaw.Core.Runtime;
 
 namespace DefenseClaw.App.ViewModels;
 
@@ -582,14 +583,9 @@ public sealed partial class SettingsPanelViewModel : PanelViewModelBase
     /// </summary>
     private void ShowUpdates()
     {
-        var snapshot = Services.Monitor.Current;
-        RuntimeVersionText = string.IsNullOrWhiteSpace(snapshot.BinaryVersion)
-            ? "Not detected"
-            : snapshot.PeerUnverified
-                ? $"{snapshot.BinaryVersion.Trim()} (unverified)"
-                : snapshot.BinaryVersion.Trim();
-
         var watcher = Services.UpdateWatcher;
+        RuntimeVersionText = InstalledVersionText(Services.Monitor.Current, Services.Runtime.Current, watcher.Latest.InstalledVersion);
+
         if (watcher.AvailableVersion is { } available)
         {
             UpdateStatusText = UpdateWatcher.Announcement(available);
@@ -597,6 +593,13 @@ public sealed partial class SettingsPanelViewModel : PanelViewModelBase
             UpdateDetail = Services.Installation.UpgradeBlockedReason is { } noUpgrade
                 ? "Open Updates… to read about it. " + noUpgrade
                 : "Open Updates… to review it. The upgrade runs only from there.";
+        }
+        else if (watcher.Latest.State == UpdateCheckState.UpToDate && RuntimeVersionText == NotDetectedText)
+        {
+            // Nothing says which version is installed: "Up to date" would vouch for a version nobody read.
+            UpdateStatusText = "Version not detected";
+            UpdateStatusTone = "Neutral";
+            UpdateDetail = string.Empty;
         }
         else if (watcher.Latest.State == UpdateCheckState.UpToDate)
         {
@@ -620,6 +623,29 @@ public sealed partial class SettingsPanelViewModel : PanelViewModelBase
         LastCheckedText = stamp > 0 && stamp <= DateTimeOffset.MaxValue.ToUnixTimeSeconds()
             ? FormatLastChecked(DateTimeOffset.FromUnixTimeSeconds(stamp), DateTimeOffset.UtcNow)
             : "Never";
+    }
+
+    /// <summary>The Installed row when no source knows the version.</summary>
+    internal const string NotDetectedText = "Not detected";
+
+    /// <summary>
+    /// The Installed row: the gateway's own version while it answers; with no gateway answer, the version <c>defenseclaw --version-json</c> gave
+    /// (the Runtime identity line below, and what the update check compares when the gateway is not answering); then the version the last check
+    /// compared. "Not detected" only when none of them knows.
+    /// </summary>
+    internal static string InstalledVersionText(GatewaySnapshot snapshot, RuntimeSnapshot runtime, string? checkedVersion)
+    {
+        if (!string.IsNullOrWhiteSpace(snapshot.BinaryVersion))
+        {
+            return snapshot.PeerUnverified ? $"{snapshot.BinaryVersion.Trim()} (unverified)" : snapshot.BinaryVersion.Trim();
+        }
+
+        if (runtime.Identity?.Version is { } cli && !string.IsNullOrWhiteSpace(cli))
+        {
+            return $"{cli.Trim()} (from the CLI)";
+        }
+
+        return string.IsNullOrWhiteSpace(checkedVersion) ? NotDetectedText : checkedVersion.Trim();
     }
 
     /// <summary>"2026-09-30 14:32 (12m ago)".</summary>

@@ -249,7 +249,12 @@ public sealed partial class SettingsPanelViewModel
             : string.Empty;
     }
 
-    private void OnRuntimeChanged(object? sender, EventArgs e) => OnUiThread(ShowRuntimeIdentity);
+    /// <summary>A new probe: the identity, and the Installed row, which falls back to the CLI's version while the gateway is not answering.</summary>
+    private void OnRuntimeChanged(object? sender, EventArgs e) => OnUiThread(() =>
+    {
+        ShowRuntimeIdentity();
+        ShowUpdates();
+    });
 
     /// <summary>"Check again": forces a fresh probe of the runtime.</summary>
     [RelayCommand]
