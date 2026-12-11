@@ -66,7 +66,7 @@ public sealed partial class OverviewPanelViewModel
         value += " · uses Claude Code's mode and fail mode";
 
         // A live label from /health: a note beside the CLI's verdict, never what turns the row green.
-        if (LiveCoworkSurface() is { LastActivityAt: { } seen })
+        if (WhenSet(LiveCoworkSurface()?.LastActivityAt) is { } seen)
         {
             value += " · last Cowork call " + Relative(seen);
         }
@@ -108,7 +108,7 @@ public sealed partial class OverviewPanelViewModel
         }
 
         var calls = surface.Requests.ToString("N0", CultureInfo.CurrentCulture);
-        var last = surface.LastActivityAt is { } seen ? ", last " + Relative(seen) : string.Empty;
+        var last = WhenSet(surface.LastActivityAt) is { } seen ? ", last " + Relative(seen) : string.Empty;
         return $" · Cowork: {calls} {(surface.Requests == 1 ? "call" : "calls")}{last}";
     }
 

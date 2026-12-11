@@ -146,7 +146,7 @@ public sealed partial class OverviewPanelViewModel
             StateText = uplinkInUse ? uplinkState : availability,
             StateKey = uplinkInUse ? ServiceTone(uplinkState) : availabilityTone,
             Detail = string.Join(" · ", detail),
-            SinceText = uplink is not null ? SinceOf(uplink) : health?.StartedAt is { } started ? FormatSince(started) : string.Empty,
+            SinceText = uplink is not null ? SinceOf(uplink) : WhenSet(health?.StartedAt) is { } started ? FormatSince(started) : string.Empty,
         };
     }
 
@@ -369,7 +369,7 @@ public sealed partial class OverviewPanelViewModel
         return block.LastError is { Length: > 0 } error && !block.IsDisabled ? error : string.Empty;
     }
 
-    private static string SinceOf(ServiceState block) => block.Since is { } since ? FormatSince(since) : string.Empty;
+    private static string SinceOf(ServiceState block) => WhenSet(block.Since) is { } since ? FormatSince(since) : string.Empty;
 
     private static string FormatSince(DateTimeOffset since) =>
         $"since {since.ToLocalTime().ToString("MMM d HH:mm", CultureInfo.CurrentCulture)}";
@@ -427,7 +427,7 @@ public sealed partial class OverviewPanelViewModel
             parts.Add($"{added} new");
         }
 
-        if (DetailText(discovery, "mode") is { Length: > 0 } mode)
+        if (DetailText(discovery, "mode") is { } mode && !string.IsNullOrWhiteSpace(mode))
         {
             parts.Add(mode);
         }

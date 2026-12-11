@@ -1089,16 +1089,12 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
 
         if (health?.AiDiscovery is { } discovery)
         {
-            var signals = DetailNumber(discovery, "active_signals");
-            var lastScan = discovery.DetailString("last_scan");
             rows.Add(new ScannerRow
             {
                 Name = "ai discovery",
                 StateText = discovery.State ?? "unknown",
                 StateKey = ClassifyState(discovery),
-                Detail = $"mode {discovery.DetailString("mode") ?? "?"} · " +
-                         $"{signals?.ToString(CultureInfo.CurrentCulture) ?? "?"} active signals" +
-                         (string.IsNullOrWhiteSpace(lastScan) ? string.Empty : $" · last scan {lastScan}"),
+                Detail = AiDiscoveryScannerDetail(discovery),
             });
         }
 
@@ -1220,7 +1216,7 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
                 Alerts = alertCounts.TryGetValue(name, out var tally) ? tally.Total : 0,
                 Calls = status?.Requests ?? 0,
                 Blocks = (status?.ToolBlocks ?? 0) + (status?.SubprocessBlocks ?? 0),
-                LastActivityShort = status?.LastActivityAt is { } seen ? Relative(seen) : "never",
+                LastActivityShort = WhenSet(status?.LastActivityAt) is { } seen ? Relative(seen) : "never",
                 StateText = status?.State ?? (settings is null ? "not configured" : NotRunningText(name, health)),
                 StateKey = status is null ? "Neutral" : ClassifyText(status.State),
                 Mode = mode,
@@ -1238,7 +1234,7 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
                     : $"tool inspection: {status.ToolInspectionMode ?? "—"} · subprocess: {status.SubprocessPolicy ?? "—"}" +
                       (runtime?.EnforcementSurface is { Length: > 0 } surface ? $" · surface: {surface}" : string.Empty),
                 Drift = drift,
-                LastActivity = status?.LastActivityAt is { } activity
+                LastActivity = WhenSet(status?.LastActivityAt) is { } activity
                     ? $"last activity {Relative(activity)}"
                     : string.Empty,
                 HasWarning = mismatch,
@@ -1531,6 +1527,42 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
         : span.TotalHours >= 1
             ? $"{(int)span.TotalHours}h {span.Minutes}m"
             : $"{(int)span.TotalMinutes}m";
+
+    /// <summary>
+    /// The Scanners card's ai discovery line: <c>mode enhanced · 3 active signals · last scan 5m ago</c>. An empty mode is left out, and Go's zero
+    /// time (what <c>/health</c> sends before the first scan) reads <c>no scan yet</c>. A time that does not parse is shown as the gateway wrote it.
+    /// </summary>
+    internal static string AiDiscoveryScannerDetail(ServiceState discovery)
+    {
+        var parts = new List<string>();
+        if (discovery.DetailString("mode") is { } mode && !string.IsNullOrWhiteSpace(mode))
+        {
+            parts.Add("mode " + mode.Trim());
+        }
+
+        var signals = DetailNumber(discovery, "active_signals");
+        parts.Add($"{signals?.ToString(CultureInfo.CurrentCulture) ?? "?"} active signals");
+
+        if (discovery.DetailString("last_scan") is { } lastScan && !string.IsNullOrWhiteSpace(lastScan))
+        {
+            if (!DateTimeOffset.TryParse(lastScan, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var scanned))
+            {
+                parts.Add("last scan " + lastScan.Trim());
+            }
+            else
+            {
+                parts.Add(WhenSet(scanned) is { } at ? "last scan " + Relative(at) : "no scan yet");
+            }
+        }
+
+        return string.Join(" · ", parts);
+    }
+
+    /// <summary>
+    /// A time from <c>/health</c> that is a moment: Go's zero time (<c>0001-01-01T00:00:00Z</c>) is what the gateway sends for "not yet", so it is
+    /// null here, as an absent time is.
+    /// </summary>
+    internal static DateTimeOffset? WhenSet(DateTimeOffset? value) => value is { } v && v.UtcDateTime.Year > 1 ? v : null;
 
     private static string Relative(DateTimeOffset value)
     {
