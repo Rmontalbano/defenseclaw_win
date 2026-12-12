@@ -837,7 +837,7 @@ internal sealed class UpdateWatcher : IDisposable
             lock (_gate)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
-                return _checker ??= new UpdateChecker(_services, UpdateChecker.CreateHttpClient(), ownsHttpClient: true);
+                return _checker ??= UpdateChecker.CreateLive(_services);
             }
         }
 

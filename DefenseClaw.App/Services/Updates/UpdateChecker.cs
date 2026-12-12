@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -32,12 +33,26 @@ public enum UpdateCheckState
     CheckFailed,
 }
 
+/// <summary>Where a release record came from.</summary>
+public enum UpdateSource
+{
+    /// <summary>GitHub's REST API (<c>api.github.com/…/releases/latest</c>): the full record, asset sizes included. The default, so a cache file written before the field existed reads as this.</summary>
+    Api = 0,
+
+    /// <summary>
+    /// The release page's redirect (<c>github.com/…/releases/latest</c> → <c>…/releases/tag/{tag}</c>), used when the API refused or did not
+    /// answer. Only the tag is learnt: the asset list is the fixed names the upgrade fetches, at their predictable URLs, sizes unknown (0).
+    /// </summary>
+    ReleasePage = 1,
+}
+
 /// <summary>One release asset, straight off the GitHub API — name and size only, never a
 /// download of the bytes themselves unless a caller explicitly fetches a known-small sidecar.</summary>
 public sealed record ReleaseAsset
 {
     public required string Name { get; init; }
 
+    /// <summary>Bytes, as GitHub's API listed them; 0 means unknown (a record found through <see cref="UpdateSource.ReleasePage"/> has no sizes).</summary>
     public long Size { get; init; }
 
     public string? DownloadUrl { get; init; }
@@ -84,6 +99,9 @@ public sealed record UpdateCheckResult
     /// <summary>True when this result came from the 24h on-disk cache rather than a live fetch.</summary>
     public bool FromCache { get; init; }
 
+    /// <summary>Where the release record came from (the API, or the release page when the API refused); null when there is no record.</summary>
+    public UpdateSource? Source { get; init; }
+
     /// <summary>
     /// True when this check asked GitHub and got no usable answer. A comparison on such a result is the last good one, read back from the
     /// cache (<see cref="CheckedAt"/> says when it was fetched): it is not a current answer, and no surface may show it as "Up to date".
@@ -129,6 +147,29 @@ public sealed class UpdateChecker : IDisposable
 
     public static readonly Uri LatestReleaseEndpoint =
         new($"https://api.github.com/repos/{RepoOwner}/{RepoName}/releases/latest");
+
+    /// <summary>
+    /// The fallback when the API refuses: github.com answers this with a redirect to the latest release's tag page. Like the API's
+    /// <c>/releases/latest</c>, it never points at a draft or a prerelease (GitHub excludes both), and this path cannot tell them apart
+    /// anyway: it only ever reads the tag out of the redirect.
+    /// </summary>
+    public static readonly Uri LatestReleasePage =
+        new($"https://github.com/{RepoOwner}/{RepoName}/releases/latest");
+
+    /// <summary>
+    /// The assets a record found through <see cref="UpdateSource.ReleasePage"/> lists: exactly the files the install.ps1 upgrade fetches
+    /// (the script, checksums.txt and the three sigstore files cosign is given). Their URLs are the predictable
+    /// <c>…/releases/download/{tag}/{name}</c> (<see cref="UpgradeRunner.AssetUrl"/>); sizes are unknown (0). Listing a name does not mean it
+    /// exists: the upgrade downloads each by URL and treats a 404 as missing, and checks size, hash and signature on the bytes it got.
+    /// </summary>
+    internal static readonly IReadOnlyList<string> ReleasePageAssetNames =
+    [
+        UpgradeRunner.InstallScriptAssetName,
+        UpgradeRunner.ChecksumsAssetName,
+        ChecksumsSignatureVerifier.BundleAssetName,
+        ChecksumsSignatureVerifier.SignatureAssetName,
+        ChecksumsSignatureVerifier.CertificateAssetName,
+    ];
 
     public static readonly TimeSpan CacheLifetime = TimeSpan.FromHours(24);
 
@@ -227,19 +268,40 @@ public sealed class UpdateChecker : IDisposable
 
     private readonly AppServices _services;
     private readonly HttpClient _http;
+    private readonly HttpClient? _releasePageHttp;
     private readonly bool _ownsHttpClient;
     private readonly string _cacheFilePath;
 
+    /// <param name="httpClient">The API client (<see cref="CreateHttpClient"/>).</param>
+    /// <param name="ownsHttpClient">Dispose both clients with this checker.</param>
+    /// <param name="releasePageHttpClient">
+    /// The client for the <see cref="LatestReleasePage"/> fallback. It must not follow redirects (<see cref="CreateReleasePageHttpClient"/>):
+    /// the redirect itself is the answer. Null turns the fallback off.
+    /// </param>
     public UpdateChecker(
         AppServices services,
         HttpClient httpClient,
         bool ownsHttpClient = false,
-        string? cacheFilePath = null)
+        string? cacheFilePath = null,
+        HttpClient? releasePageHttpClient = null)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
         _http = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+        _releasePageHttp = releasePageHttpClient;
         _ownsHttpClient = ownsHttpClient;
         _cacheFilePath = cacheFilePath ?? DefaultCacheFilePath();
+    }
+
+    /// <summary>The checker the app runs: the API client, and the release-page client for the fallback, both owned by it.</summary>
+    public static UpdateChecker CreateLive(AppServices services, HttpClient? apiHttpClient = null) =>
+        new(services, apiHttpClient ?? CreateHttpClient(), ownsHttpClient: true, releasePageHttpClient: CreateReleasePageHttpClient());
+
+    /// <summary>A client for <see cref="LatestReleasePage"/>: redirects are not followed, so the 302 and its Location come back as they are.</summary>
+    public static HttpClient CreateReleasePageHttpClient(TimeSpan? timeout = null)
+    {
+        var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = timeout ?? TimeSpan.FromSeconds(15) }.WithBodyCap();
+        http.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgentValue);
+        return http;
     }
 
     /// <summary>Builds an <see cref="HttpClient"/> with the headers GitHub's API requires/prefers.</summary>
@@ -276,7 +338,26 @@ public sealed class UpdateChecker : IDisposable
             return BuildResult(installedVersion, cached!, fromCache: true, isRateLimited: false, fetchError: null);
         }
 
-        var (release, isRateLimited, fetchError) = await FetchLatestReleaseAsync(cancellationToken).ConfigureAwait(false);
+        var (release, isRateLimited, fetchError, apiRefused) = await FetchLatestReleaseAsync(cancellationToken).ConfigureAwait(false);
+
+        // The API refused (rate limit, 403/429, 5xx) or did not answer: ask the release page which tag is latest. Its record is cached
+        // like an API answer, marked as from the release page: every reader re-vets its links, treats its sizes as unknown, and the
+        // upgrade itself rebuilds every URL from the (validated) tag and verifies the bytes it downloads.
+        if (release is null && apiRefused && _releasePageHttp is not null)
+        {
+            var (pageRelease, pageError) = await FetchFromReleasePageAsync(_releasePageHttp, cancellationToken).ConfigureAwait(false);
+            if (pageRelease is not null)
+            {
+                Trace.TraceInformation($"update check: the API did not answer ({fetchError}); release {pageRelease.TagName} was read from the release page.");
+            }
+            else
+            {
+                Trace.TraceWarning($"update check: the API did not answer ({fetchError}) and the release page fallback failed: {pageError}");
+                fetchError = $"{fetchError} The release page did not answer either: {pageError}";
+            }
+
+            release = pageRelease;
+        }
 
         if (release is not null)
         {
@@ -319,6 +400,7 @@ public sealed class UpdateChecker : IDisposable
         if (_ownsHttpClient)
         {
             _http.Dispose();
+            _releasePageHttp?.Dispose();
         }
     }
 
@@ -353,8 +435,15 @@ public sealed class UpdateChecker : IDisposable
             detail += $" {dropped} release link{(dropped == 1 ? " was" : "s were")} not on {RepoUrlPrefix} and {(dropped == 1 ? "was" : "were")} ignored.";
         }
 
+        var source = release.Source == UpdateSource.ReleasePage ? UpdateSource.ReleasePage : UpdateSource.Api;
+        if (source == UpdateSource.ReleasePage)
+        {
+            detail += " Found on the release page. GitHub's API did not answer.";
+        }
+
         return new UpdateCheckResult
         {
+            Source = source,
             State = state,
             InstalledVersion = installedVersion,
             LatestVersion = release.TagName,
@@ -573,7 +662,12 @@ public sealed class UpdateChecker : IDisposable
 #pragma warning restore CA1031
     }
 
-    private async Task<(CachedRelease? Release, bool IsRateLimited, string? Error)> FetchLatestReleaseAsync(
+    /// <summary>
+    /// One GET of the API's latest release. <c>ApiRefused</c> is true for the failures the release-page fallback is for: the API refused
+    /// (403/429, the rate limit), failed on its side (5xx), or did not answer (unreachable, timed out). A 404, an unreadable or unparsable
+    /// answer is not one of them: the fallback would only be guessing past a real answer.
+    /// </summary>
+    private async Task<(CachedRelease? Release, bool IsRateLimited, string? Error, bool ApiRefused)> FetchLatestReleaseAsync(
         CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, LatestReleaseEndpoint);
@@ -585,11 +679,11 @@ public sealed class UpdateChecker : IDisposable
         }
         catch (HttpRequestException ex)
         {
-            return (null, false, $"GitHub was unreachable: {ex.Message}");
+            return (null, false, $"GitHub was unreachable: {ex.Message}", true);
         }
         catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
-            return (null, false, $"The request to GitHub timed out: {ex.Message}");
+            return (null, false, $"The request to GitHub timed out: {ex.Message}", true);
         }
 
         using (response)
@@ -602,17 +696,17 @@ public sealed class UpdateChecker : IDisposable
             catch (HttpRequestException ex)
             {
                 // Over the client's body cap (ReadLimits.HttpBodyBytes) or cut off mid-body.
-                return (null, false, $"GitHub's answer could not be read: {ex.Message}");
+                return (null, false, $"GitHub's answer could not be read: {ex.Message}", false);
             }
 
             if (response.StatusCode is HttpStatusCode.Forbidden or (HttpStatusCode)429)
             {
-                return (null, true, DescribeRateLimit(response, body));
+                return (null, true, DescribeRateLimit(response, body), true);
             }
 
             if (!response.IsSuccessStatusCode)
             {
-                return (null, false, $"GitHub returned HTTP {(int)response.StatusCode}: {SummarizeErrorBody(body)}");
+                return (null, false, $"GitHub returned HTTP {(int)response.StatusCode}: {SummarizeErrorBody(body)}", (int)response.StatusCode >= 500);
             }
 
             GitHubRelease? parsed;
@@ -622,12 +716,12 @@ public sealed class UpdateChecker : IDisposable
             }
             catch (JsonException ex)
             {
-                return (null, false, $"Could not parse the GitHub response: {ex.Message}");
+                return (null, false, $"Could not parse the GitHub response: {ex.Message}", false);
             }
 
             if (parsed is null || string.IsNullOrWhiteSpace(parsed.TagName))
             {
-                return (null, false, "GitHub's response had no usable release tag.");
+                return (null, false, "GitHub's response had no usable release tag.", false);
             }
 
             var assets = (parsed.Assets ?? [])
@@ -650,8 +744,97 @@ public sealed class UpdateChecker : IDisposable
                 FetchedAt = DateTimeOffset.UtcNow,
             };
 
-            return (release, false, null);
+            return (release, false, null, false);
         }
+    }
+
+    /// <summary>
+    /// The fallback: GET <see cref="LatestReleasePage"/> without following redirects, and read the latest tag out of the redirect. Only a
+    /// 301/302 whose Location is an https link into this repository (<see cref="TrustedRepoUrl(string?)"/>: github.com, default port, no
+    /// user-info, no dot segments or encoded slashes) with exactly the path <c>/{owner}/{repo}/releases/tag/{tag}</c>, no query and no
+    /// fragment, and a tag in install.ps1's own X.Y.Z shape (an optional leading v) is accepted. Anything else, a 200 included, is a failed
+    /// check: never a guess. Nothing in the body is read.
+    /// </summary>
+    private static async Task<(CachedRelease? Release, string? Error)> FetchFromReleasePageAsync(HttpClient http, CancellationToken cancellationToken)
+    {
+        HttpResponseMessage response;
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, LatestReleasePage);
+            response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex)
+        {
+            return (null, $"github.com was unreachable: {ex.Message}");
+        }
+        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            return (null, $"The request to github.com timed out: {ex.Message}");
+        }
+
+        using (response)
+        {
+            if (response.StatusCode is not (HttpStatusCode.Found or HttpStatusCode.MovedPermanently))
+            {
+                return (null, $"github.com answered HTTP {(int)response.StatusCode}, not a redirect to a release.");
+            }
+
+            var (tag, htmlUrl, problem) = ParseReleasePageRedirect(response.Headers.Location);
+            if (tag is null || htmlUrl is null)
+            {
+                return (null, problem);
+            }
+
+            var release = new CachedRelease
+            {
+                TagName = tag,
+                HtmlUrl = htmlUrl,
+                Assets = ReleasePageAssetNames
+                    .Select(name => new ReleaseAsset { Name = name, Size = 0, DownloadUrl = UpgradeRunner.AssetUrl(tag, name).AbsoluteUri })
+                    .ToArray(),
+                FetchedAt = DateTimeOffset.UtcNow,
+                Source = UpdateSource.ReleasePage,
+            };
+
+            return (release, null);
+        }
+    }
+
+    /// <summary>
+    /// The tag and the vetted tag-page link from the release page's redirect target, or a reason it is refused. See
+    /// <see cref="FetchFromReleasePageAsync"/> for the rules; pure, so each refusal is tested on its own.
+    /// </summary>
+    internal static (string? Tag, string? HtmlUrl, string Problem) ParseReleasePageRedirect(Uri? location)
+    {
+        const string Refused = "The release page redirected somewhere that is not a release of this repository.";
+
+        // GitHub sends an absolute Location. A relative one is not resolved: this path takes the redirect as GitHub gave it, or nothing.
+        if (location is null || !location.IsAbsoluteUri)
+        {
+            return (null, null, Refused);
+        }
+
+        if (TrustedRepoUrl(location.OriginalString) is not { } trusted || !Uri.TryCreate(trusted, UriKind.Absolute, out var uri) ||
+            uri.Query.Length > 0 || uri.Fragment.Length > 0)
+        {
+            return (null, null, Refused);
+        }
+
+        var segments = uri.AbsolutePath.Split('/');
+        if (segments is not ["", var owner, var repo, "releases", "tag", var tag] ||
+            !string.Equals(owner, RepoOwner, StringComparison.Ordinal) ||
+            !string.Equals(repo, RepoName, StringComparison.Ordinal))
+        {
+            return (null, null, Refused);
+        }
+
+        // The same rule the install.ps1 upgrade applies before it builds any URL: X.Y.Z (no leading zeros), an optional leading v, nothing else.
+        if (!InstallScriptPlan.TryNormalizeVersion(tag, out _) || !UpgradeRunner.IsValidReleaseVersion(tag))
+        {
+            return (null, null, "The release page named a tag that is not a version number.");
+        }
+
+        return (tag, trusted, string.Empty);
     }
 
     private static string DescribeRateLimit(HttpResponseMessage response, string body)
@@ -756,6 +939,9 @@ public sealed class UpdateChecker : IDisposable
         public IReadOnlyList<ReleaseAsset> Assets { get; init; } = [];
 
         public DateTimeOffset FetchedAt { get; init; }
+
+        /// <summary>Where the record came from; a file written before the field existed has none and reads as <see cref="UpdateSource.Api"/>.</summary>
+        public UpdateSource Source { get; init; }
     }
 
     private sealed class GitHubRelease

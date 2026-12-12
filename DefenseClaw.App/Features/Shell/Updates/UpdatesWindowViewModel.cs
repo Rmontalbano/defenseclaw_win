@@ -32,6 +32,9 @@ public sealed partial class UpdatesWindowViewModel : ObservableObject, IDisposab
     private bool _rerunForce;
     private bool _disposed;
 
+    /// <summary>The release shown was found through the release page (<see cref="UpdateSource.ReleasePage"/>): its file list and sizes are not known.</summary>
+    private bool _fromReleasePage;
+
     [ObservableProperty]
     private bool _isChecking;
 
@@ -137,7 +140,7 @@ public sealed partial class UpdatesWindowViewModel : ObservableObject, IDisposab
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
         _http = UpdateChecker.CreateHttpClient();
-        _updateChecker = new UpdateChecker(_services, _http, ownsHttpClient: true);
+        _updateChecker = UpdateChecker.CreateLive(_services, _http);
         CheckRelease = _updateChecker.CheckAsync;
         _provenanceInspector = new ProvenanceInspector(_http, ownsHttpClient: false);
         _upgradeRunner = new UpgradeRunner(_services.Cli, _http);
@@ -410,7 +413,11 @@ public sealed partial class UpdatesWindowViewModel : ObservableObject, IDisposab
             : result.LiveCheckFailed
                 ? $"From the last good check, {fetchedAt}."
                 : $"Showing cached data from {fetchedAt}.";
-        AssetsSummary = result.Assets.Count == 1 ? "1 asset" : $"{result.Assets.Count} assets";
+        // Found through the release page: only the tag is known. The asset list is the upgrade's fixed file names, not what the release lists.
+        _fromReleasePage = result.Source == UpdateSource.ReleasePage;
+        AssetsSummary = _fromReleasePage
+            ? "Not known without GitHub's API"
+            : result.Assets.Count == 1 ? "1 asset" : $"{result.Assets.Count} assets";
 
         // A live check that failed is said to have failed, even when the cache still holds an answer: that answer is the last good one.
         ErrorMessage = result.ErrorMessage ?? string.Empty;
@@ -559,6 +566,23 @@ public sealed partial class UpdatesWindowViewModel : ObservableObject, IDisposab
         StubSummary = report.HasStubWarnings
             ? $"{report.StubWarnings.Count} {(report.StubWarnings.Count == 1 ? "asset looks" : "assets look")} like placeholder stubs. See below."
             : "No stub assets detected among this release's assets.";
+
+        if (_fromReleasePage)
+        {
+            // The report was built from the upgrade's fixed file names, not from what the release lists, and with no sizes: it cannot say a
+            // file is published, that no asset is a stub, or that no provenance sidecar exists. Say what is not known instead. Download &
+            // verify is unchanged: it fetches each file by URL (a 404 is "not published") and checks size, hash and signature on the bytes.
+            AuthenticodeLabel = "Unknown";
+            AuthenticodeBadgeKey = "Neutral";
+            AuthenticodeDetail = "Not known without GitHub's API.";
+            SigstoreLabel = "Not verified yet";
+            SigstoreBadgeKey = "Neutral";
+            SigstoreDetail = "The release's file list is not known without GitHub's API. Download & verify checks checksums.txt and its signature.";
+            StubWarnings.Clear();
+            HasStubWarnings = false;
+            StubBadgeKey = "Neutral";
+            StubSummary = "Not checked. Asset sizes are not known without GitHub's API.";
+        }
 
         if (report.ErrorMessage is { Length: > 0 } provenanceError)
         {
