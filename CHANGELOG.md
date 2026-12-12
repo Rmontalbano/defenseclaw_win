@@ -123,6 +123,8 @@ workflow uses that section as the release's Highlights and fails when it is empt
 - First run: the "policy" fail mode choice now says it keeps a mode saved earlier, and that other hook failures always block.
 
 ### Fixed
+- Runtime update check: when GitHub's API refuses or does not answer (its anonymous rate limit is shared per IP address), the app reads the latest release from the repository's release page instead, accepting only a redirect to this repository's own tag with a valid version; the installer's checksum and signature checks are unchanged.
+- A failed update check is no longer shown as "Up to date": Settings, the Updates window, the banner and the app's own update row say "Could not check" with the reason and the age of the last good check.
 - With the gateway stopped: Settings shows the installed runtime version from the CLI ("1.0.12 (from the CLI)") and no longer says "Up to date" beside "Not detected"; Model Routing says the gateway is not running at once, keeps the Prices tab, and reads again when the gateway is back.
 - Overview just after a gateway start: the Scanners and Services cards say "no scan yet" and leave out empty fields where they printed a zero date; the Connectors card's Last Activity header says it counts since the gateway started.
 - State pills (the Status column on Skills, Tools, Registries and elsewhere) are small-radius rectangles like the other badges, not ovals.
