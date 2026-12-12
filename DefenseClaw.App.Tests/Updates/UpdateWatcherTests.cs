@@ -445,7 +445,71 @@ public sealed class UpdateWatcherTests : IDisposable
         Assert.Equal(UpdateCheckState.UpdateAvailable, rig.Watcher.Latest.State);
         Assert.True(rig.Watcher.LastCheckFailed);
         Assert.Contains("unreachable", rig.Watcher.LastFailure, StringComparison.Ordinal);
-        Assert.Equal(changes, rig.Changes);
+
+        // The banner stays, but what it says changes (it is now the last good check's answer), so the surfaces are told once.
+        Assert.Equal(changes + 1, rig.Changes);
+        _ = await rig.Watcher.CheckNowAsync();
+        Assert.Equal(changes + 1, rig.Changes);
+    }
+
+    [Fact]
+    public async Task A_stale_up_to_date_after_a_rate_limit_is_the_last_good_answer_with_its_age_and_reason()
+    {
+        var fetched = DateTimeOffset.UtcNow.AddDays(-3);
+        var stale = UpToDate() with
+        {
+            CheckedAt = fetched,
+            FromCache = true,
+            LiveCheckFailed = true,
+            IsRateLimited = true,
+            ErrorMessage = "API rate limit exceeded for 203.0.113.9.",
+        };
+        var rig = NewRig(configure: c => c.Answer(stale));
+
+        _ = await rig.Watcher.CheckNowAsync();
+
+        Assert.Equal(UpdateCheckState.UpToDate, rig.Watcher.Latest.State);
+        Assert.True(rig.Watcher.LastCheckFailed);
+        Assert.True(rig.Watcher.LastFailureRateLimited);
+        Assert.Equal(UpdateChecker.RateLimitReason, rig.Watcher.LastFailureReason);
+        Assert.Equal(fetched, rig.Watcher.LastGoodCheckAt);
+        Assert.Equal(0, rig.Settings.Current.Updates.LastCheckUnix);
+        Assert.Equal(1, rig.Changes);
+
+        // The next good answer clears it, and the surfaces are told.
+        rig.Checks.Answer(UpToDate());
+        _ = await rig.Watcher.CheckNowAsync();
+        Assert.False(rig.Watcher.LastCheckFailed);
+        Assert.False(rig.Watcher.LastFailureRateLimited);
+        Assert.Null(rig.Watcher.LastFailureReason);
+        Assert.Equal(2, rig.Changes);
+    }
+
+    [Fact]
+    public async Task A_failure_that_is_not_the_rate_limit_gives_its_own_reason()
+    {
+        var rig = NewRig(configure: c => c.Answer(Failed("GitHub returned HTTP 502: bad gateway")));
+
+        _ = await rig.Watcher.CheckNowAsync();
+
+        Assert.False(rig.Watcher.LastFailureRateLimited);
+        Assert.Equal("GitHub returned HTTP 502: bad gateway", rig.Watcher.LastFailureReason);
+        Assert.Null(rig.Watcher.LastGoodCheckAt);
+    }
+
+    [Fact]
+    public async Task A_release_announced_from_the_last_good_check_says_so_in_the_toast()
+    {
+        var rig = NewRig(configure: c => c.Answer(StaleFallback("v0.8.12") with { LiveCheckFailed = true }));
+        UpdateAnnouncedEventArgs? args = null;
+        rig.Watcher.NewVersionAvailable += (_, e) => args = e;
+
+        _ = await rig.Watcher.CheckNowAsync();
+
+        Assert.NotNull(args);
+        Assert.True(args.FromLastGoodCheck);
+        Assert.Equal("DefenseClaw 0.8.12 is available (from the last good check). Open the dashboard to review it.", args.ToastText);
+        Assert.Equal("DefenseClaw 0.8.11 is available. Open the dashboard to review it.", new UpdateAnnouncedEventArgs("0.8.11", null).ToastText);
     }
 
     [Fact]

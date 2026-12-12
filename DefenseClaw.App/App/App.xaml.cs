@@ -164,7 +164,7 @@ public partial class App : Application
 
         // One tray toast per release ("DefenseClaw X is available"; the banner in the dashboard carries the rest). Then the background
         // update check: Start returns at once and the work runs on the pool, after the monitor's first poll, so nothing is added to the launch.
-        _services.UpdateWatcher.NewVersionAvailable += (_, e) => _tray?.Notify("DefenseClaw update", e.Text + ". Open the dashboard to review it.", NotificationIcon.Info);
+        _services.UpdateWatcher.NewVersionAvailable += (_, e) => _tray?.Notify("DefenseClaw update", e.ToastText, NotificationIcon.Info);
         _services.UpdateWatcher.Start();
 
         // Updating this app itself: one toast per release, a notice when the last update took, and the background check (30 s after launch,

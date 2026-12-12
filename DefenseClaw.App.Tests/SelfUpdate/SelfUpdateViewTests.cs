@@ -84,6 +84,30 @@ public sealed class SelfUpdateViewTests : IDisposable
     }
 
     [Fact]
+    public void A_stored_up_to_date_after_a_failed_live_look_reads_could_not_check_not_up_to_date()
+    {
+        var services = NewServices(new AppUpdateCheck
+        {
+            State = AppUpdateState.UpToDate,
+            Running = "1.0.0",
+            Release = SelfUpdateKit.Release("1.0.0"),
+            Message = "GitHub's unauthenticated API rate limit was hit. Try again later. Showing the last answer. Up to date (1.0.0).",
+            FromCache = true,
+            LiveFailed = true,
+        });
+
+        UiThread.Run(() =>
+        {
+            var vm = services.AppUpdate.ViewModel;
+            vm.Refresh();
+            Assert.Equal("Could not check", vm.StatusText);
+            Assert.Equal("High", vm.StatusTone);
+            Assert.StartsWith("GitHub's unauthenticated API rate limit was hit.", vm.DetailText, StringComparison.Ordinal);
+            Assert.False(vm.ShowBanner);
+        });
+    }
+
+    [Fact]
     public void The_banner_offers_three_named_choices_and_collapses_when_there_is_nothing()
     {
         var services = NewServices(Available());

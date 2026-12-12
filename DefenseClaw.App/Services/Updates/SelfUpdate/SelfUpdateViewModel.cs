@@ -167,10 +167,16 @@ public sealed partial class SelfUpdateViewModel : ObservableObject, IDisposable
                 StatusTone = "Medium";
                 DetailText = latest.Message;
                 break;
+            case AppUpdateState.UpToDate when latest.LiveFailed:
+                // The live look failed: "up to date" is only the last good answer (its age is the Last checked row), not one about today.
+                StatusText = "Could not check";
+                StatusTone = "High";
+                DetailText = latest.Message;
+                break;
             case AppUpdateState.UpToDate:
                 StatusText = "Up to date";
-                StatusTone = latest.LiveFailed ? "Neutral" : "Ok";
-                DetailText = latest.LiveFailed ? latest.Message : string.Empty;
+                StatusTone = "Ok";
+                DetailText = string.Empty;
                 break;
             case AppUpdateState.DevBuild:
                 StatusText = "Development build";

@@ -102,6 +102,31 @@ public sealed class UpdateBannerViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task A_release_known_only_from_the_last_good_check_is_still_offered_and_says_so()
+    {
+        var scene = NewScene(Newer("v1.0.13", installed: "1.0.12") with
+        {
+            CheckedAt = DateTimeOffset.UtcNow.AddDays(-2),
+            FromCache = true,
+            LiveCheckFailed = true,
+            IsRateLimited = true,
+            ErrorMessage = "rate limited",
+        });
+
+        _ = await scene.Watcher.CheckNowAsync();
+
+        Assert.True(scene.Shell.ShowUpdateBanner);
+        Assert.Equal("DefenseClaw 1.0.13 is available", scene.Shell.UpdateBannerTitle);
+        Assert.StartsWith("Installed: 1.0.12. From the last good check, ", scene.Shell.UpdateBannerMessage, StringComparison.Ordinal);
+        Assert.Contains("(2d ago). You review and confirm the upgrade", scene.Shell.UpdateBannerMessage, StringComparison.Ordinal);
+
+        // A good check takes the mark away.
+        scene.Answer = Newer("v1.0.13", installed: "1.0.12") with { CheckedAt = DateTimeOffset.UtcNow };
+        _ = await scene.Watcher.CheckNowAsync();
+        Assert.DoesNotContain("last good check", scene.Shell.UpdateBannerMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_unknown_installed_version_is_left_out_of_the_sentence_rather_than_printed_as_blank()
     {
         var scene = NewScene(Newer(installed: null));

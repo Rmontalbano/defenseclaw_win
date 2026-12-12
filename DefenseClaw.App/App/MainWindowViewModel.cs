@@ -396,7 +396,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         UpdateBannerTitle = UpdateWatcher.Announcement(version);
-        UpdateBannerMessage = (watcher.InstalledVersion is { Length: > 0 } installed ? $"Installed: {installed}. " : string.Empty) +
+        // A failed check leaves this release up from the last good check: the banner says so, with its age.
+        var stale = watcher.LastCheckFailed
+            ? $"From the last good check, {(watcher.LastGoodCheckAt is { } at ? SettingsPanelViewModel.FormatLastChecked(at, DateTimeOffset.UtcNow) : "time unknown")}. "
+            : string.Empty;
+        UpdateBannerMessage = (watcher.InstalledVersion is { Length: > 0 } installed ? $"Installed: {installed}. " : string.Empty) + stale +
                               "You review and confirm the upgrade in the Updates window.";
         HasUpdateReleaseNotes = watcher.ReleaseUrl is not null;
         ShowUpdateBanner = true;

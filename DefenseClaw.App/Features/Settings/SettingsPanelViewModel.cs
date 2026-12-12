@@ -586,13 +586,27 @@ public sealed partial class SettingsPanelViewModel : PanelViewModelBase
         var watcher = Services.UpdateWatcher;
         RuntimeVersionText = InstalledVersionText(Services.Monitor.Current, Services.Runtime.Current, watcher.Latest.InstalledVersion);
 
+        // After a failed check the watcher's answer is the last good one, not a current one: it is never shown as "Up to date".
+        var now = DateTimeOffset.UtcNow;
+        var failure = watcher.LastCheckFailed ? AsSentence(watcher.LastFailureReason ?? "The release check failed.") : null;
+        var lastGood = watcher.LastGoodCheckAt is { } at ? FormatLastChecked(at, now) : null;
+
         if (watcher.AvailableVersion is { } available)
         {
             UpdateStatusText = UpdateWatcher.Announcement(available);
             UpdateStatusTone = "Medium";
-            UpdateDetail = Services.Installation.UpgradeBlockedReason is { } noUpgrade
-                ? "Open Updates… to read about it. " + noUpgrade
-                : "Open Updates… to review it. The upgrade runs only from there.";
+            UpdateDetail = (failure is null ? string.Empty : $"{failure} From the last good check, {lastGood ?? "time unknown"}. ") +
+                (Services.Installation.UpgradeBlockedReason is { } noUpgrade
+                    ? "Open Updates… to read about it. " + noUpgrade
+                    : "Open Updates… to review it. The upgrade runs only from there.");
+        }
+        else if (failure is not null)
+        {
+            UpdateStatusText = "Could not check";
+            UpdateStatusTone = "High";
+            UpdateDetail = failure + (watcher.Latest.State == UpdateCheckState.UpToDate && lastGood is not null
+                ? $" Last good check: up to date, {lastGood}."
+                : string.Empty);
         }
         else if (watcher.Latest.State == UpdateCheckState.UpToDate && RuntimeVersionText == NotDetectedText)
         {
@@ -609,20 +623,22 @@ public sealed partial class SettingsPanelViewModel : PanelViewModelBase
         }
         else
         {
-            UpdateStatusText = watcher.LastCheckFailed ? "Could not check" : "Not checked yet";
-            UpdateStatusTone = watcher.LastCheckFailed ? "High" : "Neutral";
+            UpdateStatusText = "Not checked yet";
+            UpdateStatusTone = "Neutral";
             UpdateDetail = string.Empty;
-        }
-
-        if (watcher.LastFailure is { Length: > 0 } failure)
-        {
-            UpdateDetail = (UpdateDetail.Length > 0 ? UpdateDetail + " " : string.Empty) + $"The last check did not finish: {failure}";
         }
 
         var stamp = Services.Settings.Current.Updates.LastCheckUnix;
         LastCheckedText = stamp > 0 && stamp <= DateTimeOffset.MaxValue.ToUnixTimeSeconds()
             ? FormatLastChecked(DateTimeOffset.FromUnixTimeSeconds(stamp), DateTimeOffset.UtcNow)
             : "Never";
+    }
+
+    /// <summary>A failure text that may lack its full stop (GitHub's own messages often do), ended as a sentence so the next one can follow.</summary>
+    private static string AsSentence(string text)
+    {
+        var trimmed = text.Trim();
+        return trimmed.Length == 0 || trimmed[^1] is '.' or '!' or '?' ? trimmed : trimmed + ".";
     }
 
     /// <summary>The Installed row when no source knows the version.</summary>

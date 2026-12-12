@@ -8,11 +8,18 @@ namespace DefenseClaw.App.Services.Updates;
 /// <summary>What <see cref="UpdateWatcher.NewVersionAvailable"/> reports: the release to tell the operator about, once.</summary>
 internal sealed class UpdateAnnouncedEventArgs : EventArgs
 {
-    public UpdateAnnouncedEventArgs(string version, string? releaseUrl)
+    public UpdateAnnouncedEventArgs(string version, string? releaseUrl, bool fromLastGoodCheck = false)
     {
         Version = version;
         ReleaseUrl = releaseUrl;
+        FromLastGoodCheck = fromLastGoodCheck;
     }
+
+    /// <summary>True when the check that found this release failed and the release is the last good check's answer (from the cache).</summary>
+    public bool FromLastGoodCheck { get; }
+
+    /// <summary>The tray toast's whole text: the announcement, marked when it is from the last good check, and where to review it.</summary>
+    public string ToastText => Text + (FromLastGoodCheck ? " (from the last good check)" : string.Empty) + ". Open the dashboard to review it.";
 
     /// <summary>The release version without a leading <c>v</c> (<c>0.8.11</c>).</summary>
     public string Version { get; }
@@ -42,7 +49,8 @@ internal sealed class UpdateAnnouncedEventArgs : EventArgs
 /// </para>
 /// <para>
 /// <b>A failed lookup keeps the previous answer.</b> <see cref="Latest"/> only ever moves to a result that compared two versions;
-/// "GitHub was unreachable", "rate limited" and "could not read the installed version" leave it (and so the banner) as it was. A
+/// "GitHub was unreachable", "rate limited" and "could not read the installed version" leave it (and so the banner) as it was, but
+/// <see cref="LastCheckFailed"/> is set and the surfaces show it as the last good answer, never as a current "Up to date". A
 /// failed check is retried sooner than the normal interval (<see cref="NextDelay"/>: 5, 15, 45 … minutes, capped at the interval),
 /// since an autostart at sign-in often runs before the network is up.
 /// </para>
@@ -89,6 +97,7 @@ internal sealed class UpdateWatcher : IDisposable
     private BannerState _published = BannerState.None;
     private string? _lastInstalled;
     private string? _lastFailure;
+    private bool _lastFailureRateLimited;
     private int _failures;
     private bool _started;
     private bool _disposed;
@@ -131,8 +140,8 @@ internal sealed class UpdateWatcher : IDisposable
     }
 
     /// <summary>
-    /// Raised on the UI thread when what the banner shows changes: an update turned up or went away, a newer one replaced it, the
-    /// operator dismissed it. Read <see cref="ShowBanner"/> and friends in the handler.
+    /// Raised on the UI thread when what the banner or the status shows changes: an update turned up or went away, a newer one replaced it,
+    /// the operator dismissed it, or a check failed or stopped failing. Read <see cref="ShowBanner"/> and friends in the handler.
     /// </summary>
     public event EventHandler? Changed;
 
@@ -204,6 +213,50 @@ internal sealed class UpdateWatcher : IDisposable
             lock (_lock)
             {
                 return _lastFailure;
+            }
+        }
+    }
+
+    /// <summary>True when the most recent check failed on GitHub's rate limit (403/429).</summary>
+    public bool LastFailureRateLimited
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _lastFailure is not null && _lastFailureRateLimited;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The most recent check's failure in one short sentence for a status line (the rate limit, or the error), or null when it did not fail.
+    /// GitHub's own rate-limit message is not repeated: it names this machine's public IP.
+    /// </summary>
+    public string? LastFailureReason
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _lastFailure is null ? null : _lastFailureRateLimited ? UpdateChecker.RateLimitReason : _lastFailure;
+            }
+        }
+    }
+
+    /// <summary>
+    /// When the release data behind <see cref="Latest"/> was fetched from GitHub, or null before any comparison. After a failed check this
+    /// is the age of the last good answer.
+    /// </summary>
+    public DateTimeOffset? LastGoodCheckAt
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _latest.State is UpdateCheckState.UpToDate or UpdateCheckState.UpdateAvailable && _latest.CheckedAt > DateTimeOffset.UnixEpoch
+                    ? _latest.CheckedAt
+                    : null;
             }
         }
     }
@@ -526,11 +579,12 @@ internal sealed class UpdateWatcher : IDisposable
     /// <summary>
     /// Takes a result in. A version comparison replaces <see cref="Latest"/>; a failed lookup does not. Only a result the source
     /// really answered (not one served from a stale cache after a failed fetch) counts as a check for the stamp and ends a streak of failures.
+    /// After a failed one, <see cref="LastCheckFailed"/> is set and every surface shows <see cref="Latest"/> as the last good answer, not a current one.
     /// </summary>
     private void Apply(UpdateCheckResult result)
     {
         var compared = result.State is UpdateCheckState.UpToDate or UpdateCheckState.UpdateAvailable;
-        var answered = compared && result.ErrorMessage is null;
+        var answered = compared && !result.LiveCheckFailed && result.ErrorMessage is null;
 
         lock (_lock)
         {
@@ -545,6 +599,7 @@ internal sealed class UpdateWatcher : IDisposable
             }
 
             _lastFailure = answered ? null : (result.ErrorMessage ?? result.Detail);
+            _lastFailureRateLimited = !answered && result.IsRateLimited;
             _failures = answered ? 0 : _failures + 1;
         }
 
@@ -581,7 +636,7 @@ internal sealed class UpdateWatcher : IDisposable
         }
 
         _ = _settings.Update(s => s with { Updates = s.Updates with { NotifiedVersion = version } });
-        return new UpdateAnnouncedEventArgs(version, ReleaseUrl);
+        return new UpdateAnnouncedEventArgs(version, ReleaseUrl, LastCheckFailed);
     }
 
     // ------------------------------------------------------------------ following the world
@@ -644,20 +699,25 @@ internal sealed class UpdateWatcher : IDisposable
 
     // ------------------------------------------------------------------ publishing
 
-    /// <summary>What the banner renders, so <see cref="Changed"/> is raised for a difference in it and for nothing else.</summary>
-    private sealed record BannerState(bool Show, string? Version, string? Url, string? Installed)
+    /// <summary>
+    /// What the banner and the status line render, so <see cref="Changed"/> is raised for a difference in them and for nothing else. The
+    /// failure fields are part of it: a check that fails turns the shown answer into the last good one, and the surfaces must say so.
+    /// </summary>
+    private sealed record BannerState(bool Show, string? Version, string? Url, string? Installed, bool Failed, bool RateLimited)
     {
-        public static readonly BannerState None = new(false, null, null, null);
+        public static readonly BannerState None = new(false, null, null, null, false, false);
     }
 
     private BannerState CaptureBannerState()
     {
+        var failed = LastCheckFailed;
+        var rateLimited = LastFailureRateLimited;
         if (!ShowBanner || AvailableVersion is not { } version)
         {
-            return BannerState.None;
+            return BannerState.None with { Failed = failed, RateLimited = rateLimited };
         }
 
-        return new BannerState(true, version, ReleaseUrl, InstalledVersion);
+        return new BannerState(true, version, ReleaseUrl, InstalledVersion, failed, rateLimited);
     }
 
     private void PublishIfChanged()

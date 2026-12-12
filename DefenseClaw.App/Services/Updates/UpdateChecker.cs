@@ -84,7 +84,23 @@ public sealed record UpdateCheckResult
     /// <summary>True when this result came from the 24h on-disk cache rather than a live fetch.</summary>
     public bool FromCache { get; init; }
 
+    /// <summary>
+    /// True when this check asked GitHub and got no usable answer. A comparison on such a result is the last good one, read back from the
+    /// cache (<see cref="CheckedAt"/> says when it was fetched): it is not a current answer, and no surface may show it as "Up to date".
+    /// </summary>
+    public bool LiveCheckFailed { get; init; }
+
+    /// <summary>A comparison (up to date or update available) that is only the last good answer, because the live check failed.</summary>
+    public bool IsStale => LiveCheckFailed && State is UpdateCheckState.UpToDate or UpdateCheckState.UpdateAvailable;
+
     public bool IsUpdateAvailable => State == UpdateCheckState.UpdateAvailable;
+
+    /// <summary>Why the live check failed, in one short sentence: the rate limit, or the error. Null when it did not fail.</summary>
+    public string? FailureReason => !LiveCheckFailed
+        ? null
+        : IsRateLimited
+            ? UpdateChecker.RateLimitReason
+            : ErrorMessage ?? "The release check failed.";
 }
 
 /// <summary>
@@ -115,6 +131,9 @@ public sealed class UpdateChecker : IDisposable
         new($"https://api.github.com/repos/{RepoOwner}/{RepoName}/releases/latest");
 
     public static readonly TimeSpan CacheLifetime = TimeSpan.FromHours(24);
+
+    /// <summary>The status-line reason for a rate-limited check. GitHub's own message is not used: it names this machine's public IP.</summary>
+    public const string RateLimitReason = "GitHub's API rate limit was reached.";
 
     /// <summary>
     /// How far ahead of this machine's clock a cache entry's <c>FetchedAt</c> may be before the entry is not trusted.
@@ -265,18 +284,18 @@ public sealed class UpdateChecker : IDisposable
             return BuildResult(installedVersion, release, fromCache: false, isRateLimited: false, fetchError: null);
         }
 
-        // Live fetch failed. A stale cache beats nothing — including when the cache is
-        // stale-but-present and the failure was a rate limit, which is the common case for
-        // "checked a moment ago, checking again too soon".
+        // Live fetch failed. The stale cache still says what the last good check found (a newer release it saw is still worth
+        // offering), but the result is marked LiveCheckFailed: it is the last good answer, not a current one, and every surface says so.
         if (cached is not null)
         {
-            var result = BuildResult(installedVersion, cached, fromCache: true, isRateLimited, fetchError);
+            var result = BuildResult(installedVersion, cached, fromCache: true, isRateLimited, fetchError ?? "The release check failed.");
             var cachedAtText = cached.FetchedAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture);
             return result with
             {
+                LiveCheckFailed = true,
                 Detail = isRateLimited
-                    ? $"GitHub's API rate limit was reached. Showing cached data from {cachedAtText}."
-                    : $"The live check failed. {fetchError} Showing cached data from {cachedAtText}.",
+                    ? $"{RateLimitReason} Showing the last good check, from {cachedAtText}."
+                    : $"The check failed. Showing the last good check, from {cachedAtText}.",
             };
         }
 
@@ -291,6 +310,7 @@ public sealed class UpdateChecker : IDisposable
                 : fetchError ?? "The release check failed for an unknown reason.",
             CheckedAt = DateTimeOffset.UtcNow,
             FromCache = false,
+            LiveCheckFailed = true,
         };
     }
 

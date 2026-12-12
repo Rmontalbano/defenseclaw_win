@@ -392,7 +392,7 @@ public sealed partial class UpdatesWindowViewModel : ObservableObject, IDisposab
         }
     }
 
-    private void ApplyResult(UpdateCheckResult result)
+    internal void ApplyResult(UpdateCheckResult result)
     {
         ShowRuntime();
         InstalledVersionText = result.InstalledVersion ?? "unknown";
@@ -404,15 +404,22 @@ public sealed partial class UpdatesWindowViewModel : ObservableObject, IDisposab
         HtmlUrl = result.HtmlUrl;
         IsRateLimited = result.IsRateLimited;
         FromCache = result.FromCache;
-        CacheNote = result.FromCache
-            ? $"Showing cached data from {result.CheckedAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)}."
-            : string.Empty;
+        var fetchedAt = result.CheckedAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture);
+        CacheNote = !result.FromCache
+            ? string.Empty
+            : result.LiveCheckFailed
+                ? $"From the last good check, {fetchedAt}."
+                : $"Showing cached data from {fetchedAt}.";
         AssetsSummary = result.Assets.Count == 1 ? "1 asset" : $"{result.Assets.Count} assets";
+
+        // A live check that failed is said to have failed, even when the cache still holds an answer: that answer is the last good one.
         ErrorMessage = result.ErrorMessage ?? string.Empty;
-        HasError = result.State == UpdateCheckState.CheckFailed;
+        HasError = result.State == UpdateCheckState.CheckFailed || result.LiveCheckFailed;
 
         (StateLabel, StateBadgeKey) = result.State switch
         {
+            // A stale "up to date" is not an answer about today: the check failed.
+            UpdateCheckState.UpToDate when result.LiveCheckFailed => ("Could not check", "Warn"),
             UpdateCheckState.UpToDate => ("Up to date", "Ok"),
             UpdateCheckState.UpdateAvailable => ("Update available", "Warn"),
             UpdateCheckState.CheckFailed when result.IsRateLimited => ("Rate-limited, try later", "Neutral"),

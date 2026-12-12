@@ -1008,6 +1008,72 @@ public sealed class SettingsPanelViewModelTests : IDisposable
         Assert.Equal("Never", model.LastCheckedText);
     }
 
+    [Fact]
+    public async Task A_stale_up_to_date_after_a_rate_limit_is_not_shown_as_up_to_date()
+    {
+        // What the checker returns when the API refused and only a 3-day-old cache compared: the observed 1.0.13 miss.
+        var services = Create(watcher: WatcherReturning(new UpdateCheckResult
+        {
+            State = UpdateCheckState.UpToDate,
+            InstalledVersion = "1.0.12",
+            LatestVersion = "1.0.12",
+            CheckedAt = DateTimeOffset.UtcNow.AddDays(-3),
+            FromCache = true,
+            LiveCheckFailed = true,
+            IsRateLimited = true,
+            ErrorMessage = "GitHub's API rate limit (60 requests per hour per IP) was reached. API rate limit exceeded for 203.0.113.9.",
+        }));
+        var model = Build(services);
+
+        await UiThread.Run(() => model.CheckNowCommand.ExecuteAsync(null));
+
+        Assert.Equal("Could not check", model.UpdateStatusText);
+        Assert.Equal("High", model.UpdateStatusTone);
+        Assert.StartsWith("GitHub's API rate limit was reached. Last good check: up to date, ", model.UpdateDetail, StringComparison.Ordinal);
+        Assert.EndsWith("(3d ago).", model.UpdateDetail, StringComparison.Ordinal);
+        Assert.DoesNotContain("203.0.113.9", model.UpdateDetail, StringComparison.Ordinal);
+        Assert.Equal("Never", model.LastCheckedText);
+    }
+
+    [Fact]
+    public async Task A_check_that_fails_after_a_good_one_turns_up_to_date_into_could_not_check()
+    {
+        var answer = new UpdateCheckResult { State = UpdateCheckState.UpToDate, InstalledVersion = "1.0.12", LatestVersion = "1.0.12", CheckedAt = DateTimeOffset.UtcNow };
+        var services = Create(watcher: services => new UpdateWatcher(services.Settings, services.Monitor, (_, _) => Task.FromResult(answer), post: action => action()));
+        var model = Build(services);
+
+        await UiThread.Run(() => model.CheckNowCommand.ExecuteAsync(null));
+        Assert.Equal("Up to date", model.UpdateStatusText);
+
+        answer = new UpdateCheckResult { State = UpdateCheckState.CheckFailed, ErrorMessage = "The request to GitHub timed out.", LiveCheckFailed = true, CheckedAt = DateTimeOffset.UtcNow };
+        await UiThread.Run(() => model.CheckNowCommand.ExecuteAsync(null));
+
+        Assert.Equal("Could not check", model.UpdateStatusText);
+        Assert.StartsWith("The request to GitHub timed out. Last good check: up to date, ", model.UpdateDetail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_stale_update_available_is_still_offered_and_marked_as_from_the_last_good_check()
+    {
+        var services = Create(watcher: WatcherReturning(new UpdateCheckResult
+        {
+            State = UpdateCheckState.UpdateAvailable,
+            InstalledVersion = "1.0.12",
+            LatestVersion = "1.0.13",
+            CheckedAt = DateTimeOffset.UtcNow.AddDays(-2),
+            FromCache = true,
+            LiveCheckFailed = true,
+            ErrorMessage = "GitHub returned HTTP 503: unavailable",
+        }));
+        var model = Build(services);
+
+        await UiThread.Run(() => model.CheckNowCommand.ExecuteAsync(null));
+
+        Assert.Equal("DefenseClaw 1.0.13 is available", model.UpdateStatusText);
+        Assert.StartsWith("GitHub returned HTTP 503: unavailable. From the last good check, ", model.UpdateDetail, StringComparison.Ordinal);
+        Assert.Contains("(2d ago). Open Updates", model.UpdateDetail, StringComparison.Ordinal);
+    }
+
     // ------------------------------------------------------------------ the installed version with the gateway stopped
 
     private static readonly RuntimeSnapshot CliKnows = new(

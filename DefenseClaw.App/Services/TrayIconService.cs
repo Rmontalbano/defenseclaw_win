@@ -341,7 +341,8 @@ public sealed class TrayIconService : IDisposable
                 return;
             }
 
-            Notify("DefenseClaw for Windows", check.Message, check.State == AppUpdateState.Failed ? NotificationIcon.Warning : NotificationIcon.Info);
+            // A failed live look is a warning even when a stored answer is shown with it (the message says it is the last answer).
+            Notify("DefenseClaw for Windows", check.Message, check.State == AppUpdateState.Failed || check.LiveFailed ? NotificationIcon.Warning : NotificationIcon.Info);
         }
 #pragma warning disable CA1031 // A menu handler must not fault the dispatcher; the check itself reports failures as a result.
         catch (Exception ex)
