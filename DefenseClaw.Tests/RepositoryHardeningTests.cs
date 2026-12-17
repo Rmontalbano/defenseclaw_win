@@ -304,7 +304,7 @@ public class RepositoryHardeningTests
         Assert.Equal("true", properties["NuGetAudit"]);
         Assert.Equal("all", properties["NuGetAuditMode"]);
 
-        // DefenseClaw.App does not turn on TreatWarningsAsErrors, so the audit codes are made errors here for every project.
+        // Every project enables TreatWarningsAsErrors, and keeping the audit codes explicit here ensures they bind even if a project relaxes warnings.
         var errors = properties["WarningsAsErrors"].Split(new[] { ';', ' ' }, StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
         Assert.Subset(errors, new HashSet<string> { "NU1901", "NU1902", "NU1903", "NU1904" });
     }
@@ -340,5 +340,51 @@ public class RepositoryHardeningTests
         Assert.Contains("security/advisories/new", policy, StringComparison.Ordinal);
         Assert.Contains("cisco-ai-defense/defenseclaw", policy, StringComparison.Ordinal);
         Assert.Contains("Supported versions", policy, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Every_project_in_the_solution_treats_warnings_as_errors()
+    {
+        var projects = new[]
+        {
+            "DefenseClaw.Core",
+            "DefenseClaw.App",
+            "DefenseClaw.GatewayAdmin",
+            "DefenseClaw.GatewayAdmin.Contract",
+            "DefenseClaw.Tests",
+            "DefenseClaw.App.Tests",
+            "DefenseClaw.GatewayAdmin.Tests",
+        };
+
+        foreach (var project in projects)
+        {
+            var path = RepositoryFile(project, project + ".csproj");
+            var doc = XDocument.Load(path);
+            var values = doc.Descendants("TreatWarningsAsErrors").Select(e => e.Value.Trim()).ToList();
+            Assert.Contains("true", values, StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public void Dependabot_covers_every_project_with_package_references()
+    {
+        var config = Load(RepositoryFile(".github", "dependabot.yml"));
+        var updates = (YamlSequenceNode)Child(config, "updates")!;
+        var nugetEntry = updates.Children.OfType<YamlMappingNode>()
+            .Single(entry => Text(Child(entry, "package-ecosystem")) == "nuget");
+        var covered = ((YamlSequenceNode)Child(nugetEntry, "directories")!)
+            .Children.Select(Text).Where(d => d is not null).ToHashSet(StringComparer.Ordinal);
+
+        var projectDirs = Directory.EnumerateFiles(Root, "*.csproj", SearchOption.AllDirectories)
+            .Where(path => XDocument.Load(path).Descendants("PackageReference").Any())
+            .Select(path => "/" + Path.GetRelativePath(Root, Path.GetDirectoryName(path)!).Replace('\\', '/'))
+            .OrderBy(d => d, StringComparer.Ordinal)
+            .ToList();
+
+        Assert.NotEmpty(projectDirs);
+        foreach (var dir in projectDirs)
+        {
+            Assert.Contains(dir, covered);
+        }
     }
 }

@@ -9,8 +9,8 @@
     (GHSA-2m69-gcr7-jv3q), and a direct-only audit never reported it. "all" audits the whole dependency graph.
 
     NU1901-NU1904 (low through critical) are made errors, so a vulnerable package fails restore and build
-    instead of scrolling past as a warning. DefenseClaw.App does not set TreatWarningsAsErrors; this is what
-    makes the audit bind there too. NU1900 (the advisory feed could not be reached) is left out on purpose:
+    instead of scrolling past as a warning. Every project also sets TreatWarningsAsErrors, and keeping
+    NU1901-NU1904 explicit here guarantees the audit binds even if a project ever relaxes warnings. NU1900 (the advisory feed could not be reached) is left out on purpose:
     it follows each project's own warning policy rather than being forced to an error here.
 
     To accept an advisory on purpose, add a <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-..." />

@@ -64,35 +64,111 @@ param(
     }
 
     function Save-File([string]$Uri, [string]$Path) {
-        # Only release assets of this repository. The address comes from the GitHub API response, so it is checked, not trusted.
+        # Only release assets of this repository. The address comes from the GitHub API response or the verified tag, so it is checked, not trusted.
         if (-not $Uri.StartsWith($DownloadPrefix, [StringComparison]::Ordinal)) { throw "Refusing to download from an unexpected address: $Uri" }
         Invoke-WebRequest -Uri $Uri -OutFile $Path -UseBasicParsing -Headers @{ 'User-Agent' = 'DefenseClawWin-install.ps1' }
     }
 
+    function Resolve-TagFromReleasePage {
+        $latestUrl = "https://github.com/$Owner/$Repo/releases/latest"
+        $request = [System.Net.HttpWebRequest]::Create($latestUrl)
+        $request.AllowAutoRedirect = $false
+        $request.Method = 'HEAD'
+        $request.UserAgent = 'DefenseClawWin-install.ps1'
+        $request.Timeout = 15000
+
+        $response = $null
+        try {
+            try {
+                $response = [System.Net.HttpWebResponse]$request.GetResponse()
+            }
+            catch [System.Net.WebException] {
+                if ($_.Exception.Response) {
+                    $response = [System.Net.HttpWebResponse]$_.Exception.Response
+                }
+                else {
+                    throw
+                }
+            }
+
+            $code = [int]$response.StatusCode
+            if ($code -ne 301 -and $code -ne 302) {
+                throw "Expected a redirect from $latestUrl, got HTTP $code."
+            }
+
+            $location = $response.Headers['Location']
+            if ([string]::IsNullOrWhiteSpace($location)) {
+                throw "Redirect from $latestUrl carried no Location header."
+            }
+
+            $pattern = '^https://github\.com/' + [regex]::Escape($Owner) + '/' + [regex]::Escape($Repo) + '/releases/tag/(v(\d+\.\d+\.\d+))$'
+            if ($location -notmatch $pattern) {
+                throw "Refusing unexpected redirect target from ${latestUrl}: $location"
+            }
+
+            return $Matches[1]
+        }
+        finally {
+            if ($response) { $response.Close() }
+        }
+    }
+
     function Install-DefenseClawWin {
+        $release = $null
+        $requestedTag = $null
         if ($Version) {
             $normalized = $Version.Trim()
             if ($normalized.StartsWith('v', [StringComparison]::OrdinalIgnoreCase)) { $normalized = $normalized.Substring(1) }
             if ($normalized -notmatch '^\d+\.\d+\.\d+$') { throw "-Version must look like 1.2.3 (got '$Version')." }
-            Write-Step "Looking up release v$normalized"
-            $release = Get-Json "$ApiBase/releases/tags/v$normalized"
+            $requestedTag = "v$normalized"
+            Write-Step "Looking up release $requestedTag"
+            try {
+                $release = Get-Json "$ApiBase/releases/tags/$requestedTag"
+            }
+            catch {
+                Write-Host "    GitHub API unavailable ($($_.Exception.Message)); falling back to direct release URLs for $requestedTag." -ForegroundColor Yellow
+            }
         }
         else {
             Write-Step 'Looking up the latest release'
-            $release = Get-Json "$ApiBase/releases/latest"
+            try {
+                $release = Get-Json "$ApiBase/releases/latest"
+            }
+            catch {
+                Write-Host "    GitHub API unavailable ($($_.Exception.Message)); falling back to the releases page." -ForegroundColor Yellow
+                $requestedTag = Resolve-TagFromReleasePage
+            }
         }
 
-        if ($release.draft -or $release.prerelease) { throw "Release $($release.tag_name) is a draft or pre-release; refusing it." }
-        $tag = [string]$release.tag_name
-        if ($tag -notmatch '^v(\d+\.\d+\.\d+)$') { throw "Unexpected release tag '$tag'." }
-        $ver = $Matches[1]
-        Write-Host "    DefenseClaw for Windows $ver"
+        if ($release) {
+            if ($release.draft -or $release.prerelease) { throw "Release $($release.tag_name) is a draft or pre-release; refusing it." }
+            $tag = [string]$release.tag_name
+            if ($tag -notmatch '^v(\d+\.\d+\.\d+)$') { throw "Unexpected release tag '$tag'." }
+            $ver = $Matches[1]
+            Write-Host "    DefenseClaw for Windows $ver"
 
-        $setupName = "DefenseClawWin-$ver-Setup-x64.exe"
-        $setupAsset = @($release.assets | Where-Object { $_.name -eq $setupName }) | Select-Object -First 1
-        $sumsAsset = @($release.assets | Where-Object { $_.name -eq 'checksums.txt' }) | Select-Object -First 1
-        if (-not $setupAsset) { throw "Release $tag has no asset named $setupName." }
-        if (-not $sumsAsset) { throw "Release $tag has no checksums.txt." }
+            $setupName = "DefenseClawWin-$ver-Setup-x64.exe"
+            $setupAsset = @($release.assets | Where-Object { $_.name -eq $setupName }) | Select-Object -First 1
+            $sumsAsset = @($release.assets | Where-Object { $_.name -eq 'checksums.txt' }) | Select-Object -First 1
+            if (-not $setupAsset) { throw "Release $tag has no asset named $setupName." }
+            if (-not $sumsAsset) { throw "Release $tag has no checksums.txt." }
+
+            $setupUrl = [string]$setupAsset.browser_download_url
+            $sumsUrl = [string]$sumsAsset.browser_download_url
+            $digestProp = $setupAsset.PSObject.Properties['digest']
+            $digestValue = if ($digestProp -and $digestProp.Value) { [string]$digestProp.Value } else { $null }
+        }
+        else {
+            $tag = $requestedTag
+            if ($tag -notmatch '^v(\d+\.\d+\.\d+)$') { throw "Unexpected release tag '$tag'." }
+            $ver = $Matches[1]
+            Write-Host "    DefenseClaw for Windows $ver"
+
+            $setupName = "DefenseClawWin-$ver-Setup-x64.exe"
+            $setupUrl = "$DownloadPrefix$tag/$setupName"
+            $sumsUrl = "$DownloadPrefix$tag/checksums.txt"
+            $digestValue = $null
+        }
 
         # A new, empty folder of our own: nothing a previous run (or anybody else) left there can be picked up. It is removed in the
         # finally below on every path out (a failed check, a cancelled Setup, Ctrl+C), so a download that did not pass is never left behind.
@@ -103,8 +179,8 @@ param(
             $sumsPath = Join-Path $work 'checksums.txt'
 
             Write-Step "Downloading to $work"
-            Save-File $setupAsset.browser_download_url $setupPath
-            Save-File $sumsAsset.browser_download_url $sumsPath
+            Save-File $setupUrl $setupPath
+            Save-File $sumsUrl $sumsPath
 
             Write-Step 'Verifying SHA-256'
             $actual = (Get-FileHash -LiteralPath $setupPath -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -116,8 +192,7 @@ param(
             if ($actual -ne $expected) { throw "SHA-256 mismatch for $setupName (expected $expected, got $actual). Nothing was run." }
             Write-Host "    checksums.txt: OK ($actual)"
 
-            $digest = $setupAsset.PSObject.Properties['digest']
-            if ($digest -and $digest.Value -and ([string]$digest.Value) -match '^sha256:([0-9a-fA-F]{64})$') {
+            if ($digestValue -and $digestValue -match '^sha256:([0-9a-fA-F]{64})$') {
                 if ($Matches[1].ToLowerInvariant() -ne $actual) { throw "SHA-256 does not match the digest GitHub reports for the asset. Nothing was run." }
                 Write-Host '    GitHub asset digest: OK'
             }
