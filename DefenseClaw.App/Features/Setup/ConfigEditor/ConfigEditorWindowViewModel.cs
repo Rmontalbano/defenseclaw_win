@@ -1368,7 +1368,8 @@ public sealed partial class ConfigEditorWindowViewModel : ObservableObject, IDis
             openAiCompatibleProviders: _services.Runtime.Capabilities.Has(RuntimeCapability.OpenAiCompatibleProviders),
             openShellMiddlewareRetired: _services.Runtime.Capabilities.Has(RuntimeCapability.OpenShellMiddlewareRetired),
             openClawNativeWindows: _services.Runtime.Capabilities.Has(RuntimeCapability.OpenClawNativeWindows),
-            config1011Keys: _services.Runtime.Capabilities.Has(RuntimeCapability.Config1011Keys));
+            config1011Keys: _services.Runtime.Capabilities.Has(RuntimeCapability.Config1011Keys),
+            config1013Keys: _services.Runtime.Capabilities.Has(RuntimeCapability.Config1013Keys));
 
     /// <summary>Empties the FORM tree. The held-back values go with it: they were boxes of that tree, and RAW never had them.</summary>
     private void ClearSections()

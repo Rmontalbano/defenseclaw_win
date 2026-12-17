@@ -153,7 +153,10 @@ public sealed partial class ConfigEditorWindowViewModel
 
     public bool HasFormNotes => FormNotes.Count > 0;
 
-    private void RefreshFormNotes() => FormNotes = ConfigRuntimeNotes.For(RawText, HasConfig104Keys);
+    private void RefreshFormNotes() => FormNotes = ConfigRuntimeNotes.For(
+        RawText,
+        HasConfig104Keys,
+        _services.Runtime.Capabilities.Has(DefenseClaw.Core.Runtime.RuntimeCapability.PriorityProfileSelection));
 
     // ------------------------------------------------------------------ review and rebase of a draft over a changed file
 

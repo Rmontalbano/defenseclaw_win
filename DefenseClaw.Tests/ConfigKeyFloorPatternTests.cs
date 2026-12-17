@@ -49,11 +49,11 @@ public class ConfigKeyFloorPatternTests
             concrete.StartsWith(r + "[", StringComparison.Ordinal));
 
     [Fact]
-    public void The_table_keeps_this_apps_six_rows_first_then_the_runtimes_98()
+    public void The_table_keeps_this_apps_six_rows_first_then_the_runtimes_106()
     {
         var floors = ConfigKeyFloors.Floors;
 
-        Assert.Equal(104, floors.Count);
+        Assert.Equal(112, floors.Count);
         Assert.Equal(
             ["decision_model", "decision_model.hook_connectors", "observability.local.max_store_mb", "guardrail.judge.max_parallel", "guardrail.protected_files", "guardrail.judge.extra_body"],
             floors.Take(6).Select(static f => f.Key));
@@ -63,7 +63,9 @@ public class ConfigKeyFloorPatternTests
         Assert.Equal("openshell.vault", floors[67].Key);
         Assert.Equal("guardrail.profiles.*.sandbox.git_push", floors[91].Key);
         Assert.Equal("openshell.image.pull_policy", floors[92].Key);
-        Assert.Equal("substrate.secrets[].inject.allow_echo", floors[^1].Key);
+        Assert.Equal("substrate.secrets[].inject.allow_echo", floors[103].Key);
+        Assert.Equal("guardrail.detection_strategy_tool_result", floors[104].Key);
+        Assert.Equal("enterprise.owner_selection", floors[^1].Key);
         Assert.Equal(floors.Count, floors.Select(static f => f.Key).Distinct(StringComparer.Ordinal).Count());
     }
 
@@ -258,6 +260,43 @@ public class ConfigKeyFloorPatternTests
         Assert.Equal(["connectors.hermes", "observability.pricing.models[0].long_context"], Refused(yaml, "1.0.11"));
         Assert.Equal(["connectors.hermes", "observability.pricing.models[0].long_context", "routing.admin.budgets[0].warn_at_percent"], Refused(yaml, "1.0.10"));
         Assert.Empty(Refused(yaml, "1.0.12"));
+    }
+
+    [Fact]
+    public void The_1_0_13_keys_are_refused_below_1_0_13_and_accepted_at_1_0_13()
+    {
+        const string yaml = """
+            guardrail:
+              detection_strategy_tool_result: regex_and_semantic
+              semantic_tool_result_threshold: 0.7
+              profile_selection: priority
+              profiles:
+                work:
+                  priority: 10
+                  machine_overlay: corp
+            ai_discovery:
+              runtime:
+                enable_file_drop_detection: true
+                file_drop_roots:
+                  - C:\work
+            enterprise:
+              owner_selection:
+                mode: auto
+            """;
+
+        Assert.Equal(
+            [
+                "guardrail.detection_strategy_tool_result",
+                "guardrail.semantic_tool_result_threshold",
+                "ai_discovery.runtime.enable_file_drop_detection",
+                "ai_discovery.runtime.file_drop_roots",
+                "guardrail.profile_selection",
+                "guardrail.profiles.work.priority",
+                "guardrail.profiles.work.machine_overlay",
+                "enterprise.owner_selection",
+            ],
+            Refused(yaml, "1.0.12"));
+        Assert.Empty(Refused(yaml, "1.0.13"));
     }
 
     [Fact]

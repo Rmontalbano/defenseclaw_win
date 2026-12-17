@@ -140,6 +140,16 @@ public static class ConfigKeyFloors
         // upgrade_shim.py@1.0.12:240-243 (NEWER_CONFIG_REFUSAL_KEYS): 1.0.11 keys a downgrade refuses outright instead of setting aside.
         new("routing.admin.rules[].match.substrate", Since(11)),
         new("substrate.secrets[].inject.allow_echo", Since(11)),
+
+        // cli/defenseclaw/upgrade_shim.py@1.0.13:160-161,194-199 (NEWER_CONFIG_KEYS): the 8 keys it adds since 1.0.12, in its order.
+        new("guardrail.detection_strategy_tool_result", Since(13)),
+        new("guardrail.semantic_tool_result_threshold", Since(13)),
+        new("ai_discovery.runtime.enable_file_drop_detection", Since(13)),
+        new("ai_discovery.runtime.file_drop_roots", Since(13)),
+        new("guardrail.profile_selection", Since(13)),
+        new("guardrail.profiles.*.priority", Since(13)),
+        new("guardrail.profiles.*.machine_overlay", Since(13)),
+        new("enterprise.owner_selection", Since(13)),
     ];
 
     /// <summary>

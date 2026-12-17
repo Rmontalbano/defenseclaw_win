@@ -184,7 +184,7 @@ public sealed record RuntimeMonitoringConfig(
                 return EnableHostPlane ? new[] { "a", "b", "c" } : new[] { "a", "b" };
             }
 
-            return new[] { "a", "b", "c" }
+            return new[] { "a", "b", "c", "d" }
                 .Where(id => Planes.Contains(id, StringComparer.Ordinal) && (id != "c" || EnableHostPlane))
                 .ToArray();
         }
@@ -243,6 +243,9 @@ public sealed record RuntimeMonitoringState(
         "Process creation, privileged logons and account events from the Windows Security event log. Signals are raised only when an AI agent is in the process lineage. " +
         "File read and write events need an audit rule on each file and are not covered.";
 
+    public const string RecordsD =
+        "Active AI agent runtime processes and lifecycle activity (Plane D, Preview). Uses process table snapshots; works without administrator rights for your own processes.";
+
     public const string PrivacyAB =
         "Findings go to the local audit store and the observability destinations you configured. Command lines are classified as content and pass through each " +
         "destination's redaction profile. Environment variable values are never read.";
@@ -250,6 +253,9 @@ public sealed record RuntimeMonitoringState(
     public const string PrivacyC =
         "Reads other programs' process creation records, including command lines when Windows includes them. " +
         "The gateway reads the Security log on this machine and handles it like the other planes' data. Environment variable values are never read.";
+
+    public const string PrivacyD =
+        "Records detected agent runtime metadata locally and to configured observability destinations. Environment variable values are never read.";
 
     public const string PrivacyDns =
         "DNS capture records the domains this machine resolved, locally, to name egress peers.";
@@ -287,12 +293,17 @@ public sealed record RuntimeMonitoringState(
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(health);
 
-        var rows = new[]
+        var rows = new List<RuntimeMonitoringPlane>
         {
             Row("a", "inference heartbeat", RecordsA, PrivacyAB, config, health, gatewayAnswered, elevation, commandLineAudit),
             Row("b", "shadow egress", RecordsB, PrivacyAB + " " + PrivacyDns, config, health, gatewayAnswered, elevation, commandLineAudit),
             Row("c", "agent actions", RecordsC, PrivacyC, config, health, gatewayAnswered, elevation, commandLineAudit),
         };
+
+        if (config.PlaneSelected("d") || health.Planes.ContainsKey("d"))
+        {
+            rows.Add(Row("d", "runtime visibility", RecordsD, PrivacyD, config, health, gatewayAnswered, elevation, commandLineAudit));
+        }
 
         var headline = config.Enabled
             ? "Runtime monitoring is on in config.yaml."
@@ -414,6 +425,13 @@ public sealed record RuntimeMonitoringState(
                     "Gap without an elevated gateway: image path and owner can be refused for other users' or elevated processes, so some connections are attributed by address only.",
                     RuntimeRequirementState.Note));
                 rows.Add(DnsRequirement(config, health));
+                break;
+
+            case "d":
+                rows.Add(new("Works without administrator rights for your own processes.", RuntimeRequirementState.Met));
+                rows.Add(new(
+                    "Gap without an elevated gateway: other users' or elevated processes may be inaccessible, which the gateway reports as partial coverage.",
+                    RuntimeRequirementState.Note));
                 break;
 
             default:

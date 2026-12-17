@@ -11,12 +11,14 @@ namespace DefenseClaw.Core.AiRuntime;
 /// <param name="PollIntervalSeconds"><c>--poll-interval-s</c>, <see cref="AiRuntimeCommands.MinPollIntervalSeconds"/> to <see cref="AiRuntimeCommands.MaxPollIntervalSeconds"/>.</param>
 /// <param name="MinRiskToReport"><c>--min-risk-to-report</c>, <see cref="AiRuntimeCommands.MinRiskToReport"/> to <see cref="AiRuntimeCommands.MaxRiskToReport"/>.</param>
 /// <param name="Restart">False adds <c>--no-restart</c>: the setting is saved and the running gateway keeps its planes until it restarts.</param>
+/// <param name="RuntimeVisibility">Plane D (agent runtime visibility, 1.0.13+): true <c>--enable-runtime-visibility</c>, false <c>--no-enable-runtime-visibility</c>, null untouched.</param>
 public sealed record AiRuntimeEnableOptions(
     bool? HostPlane = null,
     bool? DnsCapture = null,
     int? PollIntervalSeconds = null,
     int? MinRiskToReport = null,
-    bool Restart = true);
+    bool Restart = true,
+    bool? RuntimeVisibility = null);
 
 /// <summary>
 /// The commands the Runtime panel builds, and nothing else. Each is a fixed argv, assembled here from constants and the numbers the
@@ -91,6 +93,11 @@ public static class AiRuntimeCommands
         if (options.HostPlane is { } hostPlane)
         {
             argv.Add(hostPlane ? "--enable-host-plane" : "--no-enable-host-plane");
+        }
+
+        if (options.RuntimeVisibility is { } runtimeVisibility)
+        {
+            argv.Add(runtimeVisibility ? "--enable-runtime-visibility" : "--no-enable-runtime-visibility");
         }
 
         if (options.DnsCapture is { } dns)

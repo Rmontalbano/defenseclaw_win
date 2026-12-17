@@ -32,6 +32,7 @@ public sealed partial class AiRuntimePanelViewModel
 
     private int _hostPlaneIndex;
     private int _dnsCaptureIndex;
+    private int _runtimeVisibilityIndex;
 
     /// <summary>0 keep as it is, 1 on, 2 off: plane C (<c>--enable-host-plane</c> / <c>--no-enable-host-plane</c>).</summary>
     public int HostPlaneIndex
@@ -46,6 +47,17 @@ public sealed partial class AiRuntimePanelViewModel
         get => _dnsCaptureIndex;
         set => SetProperty(ref _dnsCaptureIndex, Math.Clamp(value, 0, 2));
     }
+
+    /// <summary>0 keep as it is, 1 on, 2 off: plane D runtime visibility (<c>--enable-runtime-visibility</c> / <c>--no-enable-runtime-visibility</c>, 1.0.13+).</summary>
+    public int RuntimeVisibilityIndex
+    {
+        get => _runtimeVisibilityIndex;
+        set => SetProperty(ref _runtimeVisibilityIndex, Math.Clamp(value, 0, 2));
+    }
+
+    /// <summary>True when the connected runtime supports Plane D runtime visibility (1.0.13+).</summary>
+    public bool ShowRuntimeVisibilityOption =>
+        Services.Runtime.Capabilities.Has(DefenseClaw.Core.Runtime.RuntimeCapability.RuntimeVisibilityPlaneD);
 
     /// <summary>Seconds between polls, blank to keep the current one (<c>--poll-interval-s</c>, 5 to 3600).</summary>
     [ObservableProperty]
@@ -202,6 +214,7 @@ public sealed partial class AiRuntimePanelViewModel
         OnPropertyChanged(nameof(CanEnable));
         OnPropertyChanged(nameof(CanDisable));
         OnPropertyChanged(nameof(EnableButtonText));
+        OnPropertyChanged(nameof(ShowRuntimeVisibilityOption));
         OnPropertyChanged(nameof(ActionsNote));
         OnPropertyChanged(nameof(HasActionsNote));
         PollNowCommand.NotifyCanExecuteChanged();
@@ -288,7 +301,8 @@ public sealed partial class AiRuntimePanelViewModel
             DnsCapture: Tri(DnsCaptureIndex),
             PollIntervalSeconds: interval,
             MinRiskToReport: floor,
-            Restart: RestartOnChange);
+            Restart: RestartOnChange,
+            RuntimeVisibility: ShowRuntimeVisibilityOption ? Tri(RuntimeVisibilityIndex) : null);
 
         if (AiRuntimeCommands.Validate(candidate) is { } problem)
         {
@@ -337,6 +351,11 @@ public sealed partial class AiRuntimePanelViewModel
             false => "turned off.",
             _ => "left as it is. Off unless turned on before.",
         });
+        if (options.RuntimeVisibility is { } rv)
+        {
+            text.Append("\n- Plane D (runtime visibility): ")
+                .Append(rv ? "turned on (--enable-runtime-visibility)." : "turned off (--no-enable-runtime-visibility).");
+        }
         text.Append("\n- DNS capture: ").Append(options.DnsCapture switch
         {
             true => "turned on, so peers are named from the answers this machine resolved.",

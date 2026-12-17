@@ -1,4 +1,5 @@
 using DefenseClaw.Core.Config;
+using DefenseClaw.Core.Runtime;
 
 namespace DefenseClaw.App.Services.Updates;
 
@@ -24,7 +25,14 @@ public static class RollbackConfigKeys
             return null;
         }
 
-        var keys = ConfigKeyFloors.RefusedBy(ConfigYamlReader.Parse(configText), target);
+        var reader = ConfigYamlReader.Parse(configText);
+        var keys = ConfigKeyFloors.RefusedBy(reader, target);
+        if (target < RuntimeProbe.Release1013 &&
+            reader.List("ai_discovery", "runtime", "planes")?.Any(p => string.Equals(p.Trim(), "d", StringComparison.OrdinalIgnoreCase)) == true)
+        {
+            keys = [.. keys, "ai_discovery.runtime.planes (d)"];
+        }
+
         if (keys.Count == 0)
         {
             return null;

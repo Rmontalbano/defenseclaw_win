@@ -13,7 +13,7 @@ workflow uses that section as the release's Highlights and fails when it is empt
   the same panels, setup flows, policy and inventory views, and runtime views, with every state-changing action reviewed and
   shown in the Activity panel before it runs.
 - Support for DefenseClaw 1.0: the app detects which runtime is installed and only offers the features that runtime has.
-  It covers the 1.0 releases 1.0.0 to 1.0.12; a feature added by a later release is offered only when the installed runtime has it.
+  It covers the 1.0 releases 1.0.0 to 1.0.13; a feature added by a later release is offered only when the installed runtime has it.
 - DefenseClaw 1.0.7: the Decision model card (`setup decision-model`, including which connectors it answers alone); an Overview row
   when the audit store is over its size cap; a "not enforced" row for a connector the gateway did not start, with reviewed Remove and
   Restart; hook refusals during a gateway outage labelled in Logs and Audit; JUDGE-UNAVAILABLE-ESCALATED labelled wherever its rule id appears; the per-user
@@ -86,6 +86,12 @@ workflow uses that section as the release's Highlights and fails when it is empt
   the upgrade card still recognises an older installer's `@2` line. Saving `fleet.auto_register` or `fleet.verdict_cache_size` asks for a gateway restart on 1.0.12.
   Rollback advice knows the 1.0.12 config keys and `routing.admin.budgets[].warn_at_percent`. Plain labels for `ACTION-UNCERTAIN-EFFECT` and the five Windows
   technique rules; `ACTION-ARTIFACT-UNREAD` also covers a script too long to check fully. The Hermes setup card does not offer `--profile`, which Windows refuses.
+- DefenseClaw 1.0.13: recognised. Runtime Sensors offers the Plane D runtime visibility choice (`--enable-runtime-visibility` / `--no-enable-runtime-visibility`)
+  when connected to 1.0.13+, and the Runtime monitoring card renders Plane D when selected or reported by the gateway. The config editor adds hints for
+  the 1.0.13 keys (`guardrail.profile_selection`, `guardrail.profiles.*.priority`, `guardrail.profiles.*.machine_overlay`,
+  `ai_discovery.runtime.enable_file_drop_detection`, `ai_discovery.runtime.file_drop_roots`, `guardrail.detection_strategy_tool_result`,
+  `guardrail.semantic_tool_result_threshold`) and updates its profile-assignments note when `guardrail.profile_selection` is `priority`. Rollback advice
+  knows the eight 1.0.13 config keys and Plane D (`ai_discovery.runtime.planes`).
 - Overview and tray, runtimes 1.0.10 and later: Hook Calls counts the allows the runtime keeps only as a `hook_decision` row. Each call counts once and totals on
   older runtimes are unchanged. The number shows "+" while rows are still being counted or the count is not exact.
 - Layout follows the Mac app 1.1.40. The sidebar has Overview above four groups: Monitor (Alerts, Logs, Audit), Protect (Policies, Sandboxes, Skills,

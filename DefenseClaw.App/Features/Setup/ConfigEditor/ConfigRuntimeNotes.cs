@@ -29,7 +29,7 @@ public static class ConfigRuntimeNotes
     private const int MaxNameChars = 48;
 
     /// <summary>The notes for <paramref name="configText"/>; empty when <paramref name="runtimeHas104Keys"/> is false or the text does not parse.</summary>
-    public static IReadOnlyList<string> For(string configText, bool runtimeHas104Keys)
+    public static IReadOnlyList<string> For(string configText, bool runtimeHas104Keys, bool runtimeHasPriorityProfileSelection = false)
     {
         ArgumentNullException.ThrowIfNull(configText);
 
@@ -62,8 +62,17 @@ public static class ConfigRuntimeNotes
         if (Get(root, "guardrail") is { } guardrail &&
             Get(guardrail, "profile_assignments") is YamlSequenceNode { Children.Count: > 0 })
         {
-            notes.Add(
-                "Since 1.0.4, when several guardrail profiles match, the runtime applies their strictest combination. Assignment order does not decide.");
+            if (runtimeHasPriorityProfileSelection &&
+                string.Equals(Scalar(Get(guardrail, "profile_selection")).Trim(), "priority", StringComparison.OrdinalIgnoreCase))
+            {
+                notes.Add(
+                    "With guardrail.profile_selection set to priority, the matching profile with the lowest guardrail.profiles.<name>.priority applies (the default profile ranks below all).");
+            }
+            else
+            {
+                notes.Add(
+                    "Since 1.0.4, when several guardrail profiles match, the runtime applies their strictest combination. Assignment order does not decide.");
+            }
         }
 
         return notes;

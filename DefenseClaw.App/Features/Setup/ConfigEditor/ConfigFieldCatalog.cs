@@ -36,12 +36,13 @@ public sealed record ConfigFieldInfo(string Hint, IReadOnlyList<string>? Options
 /// <param name="OpenClawNativeWindows">OpenClaw runs on native Windows (<see cref="DefenseClaw.Core.Runtime.RuntimeCapability.OpenClawNativeWindows"/>, 1.0.10): the Windows connector pickers offer <c>openclaw</c>.</param>
 /// <param name="OpenShellMiddlewareRetired">The runtime retired <c>openshell.middleware.enabled</c> (<see cref="DefenseClaw.Core.Runtime.RuntimeCapability.OpenShellMiddlewareRetired"/>, 1.0.8): the form shows it read-only and warns that it does nothing.</param>
 /// <param name="Config1011Keys">The runtime has the config keys 1.0.11 added (<see cref="DefenseClaw.Core.Runtime.RuntimeCapability.Config1011Keys"/>): <c>ai_discovery.include_skill_content_hashes</c>, <c>ai_discovery.include_skill_manifests</c> and <c>guardrail.include_hook_event_content</c> are in the catalogue; releases before 1.0.11 refuse a config that carries them, so without the flag they are not offered.</param>
-public sealed record ConfigChoiceProfile(string OsName, bool ExtendedConnectors, bool ConnectorsRetired = false, bool SavedFailModeIgnored = false, bool Keys104 = false, bool SavedFailModeWins = false, bool JudgeExtraBody = false, bool OpenAiCompatibleProviders = false, bool OpenShellMiddlewareRetired = false, bool OpenClawNativeWindows = false, bool Config1011Keys = false)
+/// <param name="Config1013Keys">The runtime has the config keys 1.0.13 added (<see cref="DefenseClaw.Core.Runtime.RuntimeCapability.Config1013Keys"/>): <c>guardrail.profile_selection</c>, <c>guardrail.profiles.*.priority</c>, <c>guardrail.profiles.*.machine_overlay</c>, <c>ai_discovery.runtime.enable_file_drop_detection</c>, <c>ai_discovery.runtime.file_drop_roots</c>, <c>guardrail.detection_strategy_tool_result</c> and <c>guardrail.semantic_tool_result_threshold</c> are in the catalogue; without the flag they are not offered.</param>
+public sealed record ConfigChoiceProfile(string OsName, bool ExtendedConnectors, bool ConnectorsRetired = false, bool SavedFailModeIgnored = false, bool Keys104 = false, bool SavedFailModeWins = false, bool JudgeExtraBody = false, bool OpenAiCompatibleProviders = false, bool OpenShellMiddlewareRetired = false, bool OpenClawNativeWindows = false, bool Config1011Keys = false, bool Config1013Keys = false)
 {
     /// <summary>This machine's operating system, with the 0.8.10 connector set: what the editor uses until the runtime says otherwise.</summary>
     public static ConfigChoiceProfile ForHost(bool extendedConnectors = false, bool connectorsRetired = false, bool savedFailModeIgnored = false, bool keys104 = false, bool savedFailModeWins = false,
-        bool judgeExtraBody = false, bool openAiCompatibleProviders = false, bool openShellMiddlewareRetired = false, bool openClawNativeWindows = false, bool config1011Keys = false) =>
-        new(HostOsName(), extendedConnectors, connectorsRetired, savedFailModeIgnored, keys104, savedFailModeWins, judgeExtraBody, openAiCompatibleProviders, openShellMiddlewareRetired, openClawNativeWindows, config1011Keys);
+        bool judgeExtraBody = false, bool openAiCompatibleProviders = false, bool openShellMiddlewareRetired = false, bool openClawNativeWindows = false, bool config1011Keys = false, bool config1013Keys = false) =>
+        new(HostOsName(), extendedConnectors, connectorsRetired, savedFailModeIgnored, keys104, savedFailModeWins, judgeExtraBody, openAiCompatibleProviders, openShellMiddlewareRetired, openClawNativeWindows, config1011Keys, config1013Keys);
 
     /// <summary>Windows with the 0.8.10 connector set: this app's own profile when no runtime has been probed.</summary>
     public static ConfigChoiceProfile Windows { get; } = new("windows", false);
@@ -454,6 +455,11 @@ public static class ConfigFieldCatalog
         Hint("guardrail.judge.tool_injection", "Detect payloads in tool-call args.");
         Add("guardrail.judge.extra_body", new Entry(_ => ExtraBodyHint, Available: static p => p.JudgeExtraBody));
         Add("guardrail.include_hook_event_content", new Entry(_ => "Claude Code only. Writes hook event text sent to AI Defense into the audit trail. Default off.", Available: static p => p.Config1011Keys));
+        Add("guardrail.profile_selection", new Entry(_ => "How overlapping guardrail profiles combine: strictest (default) or priority (lowest priority number wins).", _ => new[] { "strictest", "priority" }, Available: static p => p.Config1013Keys));
+        Add("guardrail.profiles.*.priority", new Entry(c => $"Priority rank for {c[0]} when guardrail.profile_selection is priority (lower number wins).", Available: static p => p.Config1013Keys));
+        Add("guardrail.profiles.*.machine_overlay", new Entry(c => $"Machine overlay key for {c[0]} on standalone managed devices (Preview).", Available: static p => p.Config1013Keys));
+        Add("guardrail.detection_strategy_tool_result", new Entry(_ => "Tool-result detection strategy. Semantic modes are Linux/macOS CUDA preview and are refused on Windows and managed installs.", _ => new[] { string.Empty, "regex_only", "regex_and_semantic", "semantic_only" }, Available: static p => p.Config1013Keys));
+        Add("guardrail.semantic_tool_result_threshold", new Entry(_ => "Score threshold for local semantic tool-result detection (Linux/macOS CUDA preview; refused on Windows).", Available: static p => p.Config1013Keys));
 
         // ---- Guardrail, one connector's overrides: _per_connector_guardrail_fields, setup.py:5688-5834
         Add("guardrail.connectors.*.mode", new Entry(c => $"Per-connector mode for {c[0]} (blank inherits the global mode).", _ => new[] { "observe", "action" }));
@@ -524,6 +530,8 @@ public static class ConfigFieldCatalog
         Hint("ai_discovery.store_raw_local_paths", "Store raw paths locally only.");
         Add("ai_discovery.include_skill_content_hashes", new Entry(_ => "Read skill files to fingerprint them. Default on.", Available: static p => p.Config1011Keys));
         Add("ai_discovery.include_skill_manifests", new Entry(_ => "Send each skill's SKILL.md text with the skill inventory. Default off.", Available: static p => p.Config1011Keys));
+        Add("ai_discovery.runtime.enable_file_drop_detection", new Entry(_ => "Detect cross-session file handoffs between agents (Preview; requires Plane C). Default off.", Available: static p => p.Config1013Keys));
+        Add("ai_discovery.runtime.file_drop_roots", new Entry(_ => "Optional folder roots watched by file-drop detection.", Available: static p => p.Config1013Keys));
         Hint("gateway.watcher.enabled", "Master switch for all watchers.");
         Hint("gateway.watcher.skill.enabled", "Watch skill directories.");
         Hint("gateway.watcher.skill.take_action", "Re-apply enforcement on changes.");

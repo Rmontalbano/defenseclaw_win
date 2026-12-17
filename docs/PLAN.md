@@ -1,5 +1,9 @@
 # DefenseClaw for Windows — Full TUI-Parity Desktop App
 
+> [!NOTE]
+> Historical design spec (July 2026, DefenseClaw 0.8.7 baseline, pre-implementation). Kept for context.
+> The repository ships under the Apache-2.0 license ([LICENSE](../LICENSE)), supports DefenseClaw 0.8.10 and 1.0.0–1.0.13 ([README.md](../README.md)), and follows the Mac-aligned folder layout ([MAC-WINDOWS-SURFACE-MAP.md](MAC-WINDOWS-SURFACE-MAP.md)).
+
 ## Context
 
 Cisco DefenseClaw 0.8.7 ships natively on Windows (CLI/TUI, gateway, hook runtime, scanners) but has no graphical interface beyond the Setup wizard. The macOS community app [keitheobrien/defenseclaw_mac](https://github.com/keitheobrien/defenseclaw_mac) sets the bar: a native SwiftUI menu-bar companion with verified `defenseclaw tui` feature parity — 13 panels, 22 setup wizards, read-mostly architecture where **all state changes go through the CLI** with exact argv logged. This plan specs the Windows equivalent, tracked in Linear project Windows DefenseClaw GUI (Client Work team). User chose **full parity in one push** (no staged v1).

@@ -1,7 +1,7 @@
 # Updating DefenseClaw for Windows
 
 This page covers updating the companion app itself. The DefenseClaw runtime (CLI and gateway) is upgraded from the Updates window; see "DefenseClaw 1.0" in the README.
-The app works with runtime 0.8.10 and 1.0.0 to 1.0.10. Updating the app does not change which runtime is installed; the app offers what the installed runtime has.
+The app works with runtime 0.8.10 and 1.0.0 to 1.0.13. Updating the app does not change which runtime is installed; the app offers what the installed runtime has.
 
 For a runtime upgrade to 1.0.8, the Updates pre-flight warns when the installed version is outside the range that release supports upgrading from (1.0.2 to 1.0.7)
 and, from 1.0.7, when the data folder or `DEFENSECLAW_HOME` is a link, which the 1.0.7 launcher refuses. The upgrade still runs. A rollback puts back the
@@ -24,9 +24,10 @@ For a runtime upgrade to 1.0.10, and for a rollback from it, three more things a
 
 - **Settings an older release refuses.** A rollback puts back the config.yaml saved at upgrade time, so the older release does not meet a key it refuses; the settings you made since are what is
   left behind (today's config.yaml is kept in `previous\data`, and `defenseclaw rollback` again brings it back). The Updates card's rollback note and the review warning "Settings made since the
-  upgrade" name them: "DefenseClaw X does not accept ..., so those settings are not in the config.yaml it gets back." The names come from a table of 67 keys and key patterns
-  (from 1.0.3 on, with the 1.0.10 additions such as `guardrail.cascade`, `decision_model.protocol`, `routing.*`, `observability.tokenomics` and `observability.pricing`), written with `*`
-  for every value of a map and `[]` for every item of a list, as the 1.0.10 upgrade shim lists them. At most ten keys are named; more are shown as ", and N more".
+  upgrade" name them: "DefenseClaw X does not accept ..., so the config.yaml it gets back leaves them out." The names come from a table of 112 keys and key patterns
+  (from 1.0.3 through 1.0.13, including the 1.0.10 additions such as `guardrail.cascade`, `decision_model.protocol`, `routing.*`, `observability.tokenomics` and `observability.pricing`, 1.0.11's 25 additions plus `routing.admin.budgets[].warn_at_percent` and two refusal keys, 1.0.12's 10 additions, and 1.0.13's 8 additions plus Plane D `d` in `ai_discovery.runtime.planes`), written with `*`
+  for every value of a map and `[]` for every item of a list, as the runtime's upgrade shim lists them. Up to three keys are named; when more apply, the first two are named followed by `, and N more`.
+  Note also that starting in 1.0.13, DefenseClaw's direct upgrade floor is 1.0.0 (`config_version: 8` and later; legacy pre-1.0 migration shims are retired).
 - **Route-only agents.** When config.yaml has `routing.enabled: true` and Claude Code or Codex in `routing.route_only.connectors` (route-only is on only then), and the release you roll back to is older than 1.0.10 (it has no route-only), the review
   warns "Route-only agents": before it swaps the install, the 1.0.10 installer has DefenseClaw put back the model settings route-only changed in those agents' settings, so restart those
   agents after the rollback. If that step fails, the installer prints a warning that a route-only agent gets 401 on its model calls until the DefenseClaw base URL and route header are removed

@@ -333,6 +333,26 @@ public enum RuntimeCapability
     /// (internal/config/configwrite/configwrite.go:658-664 and internal/gateway/config_manager.go:2450-2453@1.0.12). 1.0.11 listed them as hot. Judged from the runtime's version (1.0.12 or later).
     /// </summary>
     FleetRegistrationRestart,
+
+    /// <summary>
+    /// AI Discovery Plane D runtime visibility (1.0.13, Preview): <c>agent discovery runtime enable</c> accepts
+    /// <c>--enable-runtime-visibility</c>/<c>--no-enable-runtime-visibility</c>, <c>ai_discovery.runtime.planes</c> accepts <c>d</c>, and
+    /// <c>GET /api/v1/ai-usage/runtime</c> carries <c>runtime_visibility</c>. Judged from the runtime's version (1.0.13 or later).
+    /// </summary>
+    RuntimeVisibilityPlaneD,
+
+    /// <summary>
+    /// Priority guardrail profile selection (1.0.13, Preview): <c>guardrail.profile_selection: priority</c> picks the matching profile with
+    /// the lowest <c>guardrail.profiles.*.priority</c> (default ranks below all), alongside the default <c>strictest</c>. Judged from the runtime's version (1.0.13 or later).
+    /// </summary>
+    PriorityProfileSelection,
+
+    /// <summary>
+    /// The config keys of 1.0.13: <c>guardrail.profile_selection</c>, <c>guardrail.profiles.*.priority</c>, <c>guardrail.profiles.*.machine_overlay</c>,
+    /// <c>ai_discovery.runtime.enable_file_drop_detection</c>, <c>ai_discovery.runtime.file_drop_roots</c>, <c>guardrail.detection_strategy_tool_result</c>,
+    /// <c>guardrail.semantic_tool_result_threshold</c> and <c>enterprise.owner_selection</c>. Judged from the runtime's version (1.0.13 or later).
+    /// </summary>
+    Config1013Keys,
 }
 
 /// <summary>Names, the verified commit and the one sentence a hidden feature carries.</summary>
@@ -412,6 +432,9 @@ public static class RuntimeCapabilityCatalog
         RuntimeCapability.DiscoveryInventoryRecords => "Inventory records after each AI Discovery scan (1.0.11)",
         RuntimeCapability.Config1011Keys => "Config keys of 1.0.11",
         RuntimeCapability.FleetRegistrationRestart => "Fleet registration and verdict cache settings need a restart (1.0.12)",
+        RuntimeCapability.RuntimeVisibilityPlaneD => "AI Discovery runtime visibility (Plane D, 1.0.13)",
+        RuntimeCapability.PriorityProfileSelection => "Priority guardrail profile selection (1.0.13)",
+        RuntimeCapability.Config1013Keys => "Config keys of 1.0.13",
         _ => capability.ToString(),
     };
 
@@ -484,6 +507,9 @@ public static class RuntimeCapabilityCatalog
         RuntimeCapability.DiscoveryInventoryRecords => "1.0.11 or later: each AI Discovery scan writes inventory records to the audit trail (connector, MCP, skill, plugin and agent inventory)",
         RuntimeCapability.Config1011Keys => "1.0.11 or later: the schema has ai_discovery.include_skill_content_hashes, ai_discovery.include_skill_manifests and guardrail.include_hook_event_content",
         RuntimeCapability.FleetRegistrationRestart => "1.0.12 or later: a change to fleet.auto_register or fleet.verdict_cache_size takes effect after a gateway restart",
+        RuntimeCapability.RuntimeVisibilityPlaneD => "1.0.13 or later: 'agent discovery runtime enable' takes --enable-runtime-visibility/--no-enable-runtime-visibility and ai_discovery.runtime.planes accepts 'd'",
+        RuntimeCapability.PriorityProfileSelection => "1.0.13 or later: guardrail.profile_selection supports 'priority' (lowest guardrail.profiles.*.priority wins) alongside the default 'strictest'",
+        RuntimeCapability.Config1013Keys => "1.0.13 or later: the schema has guardrail.profile_selection, guardrail.profiles.*.priority, guardrail.profiles.*.machine_overlay, ai_discovery.runtime.enable_file_drop_detection, ai_discovery.runtime.file_drop_roots, guardrail.detection_strategy_tool_result, guardrail.semantic_tool_result_threshold and enterprise.owner_selection",
         _ => string.Empty,
     };
 }

@@ -461,6 +461,20 @@
                                     </StackPanel>
                                 </Grid>
 
+                                <StackPanel Style="{StaticResource DcField}"
+                                            Visibility="{Binding ShowRuntimeVisibilityOption, Converter={StaticResource BoolToVisibility}}">
+                                    <TextBlock Style="{StaticResource DcFieldLabel}" Text="Runtime visibility (plane D, preview)" />
+                                    <ComboBox SelectedIndex="{Binding RuntimeVisibilityIndex, Mode=TwoWay}"
+                                              HorizontalAlignment="Left"
+                                              MinWidth="200"
+                                              AutomationProperties.Name="Runtime visibility, plane D"
+                                              AutomationProperties.HelpText="On adds --enable-runtime-visibility, off adds --no-enable-runtime-visibility (DefenseClaw 1.0.13 and later).">
+                                        <ComboBoxItem Content="Keep as it is" />
+                                        <ComboBoxItem Content="On" />
+                                        <ComboBoxItem Content="Off" />
+                                    </ComboBox>
+                                </StackPanel>
+
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />

@@ -4,10 +4,10 @@ This page records what the app was checked against and what changed for it. It w
 `95159fd`; it requires a compatible runtime**. That commit is unreleased source that reports its own version as 1.0.0; nothing here is a
 statement about a release, and the 0.8.10 behaviour is unchanged (the 0.8.10 fixtures and suites are untouched and still pass).
 
-## Releases 1.0.0 to 1.0.12
+## Releases 1.0.0 to 1.0.13
 
-The app also covers the published releases 1.0.0 to 1.0.12. What a release added is gated by a capability judged from the version the runtime reports
-(`DefenseClaw.Core/Runtime/RuntimeCapability.cs`, `RuntimeProbe.cs`): a runtime that reports an older version, or none, gets what it got before. The 1.0.7 to 1.0.12 behaviour was read from the release source at those tags and is tested with synthetic fixtures; no release was run by the tests.
+The app also covers the published releases 1.0.0 to 1.0.13. What a release added is gated by a capability judged from the version the runtime reports
+(`DefenseClaw.Core/Runtime/RuntimeCapability.cs`, `RuntimeProbe.cs`): a runtime that reports an older version, or none, gets what it got before. The 1.0.7 to 1.0.13 behaviour was read from the release source at those tags and is tested with synthetic fixtures; no release was run by the tests.
 
 - 1.0.7: `DecisionModelCascade`, `AuditStoreCapWarning`, `AgentNotInstalledSkip`, `HookFailureBlockRows`, `JudgeEscalation`, `PerUserCliLauncher`,
   `SecretRefGatewayTokenSkipped` (the gateway skips a gateway token that is a secret reference; below 1.0.7 the app uses that text as the token, as the gateway
@@ -88,6 +88,7 @@ The app also covers the published releases 1.0.0 to 1.0.12. What a release added
   the installer's "uv cache folder is N characters long" stop (judged from the target version); and `defenseclaw-pack.json` posture for a rule pack folder.
   The app's rule-pack selection (connector entry before global, `rule_pack` before `rule_pack_dir`) is the runtime's own since 1.0.0 and is not gated.
   `ALIGNMENT-DRIFT` (1.0.10) is not in this list: its label is gated by `GuardrailCascade`, above.
+- 1.0.13 (`RuntimeProbe.Release1013`; three capabilities, judged from the version the runtime reports): `RuntimeVisibilityPlaneD` (Plane D runtime visibility choice on Runtime Sensors and Plane D row in Runtime monitoring when selected or reported), `PriorityProfileSelection` (`guardrail.profile_selection: priority` note in the config editor), and `Config1013Keys` (config editor hints for the 1.0.13 keys). Rollback advice (`ConfigKeyFloors.cs`, `RollbackConfigKeys.cs`) covers the 8 new 1.0.13 keys and Plane D (`ai_discovery.runtime.planes`).
 
 ## What "verified" means
 

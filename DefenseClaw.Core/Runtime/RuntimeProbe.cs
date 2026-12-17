@@ -93,6 +93,9 @@ public static class RuntimeProbe
     /// <summary>The 1.0.12 release: config_version 10 for the sandbox keys, OpenCode install advice pinned to 2.2, and the fleet registration and verdict cache keys made restart-only.</summary>
     public static readonly Version Release1012 = new(1, 0, 12);
 
+    /// <summary>The 1.0.13 release: Plane D runtime visibility, priority guardrail profile selection, and the 1.0.13 config keys.</summary>
+    public static readonly Version Release1013 = new(1, 0, 13);
+
     /// <summary>The version that added <c>guardrail use-pack --repin --yes</c> (cmd_guardrail.py at tag 1.0.4; absent at 1.0.3).</summary>
     internal static readonly Version RepinVersion = new(1, 0, 4);
 
@@ -456,6 +459,14 @@ public static class RuntimeProbe
         if (identity.ParsedVersion is { } release1012 && release1012 >= Release1012 && (root.Count > 0 || setup.Count > 0))
         {
             present.Add(RuntimeCapability.FleetRegistrationRestart);
+        }
+
+        // 1.0.13 adds Plane D runtime visibility, priority profile selection and new config keys: the version decides, on the same terms as above.
+        if (identity.ParsedVersion is { } release1013 && release1013 >= Release1013 && (root.Count > 0 || setup.Count > 0))
+        {
+            present.Add(RuntimeCapability.RuntimeVisibilityPlaneD);
+            present.Add(RuntimeCapability.PriorityProfileSelection);
+            present.Add(RuntimeCapability.Config1013Keys);
         }
 
         if (HasAll(setup, RegistryMarkers))
