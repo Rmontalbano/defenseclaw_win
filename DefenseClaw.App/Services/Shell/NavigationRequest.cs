@@ -69,6 +69,9 @@ public sealed record OverviewFocus(string Section)
 {
     /// <summary>The Doctor card: focus lands on its Run doctor button, which the operator still has to press.</summary>
     public const string DoctorSection = "doctor";
+
+    /// <summary>The Emergency Stop dialog (1.0.14), which shows the state; starting or releasing a stop is still reviewed there.</summary>
+    public const string EmergencyStopSection = "emergency-stop";
 }
 
 /// <summary>

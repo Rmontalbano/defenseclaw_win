@@ -220,6 +220,9 @@ public sealed class AppServices : IDisposable
             excludeDetectionOnly: () => Runtime.Check(RuntimeCapability.RuntimeAlerts).IsAvailable,
             includeProtectedFileChanges: () => Runtime.Check(RuntimeCapability.ProtectedFileWatch).IsAvailable,
             includeEmergencyStops: () => Runtime.Check(RuntimeCapability.EmergencyStop).IsAvailable);
+        EmergencyStops = new EmergencyStopStatusService(
+            () => Runtime.Check(RuntimeCapability.EmergencyStop).IsAvailable,
+            EmergencyStopStatusService.FromCli(Cli));
         RuntimeAlerts = new RuntimeAlertsService(
             () => Runtime.Check(RuntimeCapability.RuntimeAlerts).IsAvailable,
             RuntimeAlertsService.FromCli(Cli),
@@ -394,6 +397,9 @@ public sealed class AppServices : IDisposable
 
     /// <summary>The runtime's own alert list (<c>alerts --json</c>) and the detection-only count, for the Alerts panel to merge into the queue. Idle until the panel asks, and nothing without <see cref="RuntimeCapability.RuntimeAlerts"/>. See <see cref="RuntimeAlertsService"/>.</summary>
     internal RuntimeAlertsService RuntimeAlerts { get; }
+
+    /// <summary>Reads the Emergency Stop state (1.0.14) for its dialog, and for the Overview while the gateway is down. Idle until asked.</summary>
+    internal EmergencyStopStatusService EmergencyStops { get; }
 
     /// <summary>
     /// How many audit rows, Activity entries and AI Discovery components are new since the operator last had each panel on screen (the sidebar's

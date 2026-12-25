@@ -34,10 +34,10 @@ public sealed partial class OverviewPanelViewModel
     }
 
     /// <summary>
-    /// Buttons that only open another page of this app (the config editor on the audit cap, Alerts on protected files) and change nothing, so a read-only
+    /// Buttons that only open another page or dialog of this app (the config editor on the audit cap, Alerts on protected files, Emergency Stop) and change nothing, so a read-only
     /// installation does not switch them off.
     /// </summary>
-    private static bool IsNavigationOnlyAction(string id) => id is OpenAuditCapConfigActionId or OpenProtectedFileAlertsActionId;
+    private static bool IsNavigationOnlyAction(string id) => id is OpenAuditCapConfigActionId or OpenProtectedFileAlertsActionId or OpenEmergencyStopActionId;
 
     /// <summary>A button on an attention row: opens its review. Does nothing for an id it does not know or one that is off now.</summary>
     [RelayCommand]
@@ -70,6 +70,9 @@ public sealed partial class OverviewPanelViewModel
                 break;
             case OpenProtectedFileAlertsActionId:
                 RequestNavigation("alerts", new AlertsFilter(Kind: AlertKinds.ProtectedFiles));
+                break;
+            case OpenEmergencyStopActionId:
+                EmergencyStop.Open();
                 break;
             case OpenCoworkWizardActionId:
                 await OpenCoworkWizardAsync().ConfigureAwait(true);

@@ -6,6 +6,7 @@ using DefenseClaw.App.Services.Wizards;
 using DefenseClaw.App.Views.Shell;
 using DefenseClaw.Core.Cli;
 using DefenseClaw.Core.Install;
+using DefenseClaw.Core.Runtime;
 
 namespace DefenseClaw.App.Services;
 
@@ -284,6 +285,12 @@ internal sealed partial class ShellActions
     /// Nothing runs until the operator presses it, so the run itself is the reviewed one the panel already has.
     /// </summary>
     public void RunHealthCheck() => OpenPanel("overview", new OverviewFocus(OverviewFocus.DoctorSection));
+
+    /// <summary>Emergency Stop: opens the Overview's dialog. Nothing starts or ends until it is chosen and confirmed there.</summary>
+    public void OpenEmergencyStop() => OpenPanel("overview", new OverviewFocus(OverviewFocus.EmergencyStopSection));
+
+    /// <summary>The runtime has the <c>emergency-stop</c> commands (1.0.14).</summary>
+    public bool HasEmergencyStop => _services.Runtime.Capabilities.Has(RuntimeCapability.EmergencyStop);
 
     /// <summary>Scan AI components (Ctrl+Shift+A): opens AI Discovery on its reviewed "Run an AI discovery scan?" dialog.</summary>
     public void ScanAiComponents() => OpenPanel("ai-discovery", new AiDiscoveryScan());

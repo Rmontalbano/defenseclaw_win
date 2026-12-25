@@ -204,6 +204,20 @@ internal static partial class ShellCommandRegistry
             DisabledReason: actions.Installation.BlockedReason,
             Run: actions.ScanAiComponents));
 
+        if (actions.HasEmergencyStop)
+        {
+            commands.Add(new ShellCommand(
+                Id: "app.emergency-stop",
+                Title: "Emergency Stop",
+                Category: MonitorCategory,
+                Description: "See, start or release a stop that blocks agents. Nothing changes until you confirm.",
+                Shortcut: null,
+                Keywords: "emergency stop kill switch block halt freeze terminate agents release resume",
+                IsEnabled: true,
+                DisabledReason: null,
+                Run: actions.OpenEmergencyStop));
+        }
+
         // Diagnose, copy and export say why they cannot act (one diagnosis at a time; nothing in Activity yet), as the menu bar does (CUST-384).
         var (canDiagnose, diagnoseReason) = actions.DiagnoseState;
         var (canCopy, copyReason) = actions.CopyOutputState;

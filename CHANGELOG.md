@@ -92,9 +92,12 @@ workflow uses that section as the release's Highlights and fails when it is empt
   `ai_discovery.runtime.enable_file_drop_detection`, `ai_discovery.runtime.file_drop_roots`, `guardrail.detection_strategy_tool_result`,
   `guardrail.semantic_tool_result_threshold`) and updates its profile-assignments note when `guardrail.profile_selection` is `priority`. Rollback advice
   knows the eight 1.0.13 config keys and Plane D (`ai_discovery.runtime.planes`).
-- DefenseClaw 1.0.14: recognised. While an Emergency Stop (Preview) is active, Overview says so in the first row of "What needs attention", with what
-  its mode does and a command that shows the details. It also says when the stop's saved state is damaged, because the gateway then blocks every
-  agent. The config editor has hints for the `emergency_stop` keys, and rollback advice covers them. The app does not start or release a stop.
+- DefenseClaw 1.0.14: recognised. Emergency Stop (Preview) can be started, watched and released from the app: "Emergency Stop…" in Overview's Quick Actions and
+  in the command palette opens a dialog with the active stops, a Release button for each, and a form for a new one (what it does, every agent or chosen
+  ones, how long, why). Each change shows the exact command and waits for confirmation; freezing or ending agent programs also needs a tick. While a stop
+  is active, or its saved state is damaged, Overview says so in the first row of "What needs attention", also when the gateway is down. Alerts lists
+  each stop that started, ran out, was refused or enforced, and its release, in plain words. The config editor has hints for the `emergency_stop` keys, and
+  rollback advice covers them.
 - Overview and tray, runtimes 1.0.10 and later: Hook Calls counts the allows the runtime keeps only as a `hook_decision` row. Each call counts once and totals on
   older runtimes are unchanged. The number shows "+" while rows are still being counted or the count is not exact.
 - Layout follows the Mac app 1.1.40. The sidebar has Overview above four groups: Monitor (Alerts, Logs, Audit), Protect (Policies, Sandboxes, Skills,

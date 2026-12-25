@@ -1,0 +1,197 @@
+<UserControl x:Class="DefenseClaw.App.Views.Panels.EmergencyStopDialog"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:ctl="clr-namespace:DefenseClaw.App.Views.Controls"
+             xmlns:vm="clr-namespace:DefenseClaw.App.ViewModels"
+             xmlns:panels="clr-namespace:DefenseClaw.App.Views.Panels"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             d:DataContext="{d:DesignInstance Type=vm:EmergencyStopViewModel}"
+             mc:Ignorable="d"
+             IsTabStop="False"
+             Focusable="False">
+    <!--
+        Emergency Stop (runtime 1.0.14, CUST-541): the active stops with a Release button each, then the form that starts one. Every change opens the shared
+        review at the bottom with the exact command. DataContext is an EmergencyStopViewModel. The scrim is collapsed until IsOpen; Tab stays inside.
+    -->
+    <Grid>
+        <Grid x:Name="Scrim"
+              Style="{StaticResource DcScrim}"
+              KeyboardNavigation.TabNavigation="Cycle"
+              KeyboardNavigation.ControlTabNavigation="Cycle"
+              Visibility="{Binding IsOpen, Converter={StaticResource BoolToVisibility}}">
+            <Border Style="{StaticResource DcDialogCard}"
+                    MaxWidth="680"
+                    MaxHeight="800"
+                    Margin="24"
+                    AutomationProperties.Name="Emergency Stop">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Margin="0,0,0,12">
+                        <TextBlock Style="{StaticResource DcSectionHeader}"
+                                   AutomationProperties.HeadingLevel="Level1"
+                                   Text="Emergency Stop" />
+                        <TextBlock Style="{StaticResource DcBody}"
+                                   TextWrapping="Wrap"
+                                   Text="Blocks agents at once, on top of the guardrail rules. A Preview feature of DefenseClaw." />
+                    </StackPanel>
+
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False">
+                        <StackPanel Margin="0,0,8,0">
+                            <ui:InfoBar Margin="0,0,0,10"
+                                        IsClosable="False"
+                                        Severity="Warning"
+                                        Title="Nothing can be changed here"
+                                        IsOpen="{Binding IsBlocked, Mode=OneWay}"
+                                        Message="{Binding BlockedReason, Mode=OneWay}" />
+
+                            <!-- The state now. -->
+                            <Border Style="{StaticResource DcSubtleRow}"
+                                    Margin="0,0,0,12"
+                                    Visibility="{Binding IsSupported, Converter={StaticResource BoolToVisibility}}">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Border Style="{StaticResource DcBadge}" Tag="{Binding StateKey}" HorizontalAlignment="Left">
+                                            <TextBlock Style="{StaticResource DcBadgeText}"
+                                                       AutomationProperties.LiveSetting="Assertive"
+                                                       Text="{Binding StateText}" />
+                                        </Border>
+                                        <ui:ProgressRing Width="16"
+                                                         Height="16"
+                                                         Margin="10,0,0,0"
+                                                         IsIndeterminate="True"
+                                                         AutomationProperties.Name="Reading the state"
+                                                         Visibility="{Binding IsReading, Converter={StaticResource BoolToVisibility}}" />
+                                    </StackPanel>
+                                    <TextBlock Style="{StaticResource DcCaption}" Margin="0,6,0,0" TextWrapping="Wrap" Text="{Binding StateDetail}" />
+
+                                    <ItemsControl ItemsSource="{Binding Stops}" IsTabStop="False" AutomationProperties.Name="Active stops">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate DataType="{x:Type vm:EmergencyStopRowView}">
+                                                <Grid Margin="0,10,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                                        <TextBlock Style="{StaticResource DcBody}" FontWeight="SemiBold" TextWrapping="Wrap" Text="{Binding Title}" />
+                                                        <TextBlock Style="{StaticResource DcCaption}" TextWrapping="Wrap" Text="{Binding Detail}" />
+                                                    </StackPanel>
+                                                    <ui:Button Grid.Column="1"
+                                                               VerticalAlignment="Center"
+                                                               Content="Release…"
+                                                               Command="{Binding DataContext.ReleaseCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                               CommandParameter="{Binding}"
+                                                               AutomationProperties.Name="{Binding ReleaseName}" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <WrapPanel Margin="0,10,0,0">
+                                        <ui:Button Margin="0,0,8,0"
+                                                   Content="Release all…"
+                                                   Command="{Binding ReleaseAllCommand}"
+                                                   ToolTip="Ends every stop, after you confirm." />
+                                        <ui:Button Margin="0,0,8,0"
+                                                   Content="Reset damaged state…"
+                                                   Command="{Binding ResetCommand}"
+                                                   ToolTip="Moves the damaged files aside and ends every stop, after you confirm."
+                                                   Visibility="{Binding IsDamaged, Converter={StaticResource BoolToVisibility}}" />
+                                        <ui:Button Content="Check again"
+                                                   Command="{Binding RefreshCommand}"
+                                                   ToolTip="Reads the state again. Changes nothing." />
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Start one. -->
+                            <StackPanel Visibility="{Binding IsSupported, Converter={StaticResource BoolToVisibility}}">
+                                <ctl:DcCardHeader Margin="0,0,0,8"
+                                                  AutomationProperties.HeadingLevel="Level2"
+                                                  Symbol="Prohibited24"
+                                                  Section="Overview"
+                                                  Content="Start a stop" />
+
+                                <TextBlock Style="{StaticResource DcBody}" FontWeight="SemiBold" Text="What it does" />
+                                <ComboBox Margin="0,4,0,2"
+                                          MinWidth="320"
+                                          HorizontalAlignment="Left"
+                                          ItemsSource="{Binding Modes}"
+                                          SelectedItem="{Binding Mode, Mode=TwoWay}"
+                                          AutomationProperties.Name="What the stop does"
+                                          AutomationProperties.HelpText="{Binding Mode.Note}" />
+                                <TextBlock Style="{StaticResource DcCaption}" Margin="0,0,0,10" TextWrapping="Wrap" Text="{Binding Mode.Note}" />
+
+                                <TextBlock Style="{StaticResource DcBody}" FontWeight="SemiBold" Text="Who it covers" />
+                                <RadioButton Margin="0,4,0,0"
+                                             GroupName="EmergencyStopScope"
+                                             Content="Every agent on this computer"
+                                             IsChecked="{Binding CoversEveryAgent, Mode=TwoWay}" />
+                                <RadioButton GroupName="EmergencyStopScope"
+                                             Content="Only the agents I choose"
+                                             IsEnabled="{Binding HasAgents}"
+                                             IsChecked="{Binding CoversChosenAgents, Mode=TwoWay}" />
+                                <ItemsControl Margin="28,0,0,0"
+                                              ItemsSource="{Binding Agents}"
+                                              IsTabStop="False"
+                                              Visibility="{Binding CoversChosenAgents, Converter={StaticResource BoolToVisibility}}"
+                                              AutomationProperties.Name="Agents to stop">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate DataType="{x:Type vm:EmergencyStopAgent}">
+                                            <CheckBox Content="{Binding Name}" IsChecked="{Binding IsChosen, Mode=TwoWay}" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <TextBlock Style="{StaticResource DcBody}" Margin="0,10,0,0" FontWeight="SemiBold" Text="How long" />
+                                <ComboBox Margin="0,4,0,10"
+                                          MinWidth="200"
+                                          HorizontalAlignment="Left"
+                                          ItemsSource="{Binding Durations}"
+                                          SelectedItem="{Binding Duration, Mode=TwoWay}"
+                                          AutomationProperties.Name="How long the stop lasts" />
+
+                                <TextBlock Style="{StaticResource DcBody}" FontWeight="SemiBold" Text="Reason (optional)" />
+                                <ui:TextBox Margin="0,4,0,2"
+                                            MaxLength="512"
+                                            PlaceholderText="Shown to the agent and kept in the audit trail"
+                                            Text="{Binding Reason, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                            AutomationProperties.Name="Reason, optional" />
+                                <TextBlock Style="{StaticResource DcToneText}"
+                                           Tag="Warn"
+                                           TextWrapping="Wrap"
+                                           AutomationProperties.LiveSetting="Assertive"
+                                           Text="{Binding FormProblem}"
+                                           Visibility="{Binding HasFormProblem, Converter={StaticResource BoolToVisibility}}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <StackPanel Grid.Row="2" Margin="0,12,0,0" Orientation="Horizontal" HorizontalAlignment="Right">
+                        <ui:Button Margin="0,0,8,0"
+                                   Content="Close"
+                                   Command="{Binding CloseCommand}"
+                                   ToolTip="Esc"
+                                   AutomationProperties.Name="Close the Emergency Stop dialog" />
+                        <ui:Button Appearance="Danger"
+                                   Content="Start stop…"
+                                   Icon="{ctl:DcSymbolIcon Prohibited24}"
+                                   Command="{Binding StartCommand}"
+                                   ToolTipService.ShowOnDisabled="True"
+                                   ToolTip="{Binding StartTip}"
+                                   AutomationProperties.HelpText="{Binding StartTip}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <panels:DiscoverReviewOverlay DataContext="{Binding Review}" />
+    </Grid>
+</UserControl>

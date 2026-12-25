@@ -97,6 +97,7 @@ public static class DcSections
             "app.config-editor" => (SymbolRegular.DocumentEdit24, Setup),
             "app.run-doctor" => (SymbolRegular.Stethoscope24, Overview),
             "app.scan-ai" => (SymbolRegular.Search24, Overview),
+            "app.emergency-stop" => (SymbolRegular.Prohibited24, Overview),
             "app.diagnose" => (SymbolRegular.Stethoscope24, Overview),
             "app.copy-last-output" => (SymbolRegular.Copy24, Setup),
             "app.export-last-output" => (SymbolRegular.ArrowDownload24, Setup),

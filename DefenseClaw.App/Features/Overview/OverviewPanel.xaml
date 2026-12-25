@@ -857,6 +857,13 @@
                                        ToolTip="{Binding NotificationsTip}"
                                        ToolTipService.ShowOnDisabled="True"
                                        AutomationProperties.HelpText="Turns gateway desktop notifications on or off with defenseclaw setup notifications, after you confirm. Tray alerts are separate." />
+                            <ui:Button Content="Emergency Stop…"
+                                       Margin="0,0,8,8"
+                                       Icon="{ctl:DcSymbolIcon Prohibited24}"
+                                       Command="{Binding EmergencyStop.OpenCommand}"
+                                       ToolTip="See, start or release a stop that blocks agents. Asks for confirmation first."
+                                       Visibility="{Binding ShowEmergencyStop, Converter={StaticResource BoolToVisibility}}"
+                                       AutomationProperties.HelpText="Opens the Emergency Stop dialog. Nothing changes until you confirm the command there." />
                             <ui:DropDownButton Content="Diagnostics"
                                                Margin="0,0,8,8"
                                                Icon="{ctl:DcSymbolIcon MoreHorizontal24}"
@@ -1790,5 +1797,8 @@
 
         <!-- Review dialog for Scan Skills, AI discovery, notifications and the gateway actions: the exact command, its tier, and a button that must be pressed. -->
         <panels:DiscoverReviewOverlay Grid.Row="0" Grid.RowSpan="2" DataContext="{Binding Review}" />
+
+        <!-- Emergency Stop (1.0.14): the active stops, the form that starts one, and its own review. -->
+        <panels:EmergencyStopDialog Grid.Row="0" Grid.RowSpan="2" DataContext="{Binding EmergencyStop}" />
     </Grid>
 </UserControl>

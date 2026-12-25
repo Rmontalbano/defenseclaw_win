@@ -219,6 +219,7 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
         _metricsReader = Services.HookTotals;
         _hourlyReader = new HourlyActivityReader(Services.Paths.AuditDatabasePath, probe: Services.AuditChanges);
         Review = new DiscoverActionReview(Services);
+        EmergencyStop = new EmergencyStopViewModel(Services);
         BuildEnforcementCards();
         InitSections();
 
@@ -427,6 +428,7 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
         // already does; it is one query of a few milliseconds.
         Services.ConnectorScope.Changed += OnScopeChanged;
         Services.AlertCounts.Changed += OnAlertCountsChanged;
+        Services.EmergencyStops.Changed += OnEmergencyStopChanged;
 
         Apply(Services.Monitor.Current);
         ApplyScope();
@@ -456,6 +458,7 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
         Services.RestartQueue.Changed -= OnRestartQueueChanged;
         Services.ConnectorScope.Changed -= OnScopeChanged;
         Services.AlertCounts.Changed -= OnAlertCountsChanged;
+        Services.EmergencyStops.Changed -= OnEmergencyStopChanged;
 
         // Stop what the panel started for itself: a running audit statement ends at once, and a status run's process tree is killed. A
         // diagnostic the operator asked for is not stopped: they may well have gone to Activity to watch it.
@@ -792,6 +795,7 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
         BuildConnectors(snapshot, health);
         BuildObservability(health);
         ApplyGatewayActions(snapshot);
+        OnPropertyChanged(nameof(ShowEmergencyStop));
 
         // Nothing below does I/O: each re-derives a card from what the panel already holds, so the tiles' ages, the roster-driven rows and
         // the Configuration card follow the poll without a read of their own.

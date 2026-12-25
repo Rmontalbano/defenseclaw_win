@@ -34,6 +34,10 @@ public sealed partial class OverviewPanelViewModel : IAcceptsNavigation
             OpenHealthSectionForFocus();
             DoctorFocusRequested?.Invoke(this, EventArgs.Empty);
         }
+        else if (payload is OverviewFocus { Section: OverviewFocus.EmergencyStopSection })
+        {
+            EmergencyStop.Open();
+        }
     }
 
     // ---- Silent bypass (CUST-218) ----
