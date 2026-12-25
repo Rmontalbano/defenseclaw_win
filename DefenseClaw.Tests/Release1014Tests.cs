@@ -23,28 +23,32 @@ public sealed class Release1014Tests
     [InlineData("1.0.14", true)]
     [InlineData("1.0.15", true)]
     [InlineData("1.1.0", true)]
-    public void The_config_keys_are_there_from_1_0_14_on(string version, bool expected)
+    public void Its_capabilities_are_there_from_1_0_14_on(string version, bool expected)
     {
+        Assert.Equal(expected, Probe(version).Capabilities.Has(RuntimeCapability.EmergencyStop));
         Assert.Equal(expected, Probe(version).Capabilities.Has(RuntimeCapability.Config1014Keys));
     }
 
     [Fact]
-    public void The_capability_needs_evidence_and_names_its_release()
+    public void Each_capability_needs_evidence_and_names_its_release()
     {
-        Assert.False(RuntimeCapabilities.Unknown.Has(RuntimeCapability.Config1014Keys));
-        Assert.False(Probe("1.0.14", help: null).Capabilities.Has(RuntimeCapability.Config1014Keys));
-        Assert.Contains("1.0.14", RuntimeCapabilityCatalog.DisplayName(RuntimeCapability.Config1014Keys), StringComparison.Ordinal);
-        Assert.Contains("1.0.14", RuntimeCapabilityCatalog.Marker(RuntimeCapability.Config1014Keys), StringComparison.Ordinal);
+        foreach (var capability in new[] { RuntimeCapability.Config1014Keys, RuntimeCapability.EmergencyStop })
+        {
+            Assert.False(RuntimeCapabilities.Unknown.Has(capability));
+            Assert.False(Probe("1.0.14", help: null).Capabilities.Has(capability));
+            Assert.Contains("1.0.14", RuntimeCapabilityCatalog.DisplayName(capability), StringComparison.Ordinal);
+            Assert.Contains("1.0.14", RuntimeCapabilityCatalog.Marker(capability), StringComparison.Ordinal);
+        }
     }
 
     [Fact]
-    public void It_is_all_1_0_14_adds_to_what_1_0_13_has()
+    public void They_are_all_1_0_14_adds_to_what_1_0_13_has()
     {
         var at1013 = RuntimeCapabilityCatalog.All.Where(c => Probe("1.0.13").Capabilities.Has(c)).ToHashSet();
         var at1014 = RuntimeCapabilityCatalog.All.Where(c => Probe("1.0.14").Capabilities.Has(c)).ToHashSet();
 
         Assert.Subset(at1014, at1013);
-        Assert.Equal([RuntimeCapability.Config1014Keys], at1014.Except(at1013));
+        Assert.Equal([RuntimeCapability.Config1014Keys, RuntimeCapability.EmergencyStop], at1014.Except(at1013).Order());
     }
 
     [Fact]

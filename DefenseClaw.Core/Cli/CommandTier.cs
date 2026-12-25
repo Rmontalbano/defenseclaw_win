@@ -105,6 +105,13 @@ public static class CommandTiers
     };
 
     /// <summary>
+    /// 1.0.14: <c>emergency-stop engage</c> blocks agents and, in its stronger modes, freezes or ends their processes, so it gets the strongest review.
+    /// <c>emergency-stop events</c> lists audit rows (<c>newEmergencyStopEventsCommand</c>, internal/cli/emergency_stop_status.go@1.0.14); its
+    /// <c>status</c> and <c>list</c> are reads by their verbs, and <c>release</c> and <c>resync</c> are changes like any verb not known here.
+    /// </summary>
+    private const string EmergencyStopGroup = "emergency-stop";
+
+    /// <summary>
     /// Leaves of <c>defenseclaw-gateway</c> that only read, named in full by their two-word path. No read verb in the shared vocabulary says so
     /// (<c>verify</c>, <c>list-backups</c> and <c>domains</c> are not on it, and adding them there would also move any <c>defenseclaw</c> command
     /// that ever had one of those words in its path), so the rule that an unrecognised verb is a change would make each of them one. Each is read
@@ -243,9 +250,14 @@ public static class CommandTiers
 
         var path = argv.TakeWhile(a => !a.StartsWith('-')).Take(MaxPathTokens).ToArray();
 
-        if (path.Any(DestructiveVerbs.Contains))
+        if (path.Any(DestructiveVerbs.Contains) || IsEmergencyStop(path, "engage"))
         {
             return CommandTier.Destructive;
+        }
+
+        if (IsEmergencyStop(path, "events"))
+        {
+            return CommandTier.ReadOnly;
         }
 
         // A read under "setup", named in full (the local stack's status, logs, url, env; the list editors' lists and webhook show): "setup" would
@@ -285,6 +297,9 @@ public static class CommandTiers
         // Options end at "--", like the classifier's: a positional after it is a target, never part of the path.
         return IsReadOnlyLeafPath(OptionsOf(argv).TakeWhile(a => !a.StartsWith('-')).Take(MaxPathTokens).ToArray());
     }
+
+    private static bool IsEmergencyStop(string[] path, string verb) =>
+        path.Length == 2 && string.Equals(path[0], EmergencyStopGroup, StringComparison.OrdinalIgnoreCase) && string.Equals(path[1], verb, StringComparison.OrdinalIgnoreCase);
 
     private static bool IsReadOnlyLeafPath(string[] path) =>
         path.Length == 3 && ReadOnlySetupLeaves.Contains(string.Join(' ', path));

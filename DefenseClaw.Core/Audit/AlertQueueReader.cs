@@ -95,6 +95,7 @@ public sealed class AlertQueueReader
     private readonly TimeSpan _readTimeout;
     private readonly Func<bool>? _excludeDetectionOnly;
     private readonly Func<bool>? _includeProtectedFileChanges;
+    private readonly Func<bool>? _includeEmergencyStops;
 
     /// <summary>The finished answers, by <c>newestLimit</c>: the object a repeat read of an unchanged database gets back.</summary>
     private readonly SnapshotMemo<(int Limit, Filters Filters), AlertQueueResult> _results;
@@ -125,6 +126,9 @@ public sealed class AlertQueueReader
     /// <c>legacy.audit.*</c> event name, so neither ordinary arm holds them (see <see cref="ProtectedFileAlert.QueueArm"/>). The app answers with the runtime's
     /// capability; null (and every runtime before 1.0.6) runs the two arms it always did.
     /// </param>
+    /// <param name="includeEmergencyStops">
+    /// The same for the lifecycle rows of an Emergency Stop (1.0.14, <see cref="EmergencyStopAlert.QueueArm"/>).
+    /// </param>
     public AlertQueueReader(
         string databasePath,
         int windowLimit = DefaultWindowLimit,
@@ -132,7 +136,8 @@ public sealed class AlertQueueReader
         TimeProvider? timeProvider = null,
         TimeSpan? readTimeout = null,
         Func<bool>? excludeDetectionOnly = null,
-        Func<bool>? includeProtectedFileChanges = null)
+        Func<bool>? includeProtectedFileChanges = null,
+        Func<bool>? includeEmergencyStops = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(databasePath);
         ArgumentOutOfRangeException.ThrowIfLessThan(windowLimit, 1);
@@ -148,6 +153,7 @@ public sealed class AlertQueueReader
         _probe = probe;
         _excludeDetectionOnly = excludeDetectionOnly;
         _includeProtectedFileChanges = includeProtectedFileChanges;
+        _includeEmergencyStops = includeEmergencyStops;
         _results = new SnapshotMemo<(int Limit, Filters Filters), AlertQueueResult>(capacity: 4, time: timeProvider);
         _windows = new SnapshotMemo<Filters, QueueWindow>(capacity: 1, time: timeProvider);
     }
@@ -251,7 +257,7 @@ public sealed class AlertQueueReader
 
         await using var command = connection.CreateCommand();
         // nosemgrep: csharp-sqli -- allow-list: BuildSql picks fixed fragments by whether the database has a column or table (a boolean, never the name itself); $limit is bound
-        command.CommandText = BuildSql(schema, schema.Has("payload_json") && filters.ExcludeDetectionOnly, filters.IncludeProtectedFileChanges);
+        command.CommandText = BuildSql(schema, schema.Has("payload_json") && filters.ExcludeDetectionOnly, filters.IncludeProtectedFileChanges, filters.IncludeEmergencyStops);
 
         // One past the window, so "there are more" needs no second query.
         command.Parameters.AddWithValue("$limit", _windowLimit + 1);
@@ -279,10 +285,10 @@ public sealed class AlertQueueReader
 
     private bool ExcludesDetectionOnly(Schema schema) => schema.Has("payload_json") && _excludeDetectionOnly?.Invoke() == true;
 
-    private Filters CurrentFilters() => new(_excludeDetectionOnly?.Invoke() == true, _includeProtectedFileChanges?.Invoke() == true);
+    private Filters CurrentFilters() => new(_excludeDetectionOnly?.Invoke() == true, _includeProtectedFileChanges?.Invoke() == true, _includeEmergencyStops?.Invoke() == true);
 
-    /// <summary>The two runtime- and settings-driven inputs of the statement besides the database itself.</summary>
-    private readonly record struct Filters(bool ExcludeDetectionOnly, bool IncludeProtectedFileChanges);
+    /// <summary>The runtime- and settings-driven inputs of the statement besides the database itself.</summary>
+    private readonly record struct Filters(bool ExcludeDetectionOnly, bool IncludeProtectedFileChanges, bool IncludeEmergencyStops);
 
     private AlertQueueResult Remember((int Limit, Filters Filters) key, AuditStamp stamp, AlertQueueResult result)
     {
@@ -318,7 +324,7 @@ public sealed class AlertQueueReader
 
         await using var command = connection.CreateCommand();
         // nosemgrep: csharp-sqli -- allow-list: the EXPLAIN prefix and BuildSql, as annotated above; $limit is bound
-        command.CommandText = "EXPLAIN QUERY PLAN " + BuildSql(schema, ExcludesDetectionOnly(schema), _includeProtectedFileChanges?.Invoke() == true);
+        command.CommandText = "EXPLAIN QUERY PLAN " + BuildSql(schema, ExcludesDetectionOnly(schema), _includeProtectedFileChanges?.Invoke() == true, _includeEmergencyStops?.Invoke() == true);
         command.Parameters.AddWithValue("$limit", _windowLimit + 1);
 
         // Columns: id, parent, notused, detail.
@@ -375,7 +381,7 @@ public sealed class AlertQueueReader
     /// The statement: two newest-first arms merged (see the type documentation). Optional parts follow the database: no
     /// acknowledgement table, no acknowledgement condition; no <c>connector</c> or <c>target</c> column, a NULL in their place.
     /// </summary>
-    private static string BuildSql(Schema schema, bool excludeDetectionOnly, bool includeProtectedFileChanges)
+    private static string BuildSql(Schema schema, bool excludeDetectionOnly, bool includeProtectedFileChanges, bool includeEmergencyStops)
     {
         var connector = schema.Has("connector") ? "e.connector" : "NULL";
         var target = schema.Has("target") ? $"substr(e.target, 1, {TargetLimit.ToString(CultureInfo.InvariantCulture)})" : "NULL";
@@ -393,13 +399,16 @@ public sealed class AlertQueueReader
         var protectedFiles = includeProtectedFileChanges
             ? $" UNION ALL SELECT * FROM ({Arm(ProtectedFileAlert.QueueArm)})"
             : string.Empty;
+        var emergencyStops = includeEmergencyStops
+            ? $" UNION ALL SELECT * FROM ({Arm(EmergencyStopAlert.QueueArm)})"
+            : string.Empty;
 
         return
             $"""
             SELECT rid, id, ts, action, target, severity, connector FROM (
                 SELECT * FROM ({findings})
                 UNION ALL
-                SELECT * FROM ({legacy}){protectedFiles}
+                SELECT * FROM ({legacy}){protectedFiles}{emergencyStops}
             ) ORDER BY ts DESC, rid DESC LIMIT $limit
             """;
 

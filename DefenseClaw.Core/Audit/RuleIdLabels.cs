@@ -51,6 +51,9 @@ public static class RuleIdLabels
         ["tamper.windows_event_log_clear"] = "Command that clears a Windows event log",
         ["credential.windows_credential_store_copy"] = "Command that copies a Windows credential store",
         ["credential.windows_attack_tool_run"] = "Command that runs a known Windows credential-theft or elevation-bypass tool",
+
+        // DefenseClaw 1.0.14 id. No gate: an older runtime never writes it.
+        [EmergencyStopAlert.RuleId] = "Blocked by an active Emergency Stop",
     };
 
     /// <summary>The finding id of the alignment check (1.0.10): a tool call that does not serve the task the user gave.</summary>

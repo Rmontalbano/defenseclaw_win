@@ -2375,7 +2375,7 @@ public sealed partial class AlertItem : ObservableObject
             StructuredText = Pretty(structured),
             Fields = ToFields(structured),
             HookStructured = structured,
-        }.WithProtectedFile();
+        }.WithProtectedFile().WithEmergencyStop();
     }
 
     public static AlertItem FromAudit(AuditEvent row)
@@ -2421,7 +2421,7 @@ public sealed partial class AlertItem : ObservableObject
             Fields = WithNotice(ToFields(structured).Select(static f => f with { Value = Masked(f.Value) }).ToList(), notice),
             HookStructured = structured,
             OversizedNotice = notice,
-        }.WithProtectedFile();
+        }.WithProtectedFile().WithEmergencyStop();
     }
 
     /// <summary>"Too large to display: ..." for the values of an audit row the reader left in the database; empty when it left none.</summary>
@@ -2452,7 +2452,7 @@ public sealed partial class AlertItem : ObservableObject
             Source = item.Connector ?? string.Empty,
             Connector = item.Connector,
             StructuredText = "{}",
-        }.WithProtectedFile();
+        }.WithProtectedFile().WithEmergencyStop();
     }
 
     /// <summary>Copy used as a collapsed group's representative row.</summary>

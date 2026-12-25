@@ -472,10 +472,11 @@ public static class RuntimeProbe
             present.Add(RuntimeCapability.Config1013Keys);
         }
 
-        // 1.0.14 adds the emergency_stop config keys: the version decides, on the same terms as above.
+        // 1.0.14 adds Emergency Stop and its config keys: the version decides, on the same terms as above.
         if (identity.ParsedVersion is { } release1014 && release1014 >= Release1014 && (root.Count > 0 || setup.Count > 0))
         {
             present.Add(RuntimeCapability.Config1014Keys);
+            present.Add(RuntimeCapability.EmergencyStop);
         }
 
         if (HasAll(setup, RegistryMarkers))

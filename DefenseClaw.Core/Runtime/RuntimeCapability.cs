@@ -359,6 +359,12 @@ public enum RuntimeCapability
     /// Judged from the runtime's version (1.0.14 or later).
     /// </summary>
     Config1014Keys,
+
+    /// <summary>
+    /// The <c>emergency-stop</c> commands of 1.0.14 (Preview): <c>engage</c>, <c>release</c>, <c>status</c>, <c>list</c> and <c>events</c>, and the
+    /// <c>emergency-stop-*</c> audit rows they leave. Judged from the runtime's version (1.0.14 or later).
+    /// </summary>
+    EmergencyStop,
 }
 
 /// <summary>Names, the verified commit and the one sentence a hidden feature carries.</summary>
@@ -442,6 +448,7 @@ public static class RuntimeCapabilityCatalog
         RuntimeCapability.PriorityProfileSelection => "Priority guardrail profile selection (1.0.13)",
         RuntimeCapability.Config1013Keys => "Config keys of 1.0.13",
         RuntimeCapability.Config1014Keys => "Config keys of 1.0.14",
+        RuntimeCapability.EmergencyStop => "Emergency Stop (1.0.14, Preview)",
         _ => capability.ToString(),
     };
 
@@ -518,6 +525,7 @@ public static class RuntimeCapabilityCatalog
         RuntimeCapability.PriorityProfileSelection => "1.0.13 or later: guardrail.profile_selection supports 'priority' (lowest guardrail.profiles.*.priority wins) alongside the default 'strictest'",
         RuntimeCapability.Config1013Keys => "1.0.13 or later: the schema has guardrail.profile_selection, guardrail.profiles.*.priority, guardrail.profiles.*.machine_overlay, ai_discovery.runtime.enable_file_drop_detection, ai_discovery.runtime.file_drop_roots, guardrail.detection_strategy_tool_result, guardrail.semantic_tool_result_threshold and enterprise.owner_selection",
         RuntimeCapability.Config1014Keys => "1.0.14 or later: the schema has emergency_stop.enabled, emergency_stop.signed_inbox and emergency_stop.layers (sandbox, process, kernel, egress)",
+        RuntimeCapability.EmergencyStop => "1.0.14 or later: 'emergency-stop' has engage, release, status, list and events",
         _ => string.Empty,
     };
 }

@@ -218,7 +218,8 @@ public sealed class AppServices : IDisposable
             probe: AuditChanges,
             readTimeout: ReaderTimeouts.AlertQueue,
             excludeDetectionOnly: () => Runtime.Check(RuntimeCapability.RuntimeAlerts).IsAvailable,
-            includeProtectedFileChanges: () => Runtime.Check(RuntimeCapability.ProtectedFileWatch).IsAvailable);
+            includeProtectedFileChanges: () => Runtime.Check(RuntimeCapability.ProtectedFileWatch).IsAvailable,
+            includeEmergencyStops: () => Runtime.Check(RuntimeCapability.EmergencyStop).IsAvailable);
         RuntimeAlerts = new RuntimeAlertsService(
             () => Runtime.Check(RuntimeCapability.RuntimeAlerts).IsAvailable,
             RuntimeAlertsService.FromCli(Cli),
