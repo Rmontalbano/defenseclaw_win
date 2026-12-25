@@ -154,7 +154,10 @@ public sealed class ConnectorHookTotalsReader
     private long _scanned;
     private DateTime _lastRebuild = DateTime.MinValue;
     private long _reads;
+    private long _unchangedReads;
     private readonly HookTotalsCacheStore? _cache;
+    private readonly AuditChangeProbe? _probe;
+    private readonly SnapshotMemo<int, ConnectorHookTotals> _results;
     private HookTotalsFingerprint? _fingerprint;
     private bool _cacheLoaded;
 
@@ -180,13 +183,22 @@ public sealed class ConnectorHookTotalsReader
     /// Where the block tally is kept between launches (CUST-279); null keeps it in memory only. Consulted on the first read, not at construction,
     /// so a reader nobody reads from (a tray-only launch) touches neither the database nor the cache.
     /// </param>
-    public ConnectorHookTotalsReader(string databasePath, int chunk = 2_000, HookTotalsCacheStore? cache = null)
+    /// <param name="probe">The change probe of this database, shared with the other readers of it; null reads every time.</param>
+    /// <param name="timeProvider">The clock the remembered answers' age is measured on; the system's when null.</param>
+    public ConnectorHookTotalsReader(
+        string databasePath,
+        int chunk = 2_000,
+        HookTotalsCacheStore? cache = null,
+        AuditChangeProbe? probe = null,
+        TimeProvider? timeProvider = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(databasePath);
         ArgumentOutOfRangeException.ThrowIfLessThan(chunk, 1);
         DatabasePath = databasePath;
         _chunk = chunk;
         _cache = cache;
+        _probe = probe;
+        _results = new SnapshotMemo<int, ConnectorHookTotals>(capacity: 1, time: timeProvider);
         _connectionString = AuditReader.BuildReadOnlyConnectionString(databasePath);
     }
 
@@ -194,6 +206,9 @@ public sealed class ConnectorHookTotalsReader
 
     /// <summary>How many times <see cref="ReadAsync"/> has been called, counted when the call is made; the idle-cost tests hold it still.</summary>
     public long ReadCount => Interlocked.Read(ref _reads);
+
+    /// <summary>How many reads returned a completed result without running statements because the probe said the database had not changed.</summary>
+    public long UnchangedReads => Interlocked.Read(ref _unchangedReads);
 
     /// <summary>
     /// The most full chunks one read scans before it returns what it has, on top of <see cref="ScanBudget"/>. Unbounded by default, so in
@@ -228,35 +243,48 @@ public sealed class ConnectorHookTotalsReader
             }
         }
 
-        return action is "block" or "deny" && explicitEnforced != false && mode != "observe";
+        return IsEnforcedBlock(action, mode, explicitEnforced);
     }
+
+    private static bool IsEnforcedBlock(string action, string mode, bool? explicitEnforced) =>
+        action is "block" or "deny" && explicitEnforced != false && mode != "observe";
 
     /// <summary>The TUI's three-way decision for a recent hook row: <c>allow</c>, <c>alert</c> or <c>block</c>.</summary>
     internal static string Decision(string? details, long? enforced)
     {
-        if (IsEnforcedBlock(details, enforced))
+        var explicitEnforced = enforced is { } flag ? flag != 0 : (bool?)null;
+        if (explicitEnforced == true)
         {
             return "block";
         }
 
         string action = string.Empty;
         string rawAction = string.Empty;
+        string mode = string.Empty;
         bool? wouldBlock = null;
         foreach (var (key, value) in Tokens(details))
         {
-            var normalized = value.Trim().ToLowerInvariant();
             switch (key)
             {
                 case "action":
-                    action = normalized;
+                    action = value.Trim().ToLowerInvariant();
                     break;
                 case "raw_action":
-                    rawAction = normalized;
+                    rawAction = value.Trim().ToLowerInvariant();
+                    break;
+                case "mode":
+                    mode = value.Trim().ToLowerInvariant();
                     break;
                 case "would_block":
+                    var normalized = value.Trim().ToLowerInvariant();
                     wouldBlock = normalized switch { "true" or "1" or "yes" => true, "false" or "0" or "no" or "" => false, _ => null };
                     break;
             }
+        }
+
+        if (IsEnforcedBlock(action, mode, explicitEnforced))
+        {
+            return "block";
         }
 
         if (action is "alert" or "warn" or "block" or "deny")
@@ -464,6 +492,13 @@ public sealed class ConnectorHookTotalsReader
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            var stamp = _probe?.Sample() ?? AuditStamp.Unknown;
+            if (_results.TryGet(0, stamp, out var remembered))
+            {
+                _ = Interlocked.Increment(ref _unchangedReads);
+                return remembered;
+            }
+
             await using var connection = new SqliteConnection(_connectionString);
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
             using var interrupt = ReaderOffload.InterruptOnCancel(connection, cancellationToken);
@@ -547,7 +582,7 @@ public sealed class ConnectorHookTotalsReader
                 byConnector[connector] = new HookCounts(allCalls, Math.Min(hookBlocks + loneBlocks, allCalls));
             }
 
-            return new ConnectorHookTotals(ConnectorHookTotalsStatus.Ok, clock.Elapsed)
+            var result = new ConnectorHookTotals(ConnectorHookTotalsStatus.Ok, clock.Elapsed)
             {
                 ByConnector = byConnector,
                 BlocksComplete = !_scanIncomplete && !_scanStale && !_loneIncomplete,
@@ -557,6 +592,13 @@ public sealed class ConnectorHookTotalsReader
                 Recent = recent.Fleet,
                 RecentByConnector = recent.ByConnector,
             };
+
+            if (result.BlocksComplete && result.CallsComplete)
+            {
+                _results.Store(0, stamp, result);
+            }
+
+            return result;
         }
         finally
         {

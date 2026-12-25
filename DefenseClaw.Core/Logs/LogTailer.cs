@@ -106,6 +106,9 @@ public sealed class LogTailer : IDisposable
     private byte[] _head = Array.Empty<byte>();
     private byte[] _tail = Array.Empty<byte>();
     private DateTime _createdUtc;
+    private bool _pendingTailSeed;
+    private int _pendingSeedBytes = DefaultSeedBytes;
+    private int _pendingSeedLines = DefaultSeedLines;
 
     public LogTailer(string path, LogTailerOptions? options = null)
     {
@@ -152,6 +155,7 @@ public sealed class LogTailer : IDisposable
         lock (_gate)
         {
             Offset = 0;
+            _pendingTailSeed = false;
             ForgetIdentity();
         }
     }
@@ -174,6 +178,7 @@ public sealed class LogTailer : IDisposable
             var info = new FileInfo(Path);
             if (!info.Exists)
             {
+                _pendingTailSeed = false;
                 ForgetIdentity();
                 Offset = 0;
                 return Array.Empty<LogLine>();
@@ -182,21 +187,29 @@ public sealed class LogTailer : IDisposable
             try
             {
                 using var stream = SharedFile.Open(Path, FileOptions.None);
+                _pendingTailSeed = false;
                 _createdUtc = info.CreationTimeUtc;
                 return SeedCore(stream, maxBytes, maxLines);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                if (Offset == 0)
+                {
+                    _pendingTailSeed = true;
+                    _pendingSeedBytes = maxBytes;
+                    _pendingSeedLines = maxLines;
+                }
+
                 return Array.Empty<LogLine>();
             }
         }
     }
 
-    /// <summary>The seed with the default window, for a caller that already holds the gate.</summary>
-    private IReadOnlyList<LogLine> SeedFromTailLocked()
+    /// <summary>The seed with the given window, for a caller that already holds the gate.</summary>
+    private IReadOnlyList<LogLine> SeedFromTailLocked(int maxBytes = DefaultSeedBytes, int maxLines = DefaultSeedLines)
     {
         using var stream = SharedFile.Open(Path, FileOptions.None);
-        return SeedCore(stream, DefaultSeedBytes, DefaultSeedLines);
+        return SeedCore(stream, maxBytes, maxLines);
     }
 
     private List<LogLine> SeedCore(FileStream stream, int maxBytes, int maxLines)
@@ -305,10 +318,18 @@ public sealed class LogTailer : IDisposable
             IReadOnlyList<LogLine> lines;
             try
             {
-                // A rotation to a file that is already large is replayed from its tail, like the first seed, not from byte 0.
-                lines = truncated && info.Length > DefaultSeedBytes
-                    ? SeedFromTailLocked()
-                    : ReadFrom(info, ref truncated);
+                // A deferred seed (file was unreadable during SeedFromTail) or a rotation to a large file reads from the tail, not byte 0.
+                if (_pendingTailSeed && Offset == 0)
+                {
+                    lines = SeedFromTailLocked(_pendingSeedBytes, _pendingSeedLines);
+                    _pendingTailSeed = false;
+                }
+                else
+                {
+                    lines = truncated && info.Length > DefaultSeedBytes
+                        ? SeedFromTailLocked()
+                        : ReadFrom(info, ref truncated);
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

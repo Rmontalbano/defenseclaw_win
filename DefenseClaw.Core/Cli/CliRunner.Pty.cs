@@ -93,7 +93,11 @@ public sealed partial class CliRunner
         };
         invocation.Append(new CliOutputLine(invocation.StartedAt, CliStream.Notice, PtyNotice));
 
-        Record(invocation);
+        if (options?.RecordInActivity ?? true)
+        {
+            Record(invocation);
+        }
+
         // Admitted again here, under the lock an upgrade enters under: the lookup above can take a while, and an upgrade that began meanwhile refuses it.
         var run = TryRegister(survivesShutdown: false, ChangesState(executable, args), invocation, out var refusal);
 

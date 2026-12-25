@@ -230,9 +230,47 @@ public sealed class InstallStateDetector
             return (only, _peer.Judge(only));
         }
 
-        var trust = _peer.ClassifyAll(owners);
-        var deciding = owners.FirstOrDefault(o => _peer.Judge(o).Trust == trust) ?? owners[0];
-        return (deciding, new PeerVerdict(trust, trust == PortOwnerTrust.Gateway ? _peer.Judge(deciding).Route : GatewayPeerRoute.None));
+        PortOwner? firstOther = null;
+        PortOwner? firstWsl = null;
+        PeerVerdict? firstGatewayVerdict = null;
+        var hasUnknown = false;
+
+        foreach (var owner in owners)
+        {
+            var verdict = _peer.Judge(owner);
+            switch (verdict.Trust)
+            {
+                case PortOwnerTrust.Other:
+                    firstOther ??= owner;
+                    break;
+                case PortOwnerTrust.Unknown:
+                    hasUnknown = true;
+                    break;
+                case PortOwnerTrust.WslRelay:
+                    firstWsl ??= owner;
+                    break;
+                case PortOwnerTrust.Gateway:
+                    firstGatewayVerdict ??= verdict;
+                    break;
+            }
+        }
+
+        if (firstOther is not null)
+        {
+            return (firstOther, new PeerVerdict(PortOwnerTrust.Other, GatewayPeerRoute.None));
+        }
+
+        if (hasUnknown)
+        {
+            return (owners[0], new PeerVerdict(PortOwnerTrust.Other, GatewayPeerRoute.None));
+        }
+
+        if (firstWsl is not null)
+        {
+            return (firstWsl, new PeerVerdict(PortOwnerTrust.WslRelay, GatewayPeerRoute.None));
+        }
+
+        return (owners[0], firstGatewayVerdict ?? new PeerVerdict(PortOwnerTrust.Gateway, GatewayPeerRoute.None));
     }
 
     private string BuildDetail(

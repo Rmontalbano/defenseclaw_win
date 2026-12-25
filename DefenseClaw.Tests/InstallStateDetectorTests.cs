@@ -51,7 +51,25 @@ public class InstallStateDetectorTests
     {
         public PortOwner? Owner { get; set; }
 
+        public IReadOnlyList<PortOwner>? Owners { get; set; }
+
         public PortOwner? FindListener(int port) => Owner;
+
+        public IReadOnlyList<PortOwner> FindListeners(int port) =>
+            Owners ?? (Owner is null ? Array.Empty<PortOwner>() : new[] { Owner });
+    }
+
+    private sealed class CountingAdminCopyTrust : IAdminCopyTrust
+    {
+        public int Calls { get; private set; }
+
+        public Func<string, bool> Answer { get; set; } = _ => true;
+
+        public bool IsTrustedImage(string imagePath)
+        {
+            Calls++;
+            return Answer(imagePath);
+        }
     }
 
     private static DefenseClawPaths PathsFor(string dataDirectory, bool installed) =>
@@ -237,5 +255,35 @@ public class InstallStateDetectorTests
     public void PortOwner_recognises_the_wsl_relay(string? processName, bool expected)
     {
         Assert.Equal(expected, new PortOwner(1, processName, "127.0.0.1").IsWslRelay);
+    }
+
+    [Fact]
+    public async Task Multiple_port_owners_are_each_judged_at_most_once()
+    {
+        using var temp = new TempDirectory();
+        temp.Write("config.yaml", "config_version: 8\n");
+
+        const string copyImage = @"C:\fake\pf\DefenseClaw Companion\AdminGateway\S-1-5-21-1-2-3-1001\defenseclaw-gateway.exe";
+        var started = new DateTime(2026, 10, 29, 8, 0, 0, DateTimeKind.Utc);
+        var owners = new[]
+        {
+            new PortOwner(4242, "defenseclaw-gateway", "127.0.0.1", 18970, copyImage, 3, SocketCreatedUtc: started.AddSeconds(1), ProcessCreatedUtc: started),
+            new PortOwner(4243, "defenseclaw-gateway", "::1", 18970, copyImage, 3, SocketCreatedUtc: started.AddSeconds(2), ProcessCreatedUtc: started),
+        };
+        var inspector = new StubPortInspector { Owners = owners };
+        var trust = new CountingAdminCopyTrust();
+        var paths = PathsFor(temp.Path, installed: true);
+        var peer = new GatewayPeerVerifier(paths, inspector, adminCopy: trust, currentSessionId: 3, userProfile: PeerFixtures.FakeProfile);
+        var detector = new InstallStateDetector(
+            paths,
+            new StubGatewayClient { Health = GatewayResult<GatewayHealth>.Ok(new GatewayHealth()) },
+            inspector,
+            peer);
+
+        var status = await detector.DetectAsync(18970);
+
+        Assert.Equal(PortOwnerTrust.Gateway, status.OwnerTrust);
+        Assert.Equal(GatewayPeerRoute.AdministratorCopy, status.OwnerRoute);
+        Assert.Equal(owners.Length, trust.Calls);
     }
 }

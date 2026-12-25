@@ -245,8 +245,23 @@ public sealed class InventoryReader
     private async Task<IReadOnlyList<InventoryColumn>> ListColumnsCoreAsync(string table, CancellationToken cancellationToken)
     {
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-        var resolved = await ResolveTableNameAsync(connection, table, cancellationToken).ConfigureAwait(false);
+        return await ListColumnsCoreAsync(connection, table, cancellationToken).ConfigureAwait(false);
+    }
 
+    internal static async Task<IReadOnlyList<InventoryColumn>> ListColumnsCoreAsync(
+        SqliteConnection connection,
+        string table,
+        CancellationToken cancellationToken)
+    {
+        var resolved = await ResolveTableNameAsync(connection, table, cancellationToken).ConfigureAwait(false);
+        return await ListColumnsResolvedAsync(connection, resolved, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<IReadOnlyList<InventoryColumn>> ListColumnsResolvedAsync(
+        SqliteConnection connection,
+        string resolved,
+        CancellationToken cancellationToken)
+    {
         await using var command = connection.CreateCommand();
         // nosemgrep: csharp-sqli -- quoted identifier: resolved is a name read back from sqlite_master (ResolveTableNameAsync throws for anything else), then Quote()d
         command.CommandText = $"PRAGMA table_info({Quote(resolved)})";
@@ -536,8 +551,8 @@ public sealed class InventoryReader
         var orderBy = string.Empty;
         if (!string.IsNullOrWhiteSpace(orderByColumn))
         {
-            // The Core variant: already on the pool thread, no second hop.
-            var columns = await ListColumnsCoreAsync(resolved, cancellationToken).ConfigureAwait(false);
+            // Reuse the already-open connection on the pool thread.
+            var columns = await ListColumnsResolvedAsync(connection, resolved, cancellationToken).ConfigureAwait(false);
             var match = columns.FirstOrDefault(c => string.Equals(c.Name, orderByColumn, StringComparison.OrdinalIgnoreCase))
                 ?? throw new ArgumentException($"Unknown column '{orderByColumn}' on '{resolved}'.", nameof(orderByColumn));
             orderBy = $" ORDER BY {Quote(match.Name)} {(descending ? "DESC" : "ASC")}";

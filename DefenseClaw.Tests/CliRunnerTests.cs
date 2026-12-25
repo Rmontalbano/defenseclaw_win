@@ -1618,4 +1618,22 @@ public class CliRunnerTests
         Assert.Equal(invocation.OutputCursor, invocation.DroppedOutputLineCount + lines.Count - 1);
         Assert.Equal(0, invocation.ExitCode);
     }
+
+    [Fact]
+    public async Task RecordInActivity_false_skips_activity_ring_while_keeping_execution_and_scrubbing()
+    {
+        using var temp = new TempDirectory();
+        var runner = Runner(temp.Path);
+        runner.RegisterSecret(new SecretValue(Secret));
+        var file = temp.Write("payload.txt", "token=" + Secret + " ok");
+
+        var invocation = await runner.RunExecutableAsync(
+            CmdPath,
+            new[] { "/c", "type", file },
+            options: new CliRunOptions { RecordInActivity = false });
+
+        Assert.Equal(0, invocation.ExitCode);
+        Assert.Empty(runner.Activity);
+        Assert.Contains(invocation.OutputLines, l => l.Text.Contains("ok", StringComparison.Ordinal) && !l.Text.Contains(Secret, StringComparison.Ordinal));
+    }
 }

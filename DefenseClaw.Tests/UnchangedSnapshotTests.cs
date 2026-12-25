@@ -184,6 +184,72 @@ public sealed class UnchangedSnapshotTests : IDisposable
     }
 
     [Fact]
+    public async Task Severity_counts_are_remembered_when_the_database_is_unchanged()
+    {
+        Add("e1", severity: "INFO");
+        Add("e2", severity: "HIGH");
+        var reader = Reader();
+        var window = new AuditQuery { From = Base };
+
+        var first = await reader.CountBySeverityAsync(window);
+        var second = await reader.CountBySeverityAsync(new AuditQuery { From = Base });
+        var other = await reader.CountBySeverityAsync(new AuditQuery { From = Base.AddMinutes(2) });
+
+        Assert.Same(first, second);
+        Assert.NotSame(first, other);
+        Assert.Equal(1, reader.UnchangedReads);
+        Assert.Equal(2, first.Values.Sum());
+        Assert.Equal(1, other.Values.Sum());
+
+        Add("e3", severity: "CRITICAL");
+        var after = await reader.CountBySeverityAsync(window);
+        Assert.NotSame(first, after);
+        Assert.Equal(3, after.Values.Sum());
+    }
+
+    [Fact]
+    public async Task Hook_totals_are_remembered_when_complete_and_unchanged()
+    {
+        _database.InsertEvent("h1", Base.AddMinutes(++_minute), "connector-hook", "INFO", details: "action=allow mode=action", connector: "claudecode");
+        var reader = new ConnectorHookTotalsReader(_database.Path, chunk: 10_000, probe: _probe);
+
+        var first = await reader.ReadAsync(TestTimeouts.Ceiling);
+        var second = await reader.ReadAsync(TestTimeouts.Ceiling);
+
+        Assert.True(first.BlocksComplete);
+        Assert.True(first.CallsComplete);
+        Assert.Same(first, second);
+        Assert.Equal(1, reader.UnchangedReads);
+
+        _database.InsertEvent("h2", Base.AddMinutes(++_minute), "connector-hook", "INFO", details: "action=block mode=action", connector: "claudecode");
+        var third = await reader.ReadAsync(TestTimeouts.Ceiling);
+        Assert.NotSame(first, third);
+        Assert.Equal(2, third.Fleet.Calls);
+        Assert.Equal(1, third.Fleet.Blocks);
+    }
+
+    [Fact]
+    public async Task Hourly_activity_is_remembered_until_the_database_or_hour_changes()
+    {
+        var clock = new ManualClock();
+        clock.Advance(Base - clock.GetUtcNow());
+        _database.InsertEvent("ha1", Base.AddMinutes(-5), "connector-hook", "INFO", details: "action=allow mode=action", connector: "claudecode");
+        var reader = new HourlyActivityReader(_database.Path, timeProvider: clock, probe: _probe);
+
+        var first = await reader.ReadAsync();
+        var second = await reader.ReadAsync();
+
+        Assert.Same(first, second);
+        Assert.Equal(1, reader.UnchangedReads);
+        Assert.Equal(1, second.Allowed);
+
+        clock.Advance(TimeSpan.FromHours(1));
+        var nextHour = await reader.ReadAsync();
+        Assert.NotSame(first, nextHour);
+        Assert.Equal(1, nextHour.Allowed);
+    }
+
+    [Fact]
     public async Task Without_a_probe_every_read_is_a_read()
     {
         for (var i = 0; i < 6; i++)

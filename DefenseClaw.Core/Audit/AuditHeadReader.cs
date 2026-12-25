@@ -72,9 +72,11 @@ public sealed class AuditHeadReader
     // The third sub-select runs only when the count stopped short of $limit (a found $limit is already the badge's top).
     private static readonly string Sql =
         $"""
+        WITH c(n) AS (SELECT {Counted})
         SELECT (SELECT MAX(rowid) FROM audit_events),
-               {Counted},
-               CASE WHEN {Counted} < $limit THEN (SELECT COUNT(*) FROM (SELECT rowid FROM audit_events WHERE rowid > $marker ORDER BY rowid LIMIT {(InventoryWalkLimit + 1).ToString(CultureInfo.InvariantCulture)})) END
+               c.n,
+               CASE WHEN c.n < $limit THEN (SELECT COUNT(*) FROM (SELECT rowid FROM audit_events WHERE rowid > $marker ORDER BY rowid LIMIT {(InventoryWalkLimit + 1).ToString(CultureInfo.InvariantCulture)})) END
+        FROM c
         """;
 
     // The statement of runtimes before 1.0.11, which write no inventory records: no walk, no exclusion. Two scalar sub-selects; the second stops
@@ -84,6 +86,8 @@ public sealed class AuditHeadReader
         SELECT (SELECT MAX(rowid) FROM audit_events),
                (SELECT COUNT(*) FROM (SELECT 1 FROM audit_events WHERE rowid > $marker LIMIT $limit))
         """;
+
+    private const string SqlHeadOnly = "SELECT MAX(rowid) FROM audit_events";
 
     private readonly string _connectionString;
     private readonly AuditChangeProbe? _probe;
@@ -186,9 +190,16 @@ public sealed class AuditHeadReader
         using var interrupt = ReaderOffload.InterruptOnCancel(connection, cancellationToken);
 
         await using var command = connection.CreateCommand();
-        command.CommandText = excludeInventory ? Sql : SqlWithoutInventory;
-        command.Parameters.AddWithValue("$marker", marker);
-        command.Parameters.AddWithValue("$limit", limit);
+        if (limit <= 0)
+        {
+            command.CommandText = SqlHeadOnly;
+        }
+        else
+        {
+            command.CommandText = excludeInventory ? Sql : SqlWithoutInventory;
+            command.Parameters.AddWithValue("$marker", marker);
+            command.Parameters.AddWithValue("$limit", limit);
+        }
 
         _ = Interlocked.Increment(ref _statements);
         try
@@ -199,12 +210,15 @@ public sealed class AuditHeadReader
             if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 head = reader.IsDBNull(0) ? 0 : reader.GetInt64(0);
-                newer = reader.IsDBNull(1) ? 0 : reader.GetInt64(1);
-                if (excludeInventory && limit > 0 && newer < limit && !reader.IsDBNull(2) && reader.GetInt64(2) > InventoryWalkLimit)
+                if (limit > 0)
                 {
-                    // The walk used up its rows without finding $limit that count, and there are rows beyond it that it never looked at: the count is a
-                    // floor, so the badge saturates ("99+") instead of showing a low number that real rows past a long run of inventory records contradict.
-                    newer = limit;
+                    newer = reader.IsDBNull(1) ? 0 : reader.GetInt64(1);
+                    if (excludeInventory && newer < limit && !reader.IsDBNull(2) && reader.GetInt64(2) > InventoryWalkLimit)
+                    {
+                        // The walk used up its rows without finding $limit that count, and there are rows beyond it that it never looked at: the count is a
+                        // floor, so the badge saturates ("99+") instead of showing a low number that real rows past a long run of inventory records contradict.
+                        newer = limit;
+                    }
                 }
             }
 

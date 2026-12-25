@@ -217,7 +217,7 @@ public sealed record CliRunOptions
     // variables here keeps a stray log of the options useful without printing a value, redacted or not.
     private bool PrintMembers(System.Text.StringBuilder builder)
     {
-        builder.Append(System.Globalization.CultureInfo.InvariantCulture, $"RetainFullOutput = {RetainFullOutput}, Timeout = {Timeout}, SurvivesShutdown = {SurvivesShutdown}, Background = {Background}, RefuseExpandingTargets = {RefuseExpandingTargets}, EnvironmentNames = [{string.Join(", ", EnvironmentOverlay.Keys)}]");
+        builder.Append(System.Globalization.CultureInfo.InvariantCulture, $"RetainFullOutput = {RetainFullOutput}, Timeout = {Timeout}, SurvivesShutdown = {SurvivesShutdown}, Background = {Background}, RecordInActivity = {RecordInActivity}, RefuseExpandingTargets = {RefuseExpandingTargets}, EnvironmentNames = [{string.Join(", ", EnvironmentOverlay.Keys)}]");
         return true;
     }
 
@@ -250,6 +250,12 @@ public sealed record CliRunOptions
     /// button's run (Doctor, Diagnose) always counts.
     /// </summary>
     public bool Background { get; init; }
+
+    /// <summary>
+    /// True (the default) records the invocation in <see cref="CliRunner.Activity"/>; false skips adding it to <see cref="CliRunner.Activity"/>
+    /// while keeping timeout, secret scrubbing, execution, and result capture intact.
+    /// </summary>
+    public bool RecordInActivity { get; init; } = true;
 
     /// <summary>
     /// How long the child may run before its whole process tree is killed.
@@ -420,6 +426,7 @@ public sealed partial class CliRunner : IDisposable
     private readonly object _gate = new();
     private readonly LinkedList<CliInvocation> _activity = new();
     private readonly List<SecretValue> _knownSecrets = new();
+    private volatile SecretValue[] _knownSecretsSnapshot = Array.Empty<SecretValue>();
 
     /// <summary>Runs between registration and completion. Guarded by <see cref="_gate"/>.</summary>
     private readonly List<InFlightRun> _inFlight = new();
@@ -587,6 +594,7 @@ public sealed partial class CliRunner : IDisposable
         lock (_gate)
         {
             _knownSecrets.Add(secret);
+            _knownSecretsSnapshot = _knownSecrets.ToArray();
         }
     }
 
@@ -805,7 +813,10 @@ public sealed partial class CliRunner : IDisposable
     /// and carries the reason as its only output line. Only the argv is stored, and it is checked like any run's (a secret on it is refused
     /// and nothing is recorded), so the entry cannot hold a value.
     /// </summary>
-    public CliInvocation RecordRefusal(string executable, IReadOnlyList<string> argv, string reason)
+    public CliInvocation RecordRefusal(string executable, IReadOnlyList<string> argv, string reason) =>
+        RecordRefusalCore(executable, argv, reason, recordInActivity: true);
+
+    private CliInvocation RecordRefusalCore(string executable, IReadOnlyList<string> argv, string reason, bool recordInActivity)
     {
         ArgumentException.ThrowIfNullOrEmpty(executable);
         ArgumentNullException.ThrowIfNull(argv);
@@ -818,7 +829,11 @@ public sealed partial class CliRunner : IDisposable
         invocation.Append(new CliOutputLine(now, CliStream.Notice, RefusedNotice + reason));
         invocation.FailureReason = RefusedPrefix + " — " + reason;
         invocation.FinishedAt = now;
-        Record(invocation);
+        if (recordInActivity)
+        {
+            Record(invocation);
+        }
+
         InvocationStarted?.Invoke(this, invocation);
         InvocationCompleted?.Invoke(this, invocation);
         return invocation;
@@ -887,7 +902,11 @@ public sealed partial class CliRunner : IDisposable
         GuardArguments(args, stdinSecret, ResolveEnvironment(options));
 
         // A runtime upgrade is replacing the install: every other change waits (the Mac's runtimeUpgradeRunID guard, exit 75). Reads still run.
-        return RecordRefusal(executable, args, installation.IsMutable ? UpgradeInProgressReason : InstallationGate.RefusalReason(installation));
+        return RecordRefusalCore(
+            executable,
+            args,
+            installation.IsMutable ? UpgradeInProgressReason : InstallationGate.RefusalReason(installation),
+            options?.RecordInActivity ?? true);
     }
 
     /// <summary>The reason every state-changing run is refused while a runtime upgrade runs.</summary>
@@ -1108,7 +1127,10 @@ public sealed partial class CliRunner : IDisposable
             EnvironmentNames = environment.Select(e => e.Name).ToArray(),
         };
 
-        Record(invocation);
+        if (options?.RecordInActivity ?? true)
+        {
+            Record(invocation);
+        }
 
         // Registered before the started event so that Shutdown, which reads this list, cannot
         // slip between "recorded" and "tracked" and miss a run. It is also what Cancel looks a
@@ -1966,21 +1988,9 @@ public sealed partial class CliRunner : IDisposable
     /// </summary>
     private string Scrub(string text, IReadOnlyList<SecretValue> callSecrets)
     {
-        List<SecretValue>? secrets = null;
-        lock (_gate)
+        foreach (var secret in _knownSecretsSnapshot)
         {
-            if (_knownSecrets.Count > 0)
-            {
-                secrets = new List<SecretValue>(_knownSecrets);
-            }
-        }
-
-        if (secrets is not null)
-        {
-            foreach (var secret in secrets)
-            {
-                text = secret.Scrub(text);
-            }
+            text = secret.Scrub(text);
         }
 
         foreach (var secret in callSecrets)
@@ -1999,23 +2009,27 @@ public sealed partial class CliRunner : IDisposable
     {
         kept = Scrub(kept, callSecrets);
 
-        List<SecretValue> all;
-        lock (_gate)
+        foreach (var secret in _knownSecretsSnapshot)
         {
-            all = new List<SecretValue>(_knownSecrets);
+            kept = TrimTrailingPartialSecret(kept, secret);
         }
 
-        all.AddRange(callSecrets);
-        foreach (var secret in all)
+        foreach (var secret in callSecrets)
         {
-            var value = secret.Reveal().AsSpan();
-            for (var k = Math.Min(value.Length - 1, kept.Length); k > 0; k--)
+            kept = TrimTrailingPartialSecret(kept, secret);
+        }
+
+        return kept;
+    }
+
+    private static string TrimTrailingPartialSecret(string kept, SecretValue secret)
+    {
+        var value = secret.Reveal().AsSpan();
+        for (var k = Math.Min(value.Length - 1, kept.Length); k > 0; k--)
+        {
+            if (kept.AsSpan().EndsWith(value[..k], StringComparison.Ordinal))
             {
-                if (kept.AsSpan().EndsWith(value[..k], StringComparison.Ordinal))
-                {
-                    kept = kept[..^k];
-                    break;
-                }
+                return kept[..^k];
             }
         }
 

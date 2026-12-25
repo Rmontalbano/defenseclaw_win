@@ -701,4 +701,38 @@ public class LogTailerTests
         Assert.Equal(100, lines.Count);
         Assert.Equal(Row(149_999), lines[^1].Raw);
     }
+
+    [Fact]
+    public void A_failed_tail_seed_on_an_existing_file_still_bounds_the_first_read()
+    {
+        using var temp = new TempDirectory();
+        var path = temp.Write("gateway.log", Numbered(0, 5_000));
+        using var tailer = new LogTailer(path, new LogTailerOptions { StartAtEnd = false });
+
+        using (var exclusive = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Empty(tailer.SeedFromTail(maxBytes: 64 * 1024, maxLines: 50));
+            Assert.Equal(0, tailer.Offset);
+        }
+
+        var lines = tailer.ReadNewLines();
+        Assert.Equal(50, lines.Count);
+        Assert.Equal(Row(4_999), lines[^1].Raw);
+    }
+
+    [Fact]
+    public void Seeding_a_missing_file_with_start_at_end_false_reads_all_lines_once_created()
+    {
+        using var temp = new TempDirectory();
+        var path = temp.File("gateway.log");
+        using var tailer = new LogTailer(path, new LogTailerOptions { StartAtEnd = false });
+
+        Assert.Empty(tailer.SeedFromTail(maxBytes: 64 * 1024, maxLines: 2));
+
+        File.WriteAllText(path, Numbered(0, 5), new UTF8Encoding(false));
+        var lines = tailer.ReadNewLines();
+        Assert.Equal(5, lines.Count);
+        Assert.Equal(Row(0), lines[0].Raw);
+        Assert.Equal(Row(4), lines[^1].Raw);
+    }
 }

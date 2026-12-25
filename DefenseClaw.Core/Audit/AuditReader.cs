@@ -285,6 +285,7 @@ public sealed class AuditReader
     private readonly AuditChangeProbe? _probe;
     private readonly SnapshotMemo<string, AuditPage> _pages;
     private readonly SnapshotMemo<string, int> _counts;
+    private readonly SnapshotMemo<string, IReadOnlyDictionary<AuditSeverity, int>> _severityCounts;
     private long _pageQueries;
     private long _countQueries;
     private long _spellingFallbacks;
@@ -332,6 +333,7 @@ public sealed class AuditReader
         _probe = probe ?? (immutable ? new AuditChangeProbe(databasePath, immutable: true) : null);
         _pages = new SnapshotMemo<string, AuditPage>(capacity: 4, time: timeProvider);
         _counts = new SnapshotMemo<string, int>(capacity: 4, time: timeProvider);
+        _severityCounts = new SnapshotMemo<string, IReadOnlyDictionary<AuditSeverity, int>>(capacity: 4, time: timeProvider);
     }
 
     public string DatabasePath { get; }
@@ -718,6 +720,14 @@ public sealed class AuditReader
     {
         ArgumentNullException.ThrowIfNull(query);
 
+        var memoKey = query.CountKey();
+        var stamp = SampleStamp();
+        if (_severityCounts.TryGet(memoKey, stamp, out var remembered))
+        {
+            _ = Interlocked.Increment(ref _unchangedReads);
+            return remembered;
+        }
+
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         using var interrupt = ReaderOffload.InterruptOnCancel(connection, cancellationToken);
@@ -738,6 +748,7 @@ public sealed class AuditReader
                 await SubtractDiagnosticsAsync(connection, query, hints, counts, cancellationToken).ConfigureAwait(false);
             }
 
+            _severityCounts.Store(memoKey, stamp, counts);
             return counts;
         }
 
@@ -751,6 +762,7 @@ public sealed class AuditReader
             Add(counts, AuditSeverityExtensions.Parse(reader.IsDBNull(0) ? null : reader.GetString(0)), reader.GetInt32(1));
         }
 
+        _severityCounts.Store(memoKey, stamp, counts);
         return counts;
 
         static void Add(Dictionary<AuditSeverity, int> tiles, AuditSeverity severity, int count) =>
@@ -784,35 +796,41 @@ public sealed class AuditReader
 
     private async Task<int> CountFreshAsync(AuditQuery query, CancellationToken cancellationToken)
     {
-        if (SubtractsDiagnostics(query))
-        {
-            // The Audit panel's default total on 1.0.11: the count without the hide (an index count) less the diagnostics in the same window and levels
-            // (an action seek), instead of fetching every row of the window or the table for its action.
-            var all = await CountFreshAsync(query with { HideInventoryDiagnostics = false }, cancellationToken).ConfigureAwait(false);
-            return Math.Max(0, all - await CountDiagnosticsAsync(query, cancellationToken).ConfigureAwait(false));
-        }
+        var subtracts = SubtractsDiagnostics(query);
+        var effectiveQuery = subtracts ? query with { HideInventoryDiagnostics = false } : query;
 
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         using var interrupt = ReaderOffload.InterruptOnCancel(connection, cancellationToken);
-        var hints = await DetectHintsAsync(connection, query, AuditQueryShape.Count, cancellationToken).ConfigureAwait(false);
+        var hints = await DetectHintsAsync(connection, effectiveQuery, AuditQueryShape.Count, cancellationToken).ConfigureAwait(false);
 
+        int all;
         // "HIGH and above, last 24 hours" and nothing else: the same per-spelling covering counts as the tiles,
         // added up for the spellings that qualify. See UsesSpellingCounts for the shapes this covers.
-        if (UsesSpellingCounts(query, hints, AuditQueryShape.Count)
-            && query.MinimumSeverity is { } minimum
-            && await CountBySpellingAsync(connection, query, hints, cancellationToken).ConfigureAwait(false) is { } spellings)
+        if (UsesSpellingCounts(effectiveQuery, hints, AuditQueryShape.Count)
+            && effectiveQuery.MinimumSeverity is { } minimum
+            && await CountBySpellingAsync(connection, effectiveQuery, hints, cancellationToken).ConfigureAwait(false) is { } spellings)
         {
             var qualifying = QualifyingSpellings(hints.PresentSeverities!, minimum).ToHashSet(StringComparer.Ordinal);
-            return (int)spellings.Where(s => s.Spelling is not null && qualifying.Contains(s.Spelling)).Sum(s => (long)s.Count);
+            all = (int)spellings.Where(s => s.Spelling is not null && qualifying.Contains(s.Spelling)).Sum(s => (long)s.Count);
+        }
+        else
+        {
+            await using var command = connection.CreateCommand();
+            // nosemgrep: csharp-sqli -- allow-list: BuildCountSql builds from the same fixed fragments as BuildPageSql; every value is a bound parameter
+            command.CommandText = BuildCountSql(command, effectiveQuery, hints);
+
+            var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            all = result is null or DBNull ? 0 : Convert.ToInt32(result, CultureInfo.InvariantCulture);
         }
 
-        await using var command = connection.CreateCommand();
-        // nosemgrep: csharp-sqli -- allow-list: BuildCountSql builds from the same fixed fragments as BuildPageSql; every value is a bound parameter
-        command.CommandText = BuildCountSql(command, query, hints);
+        if (!subtracts)
+        {
+            return all;
+        }
 
-        var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        return result is null or DBNull ? 0 : Convert.ToInt32(result, CultureInfo.InvariantCulture);
+        var diagnostics = await CountDiagnosticsAsync(connection, hints.Mode, query, cancellationToken).ConfigureAwait(false);
+        return Math.Max(0, all - diagnostics);
     }
 
     /// <summary>
@@ -907,13 +925,8 @@ public sealed class AuditReader
         && BucketsOf(query).Count == 0;
 
     /// <summary>The inventory diagnostics in the query's window at or above its minimum level (<see cref="BuildDiagnosticSeverityCountSql"/>).</summary>
-    private async Task<int> CountDiagnosticsAsync(AuditQuery query, CancellationToken cancellationToken)
+    private static async Task<int> CountDiagnosticsAsync(SqliteConnection connection, KeyMode mode, AuditQuery query, CancellationToken cancellationToken)
     {
-        await using var connection = new SqliteConnection(_connectionString);
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-        using var interrupt = ReaderOffload.InterruptOnCancel(connection, cancellationToken);
-        var mode = await DetectKeyModeAsync(connection, cancellationToken).ConfigureAwait(false);
-
         await using var command = connection.CreateCommand();
         // nosemgrep: csharp-sqli -- allow-list: BuildDiagnosticSeverityCountSql is fixed text plus the window fragment; every value is a bound parameter
         command.CommandText = BuildDiagnosticSeverityCountSql(command, query, new PlanHints(mode, false, false, null, false, false));

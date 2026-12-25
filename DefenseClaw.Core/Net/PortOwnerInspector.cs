@@ -137,6 +137,22 @@ public sealed class PortOwnerInspector : IPortOwnerInspector, IConnectionOwnerIn
     /// <summary>Size of one <c>MIB_TCP6ROW_OWNER_MODULE</c>.</summary>
     public const int Ipv6RowBytes = 192;
 
+    // MIB_TCPROW_OWNER_MODULE field offsets (State, LocalAddr, LocalPort, RemoteAddr, RemotePort, OwningPid, CreateTimestamp).
+    private const int Ipv4LocalAddrOffset = 4;
+    private const int Ipv4LocalPortOffset = 8;
+    private const int Ipv4RemoteAddrOffset = 12;
+    private const int Ipv4RemotePortOffset = 16;
+    private const int Ipv4OwningPidOffset = 20;
+    private const int Ipv4CreateTimestampOffset = 24;
+
+    // MIB_TCP6ROW_OWNER_MODULE field offsets (LocalAddr[16], LocalScopeId, LocalPort, RemoteAddr[16], RemoteScopeId, RemotePort, State, OwningPid, CreateTimestamp).
+    private const int Ipv6LocalAddrOffset = 0;
+    private const int Ipv6LocalPortOffset = 20;
+    private const int Ipv6RemoteAddrOffset = 24;
+    private const int Ipv6RemotePortOffset = 44;
+    private const int Ipv6OwningPidOffset = 52;
+    private const int Ipv6CreateTimestampOffset = 56;
+
     /// <summary>
     /// What <c>GetExtendedTcpTable</c> answers for an address family whose stack is not there: <c>ERROR_NOT_SUPPORTED</c> (50),
     /// <c>ERROR_INVALID_PARAMETER</c> (87, its documented answer for a family it does not take) and <c>WSAEAFNOSUPPORT</c> (10047).
@@ -244,12 +260,9 @@ public sealed class PortOwnerInspector : IPortOwnerInspector, IConnectionOwnerIn
             return null;
         }
 
-        foreach (var row in AllListeners())
+        foreach (var row in AllListeners(portFilter: port))
         {
-            if (row.Port == port)
-            {
-                return Describe(row.Pid, row.Port, row.Address, row.Created);
-            }
+            return Describe(row.Pid, row.Port, row.Address, row.Created);
         }
 
         return null;
@@ -262,10 +275,7 @@ public sealed class PortOwnerInspector : IPortOwnerInspector, IConnectionOwnerIn
             return Array.Empty<PortOwner>();
         }
 
-        return AllListeners()
-            .Where(row => row.Port == port)
-            .Select(row => Describe(row.Pid, row.Port, row.Address, row.Created))
-            .ToArray();
+        return DescribeAll(AllListeners(portFilter: port));
     }
 
     public PortOwner? FindConnectionOwner(IPEndPoint server, IPEndPoint client)
@@ -283,10 +293,9 @@ public sealed class PortOwnerInspector : IPortOwnerInspector, IConnectionOwnerIn
         var created = new List<DateTime?>();
         foreach (var family in new[] { AfInet, AfInet6 })
         {
-            foreach (var row in ReadConnections(family) ?? [])
+            foreach (var row in ReadConnections(family, server.Port, client.Port) ?? [])
             {
-                if (row.LocalPort == server.Port && row.RemotePort == client.Port &&
-                    Unmap(row.LocalAddress).Equals(serverAddress) && Unmap(row.RemoteAddress).Equals(clientAddress))
+                if (Unmap(row.LocalAddress).Equals(serverAddress) && Unmap(row.RemoteAddress).Equals(clientAddress))
                 {
                     pids.Add(row.Pid);
                     created.Add(row.Created);
@@ -309,13 +318,13 @@ public sealed class PortOwnerInspector : IPortOwnerInspector, IConnectionOwnerIn
         // (refused), since the rows it hides could be the old ones; a PC with no IPv6 stack has an empty IPv6 table instead (ReadListeners).
         foreach (var family in new[] { AfInet, AfInet6 })
         {
-            if (ReadListeners(family) is not { } listeners)
+            if (ReadListeners(family, portFilter: server.Port, pidFilter: pid) is not { } listeners)
             {
                 created.Add(null);
                 continue;
             }
 
-            created.AddRange(listeners.Where(row => row.Port == server.Port && row.Pid == pid).Select(row => row.Created));
+            created.AddRange(listeners.Select(row => row.Created));
         }
 
         return Describe(pid, server.Port, server.Address.ToString(), Earliest(created));
@@ -335,9 +344,7 @@ public sealed class PortOwnerInspector : IPortOwnerInspector, IConnectionOwnerIn
             return Array.Empty<PortOwner>();
         }
 
-        return AllListeners()
-            .Select(row => Describe(row.Pid, row.Port, row.Address, row.Created))
-            .ToArray();
+        return DescribeAll(AllListeners());
     }
 
     /// <summary>
@@ -346,9 +353,60 @@ public sealed class PortOwnerInspector : IPortOwnerInspector, IConnectionOwnerIn
     /// </summary>
     private PortOwner Describe(int pid, int port, string address, DateTime? socketCreated)
     {
-        var image = _readImagePath(pid);
-        var process = _readProcess(pid);
-        return new PortOwner(
+        var (image, process) = ReadProcessInfo(pid);
+        return CreateOwner(pid, port, address, socketCreated, image, process);
+    }
+
+    private PortOwner[] DescribeAll(IEnumerable<ListenerRow> rows)
+    {
+        List<PortOwner>? results = null;
+        Dictionary<int, (ProcessImage? Image, ProcessFacts? Process)>? byPid = null;
+        var firstPid = 0;
+        (ProcessImage? Image, ProcessFacts? Process) firstInfo = default;
+        var hasFirst = false;
+
+        foreach (var row in rows)
+        {
+            (ProcessImage? Image, ProcessFacts? Process) info;
+            if (!hasFirst)
+            {
+                info = ReadProcessInfo(row.Pid);
+                firstPid = row.Pid;
+                firstInfo = info;
+                hasFirst = true;
+            }
+            else if (row.Pid == firstPid)
+            {
+                info = firstInfo;
+            }
+            else
+            {
+                byPid ??= new Dictionary<int, (ProcessImage? Image, ProcessFacts? Process)> { [firstPid] = firstInfo };
+                if (!byPid.TryGetValue(row.Pid, out info))
+                {
+                    info = ReadProcessInfo(row.Pid);
+                    byPid[row.Pid] = info;
+                }
+            }
+
+            results ??= new List<PortOwner>();
+            results.Add(CreateOwner(row.Pid, row.Port, row.Address, row.Created, info.Image, info.Process));
+        }
+
+        return results is null ? Array.Empty<PortOwner>() : results.ToArray();
+    }
+
+    private (ProcessImage? Image, ProcessFacts? Process) ReadProcessInfo(int pid) =>
+        (_readImagePath(pid), _readProcess(pid));
+
+    private static PortOwner CreateOwner(
+        int pid,
+        int port,
+        string address,
+        DateTime? socketCreated,
+        ProcessImage? image,
+        ProcessFacts? process) =>
+        new(
             pid,
             process?.Name,
             address,
@@ -358,16 +416,16 @@ public sealed class PortOwnerInspector : IPortOwnerInspector, IConnectionOwnerIn
             image?.WithoutHandle ?? false,
             socketCreated,
             process?.CreatedUtc);
-    }
 
-    private IEnumerable<ListenerRow> AllListeners() => (ReadListeners(AfInet) ?? []).Concat(ReadListeners(AfInet6) ?? []);
+    private IEnumerable<ListenerRow> AllListeners(int? portFilter = null) =>
+        (ReadListeners(AfInet, portFilter) ?? []).Concat(ReadListeners(AfInet6, portFilter) ?? []);
 
     /// <summary>
     /// The listening sockets of one address family; null when the table cannot be read. One exception: a PC without an IPv6 stack, where the
     /// IPv6 table fails with a "family not available" status and no IPv6 socket can be made, has an empty IPv6 table (nothing can listen
     /// there), not an unread one, or every connection would be refused. A missing IPv4 table is always unread: the gateway is on 127.0.0.1.
     /// </summary>
-    private IReadOnlyList<ListenerRow>? ReadListeners(int addressFamily)
+    private IReadOnlyList<ListenerRow>? ReadListeners(int addressFamily, int? portFilter = null, int? pidFilter = null)
     {
         var (buffer, size, status) = ReadTable(_readTable, addressFamily);
         if (buffer == IntPtr.Zero)
@@ -377,18 +435,46 @@ public sealed class PortOwnerInspector : IPortOwnerInspector, IConnectionOwnerIn
 
         try
         {
+            var rowSize = addressFamily == AfInet ? Ipv4RowBytes : Ipv6RowBytes;
+            var count = RowCount(buffer, size, rowSize);
             var rows = new List<ListenerRow>();
-            foreach (var cursor in Rows(buffer, size, addressFamily))
+            for (var i = 0; i < count; i++)
             {
+                var cursor = buffer + TableRowsOffset + (i * rowSize);
                 if (addressFamily == AfInet)
                 {
-                    var row = Marshal.PtrToStructure<MibTcpRowOwnerModule>(cursor);
-                    rows.Add(new ListenerRow((int)row.OwningPid, DecodePort(row.LocalPort), DecodeIpv4(row.LocalAddr), ProcessList.ToUtc(row.CreateTimestamp)));
+                    var localPort = DecodePort((uint)Marshal.ReadInt32(cursor, Ipv4LocalPortOffset));
+                    if (portFilter is { } expectedPort && localPort != expectedPort)
+                    {
+                        continue;
+                    }
+
+                    var pid = Marshal.ReadInt32(cursor, Ipv4OwningPidOffset);
+                    if (pidFilter is { } expectedPid && pid != expectedPid)
+                    {
+                        continue;
+                    }
+
+                    var localAddr = (uint)Marshal.ReadInt32(cursor, Ipv4LocalAddrOffset);
+                    var created = ProcessList.ToUtc(Marshal.ReadInt64(cursor, Ipv4CreateTimestampOffset));
+                    rows.Add(new ListenerRow(pid, localPort, DecodeIpv4(localAddr), created));
                 }
                 else
                 {
-                    var row = Marshal.PtrToStructure<MibTcp6RowOwnerModule>(cursor);
-                    rows.Add(new ListenerRow((int)row.OwningPid, DecodePort(row.LocalPort), DecodeIpv6(row.LocalAddr), ProcessList.ToUtc(row.CreateTimestamp)));
+                    var localPort = DecodePort((uint)Marshal.ReadInt32(cursor, Ipv6LocalPortOffset));
+                    if (portFilter is { } expectedPort && localPort != expectedPort)
+                    {
+                        continue;
+                    }
+
+                    var pid = Marshal.ReadInt32(cursor, Ipv6OwningPidOffset);
+                    if (pidFilter is { } expectedPid && pid != expectedPid)
+                    {
+                        continue;
+                    }
+
+                    var created = ProcessList.ToUtc(Marshal.ReadInt64(cursor, Ipv6CreateTimestampOffset));
+                    rows.Add(new ListenerRow(pid, localPort, DecodeIpv6(cursor + Ipv6LocalAddrOffset), created));
                 }
             }
 
@@ -401,7 +487,7 @@ public sealed class PortOwnerInspector : IPortOwnerInspector, IConnectionOwnerIn
     }
 
     /// <summary>The connections of one address family; null when the table cannot be read.</summary>
-    private IReadOnlyList<ConnectionRow>? ReadConnections(int addressFamily)
+    private IReadOnlyList<ConnectionRow>? ReadConnections(int addressFamily, int localPortFilter, int remotePortFilter)
     {
         var (buffer, size, _) = ReadTable(_readConnectionTable, addressFamily);
         if (buffer == IntPtr.Zero)
@@ -411,20 +497,59 @@ public sealed class PortOwnerInspector : IPortOwnerInspector, IConnectionOwnerIn
 
         try
         {
+            var rowSize = addressFamily == AfInet ? Ipv4RowBytes : Ipv6RowBytes;
+            var count = RowCount(buffer, size, rowSize);
             var rows = new List<ConnectionRow>();
-            foreach (var cursor in Rows(buffer, size, addressFamily))
+            for (var i = 0; i < count; i++)
             {
+                var cursor = buffer + TableRowsOffset + (i * rowSize);
                 if (addressFamily == AfInet)
                 {
-                    var row = Marshal.PtrToStructure<MibTcpRowOwnerModule>(cursor);
-                    rows.Add(new ConnectionRow((int)row.OwningPid, new IPAddress(BitConverter.GetBytes(row.LocalAddr)), DecodePort(row.LocalPort),
-                        new IPAddress(BitConverter.GetBytes(row.RemoteAddr)), DecodePort(row.RemotePort), ProcessList.ToUtc(row.CreateTimestamp)));
+                    var localPort = DecodePort((uint)Marshal.ReadInt32(cursor, Ipv4LocalPortOffset));
+                    if (localPort != localPortFilter)
+                    {
+                        continue;
+                    }
+
+                    var remotePort = DecodePort((uint)Marshal.ReadInt32(cursor, Ipv4RemotePortOffset));
+                    if (remotePort != remotePortFilter)
+                    {
+                        continue;
+                    }
+
+                    var pid = Marshal.ReadInt32(cursor, Ipv4OwningPidOffset);
+                    var created = ProcessList.ToUtc(Marshal.ReadInt64(cursor, Ipv4CreateTimestampOffset));
+                    rows.Add(new ConnectionRow(
+                        pid,
+                        ReadIpv4Address(cursor, Ipv4LocalAddrOffset),
+                        localPort,
+                        ReadIpv4Address(cursor, Ipv4RemoteAddrOffset),
+                        remotePort,
+                        created));
                 }
                 else
                 {
-                    var row = Marshal.PtrToStructure<MibTcp6RowOwnerModule>(cursor);
-                    rows.Add(new ConnectionRow((int)row.OwningPid, new IPAddress(row.LocalAddr), DecodePort(row.LocalPort),
-                        new IPAddress(row.RemoteAddr), DecodePort(row.RemotePort), ProcessList.ToUtc(row.CreateTimestamp)));
+                    var localPort = DecodePort((uint)Marshal.ReadInt32(cursor, Ipv6LocalPortOffset));
+                    if (localPort != localPortFilter)
+                    {
+                        continue;
+                    }
+
+                    var remotePort = DecodePort((uint)Marshal.ReadInt32(cursor, Ipv6RemotePortOffset));
+                    if (remotePort != remotePortFilter)
+                    {
+                        continue;
+                    }
+
+                    var pid = Marshal.ReadInt32(cursor, Ipv6OwningPidOffset);
+                    var created = ProcessList.ToUtc(Marshal.ReadInt64(cursor, Ipv6CreateTimestampOffset));
+                    rows.Add(new ConnectionRow(
+                        pid,
+                        ReadIpv6Address(cursor, Ipv6LocalAddrOffset),
+                        localPort,
+                        ReadIpv6Address(cursor, Ipv6RemoteAddrOffset),
+                        remotePort,
+                        created));
                 }
             }
 
@@ -436,24 +561,9 @@ public sealed class PortOwnerInspector : IPortOwnerInspector, IConnectionOwnerIn
         }
     }
 
-    /// <summary>Where each row of the table in <paramref name="buffer"/> starts: as many as it says it holds, never past the <paramref name="size"/> bytes it was given.</summary>
-    private static List<IntPtr> Rows(IntPtr buffer, int size, int addressFamily)
-    {
-        var rowSize = addressFamily == AfInet ? Ipv4RowBytes : Ipv6RowBytes;
-        var starts = new List<IntPtr>();
-        if (size < TableRowsOffset)
-        {
-            return starts;
-        }
-
-        var count = Math.Min(Marshal.ReadInt32(buffer), (size - TableRowsOffset) / rowSize);
-        for (var i = 0; i < count; i++)
-        {
-            starts.Add(buffer + TableRowsOffset + (i * rowSize));
-        }
-
-        return starts;
-    }
+    /// <summary>How many rows of <paramref name="rowSize"/> bytes fit in <paramref name="buffer"/> within <paramref name="size"/> bytes.</summary>
+    private static int RowCount(IntPtr buffer, int size, int rowSize) =>
+        size < TableRowsOffset ? 0 : Math.Max(0, Math.Min(Marshal.ReadInt32(buffer), (size - TableRowsOffset) / rowSize));
 
     /// <summary>
     /// The size-then-fetch pair, retried while the table outgrows the buffer between the two
@@ -500,20 +610,26 @@ public sealed class PortOwnerInspector : IPortOwnerInspector, IConnectionOwnerIn
     /// <summary>The port sits in the low two bytes of the dword, in network byte order.</summary>
     private static int DecodePort(uint value) => (int)(((value & 0xFF) << 8) | ((value >> 8) & 0xFF));
 
+    private static IPAddress ReadIpv4Address(IntPtr cursor, int offset)
+    {
+        Span<byte> addrBytes = stackalloc byte[4];
+        _ = BitConverter.TryWriteBytes(addrBytes, Marshal.ReadInt32(cursor, offset));
+        return new IPAddress(addrBytes);
+    }
+
+    private static IPAddress ReadIpv6Address(IntPtr cursor, int offset)
+    {
+        Span<byte> addrBytes = stackalloc byte[16];
+        _ = BitConverter.TryWriteBytes(addrBytes, Marshal.ReadInt64(cursor, offset));
+        _ = BitConverter.TryWriteBytes(addrBytes[8..], Marshal.ReadInt64(cursor, offset + 8));
+        return new IPAddress(addrBytes);
+    }
+
     private static string DecodeIpv4(uint value) =>
         $"{value & 0xFF}.{(value >> 8) & 0xFF}.{(value >> 16) & 0xFF}.{(value >> 24) & 0xFF}";
 
-    private static string DecodeIpv6(byte[] value)
-    {
-        try
-        {
-            return new System.Net.IPAddress(value).ToString();
-        }
-        catch (ArgumentException)
-        {
-            return "::";
-        }
-    }
+    private static string DecodeIpv6(IntPtr addrPtr) =>
+        ReadIpv6Address(addrPtr, 0).ToString();
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("iphlpapi.dll", SetLastError = true)]
@@ -524,37 +640,4 @@ public sealed class PortOwnerInspector : IPortOwnerInspector, IConnectionOwnerIn
         int ulAf,
         int tableClass,
         uint reserved);
-
-    /// <summary>The head of <c>MIB_TCPROW_OWNER_MODULE</c>; the module info after it (<see cref="Ipv4RowBytes"/> in all) is not read.</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MibTcpRowOwnerModule
-    {
-        public uint State;
-        public uint LocalAddr;
-        public uint LocalPort;
-        public uint RemoteAddr;
-        public uint RemotePort;
-        public uint OwningPid;
-        public long CreateTimestamp;
-    }
-
-    /// <summary>The head of <c>MIB_TCP6ROW_OWNER_MODULE</c>; the module info after it (<see cref="Ipv6RowBytes"/> in all) is not read.</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MibTcp6RowOwnerModule
-    {
-        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 16)]
-        public byte[] LocalAddr;
-
-        public uint LocalScopeId;
-        public uint LocalPort;
-
-        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 16)]
-        public byte[] RemoteAddr;
-
-        public uint RemoteScopeId;
-        public uint RemotePort;
-        public uint State;
-        public uint OwningPid;
-        public long CreateTimestamp;
-    }
 }

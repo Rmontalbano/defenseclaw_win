@@ -124,12 +124,20 @@ public sealed class HourlyActivityReader
 
     private readonly string _connectionString;
     private readonly TimeProvider _time;
+    private readonly AuditChangeProbe? _probe;
+    private readonly SnapshotMemo<DateTimeOffset, HourlyActivity> _results;
     private long _reads;
+    private long _unchangedReads;
 
     /// <param name="databasePath">Path to <c>audit.db</c>.</param>
     /// <param name="hours">How many hourly buckets the window has, ending with the current hour; <see cref="DefaultHours"/> in the app.</param>
     /// <param name="timeProvider">The clock the window is anchored to; the system one when null.</param>
-    public HourlyActivityReader(string databasePath, int hours = DefaultHours, TimeProvider? timeProvider = null)
+    /// <param name="probe">The change probe of this database, shared with the other readers of it; null reads every time.</param>
+    public HourlyActivityReader(
+        string databasePath,
+        int hours = DefaultHours,
+        TimeProvider? timeProvider = null,
+        AuditChangeProbe? probe = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(databasePath);
         ArgumentOutOfRangeException.ThrowIfLessThan(hours, 1);
@@ -137,6 +145,8 @@ public sealed class HourlyActivityReader
         DatabasePath = databasePath;
         Hours = hours;
         _time = timeProvider ?? TimeProvider.System;
+        _probe = probe;
+        _results = new SnapshotMemo<DateTimeOffset, HourlyActivity>(capacity: 2, time: _time);
         _connectionString = AuditReader.BuildReadOnlyConnectionString(databasePath);
     }
 
@@ -147,6 +157,9 @@ public sealed class HourlyActivityReader
 
     /// <summary>How many times <see cref="ReadAsync"/> has been called, counted when the call is made; the idle-cost tests hold it still.</summary>
     public long ReadCount => Interlocked.Read(ref _reads);
+
+    /// <summary>How many reads returned a remembered result without running statements because the probe said the database had not changed.</summary>
+    public long UnchangedReads => Interlocked.Read(ref _unchangedReads);
 
     /// <summary>
     /// Counts the window: two statements, one snapshot. Never blocks the caller's thread.
@@ -231,6 +244,13 @@ public sealed class HourlyActivityReader
             return HourlyActivity.None(HourlyActivityStatus.NoDatabase, from, to, Hours, clock.Elapsed);
         }
 
+        var stamp = _probe?.Sample() ?? AuditStamp.Unknown;
+        if (_results.TryGet(to, stamp, out var remembered))
+        {
+            _ = Interlocked.Increment(ref _unchangedReads);
+            return remembered;
+        }
+
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         using var interrupt = ReaderOffload.InterruptOnCancel(connection, cancellationToken);
@@ -238,12 +258,12 @@ public sealed class HourlyActivityReader
         var shape = await ProbeAsync(connection, cancellationToken).ConfigureAwait(false);
         if (shape == Shape.NoTable)
         {
-            return HourlyActivity.None(HourlyActivityStatus.NoDatabase, from, to, Hours, clock.Elapsed);
+            return Remember(to, stamp, HourlyActivity.None(HourlyActivityStatus.NoDatabase, from, to, Hours, clock.Elapsed));
         }
 
         if (shape == Shape.NoIndex)
         {
-            return HourlyActivity.None(HourlyActivityStatus.NoIndex, from, to, Hours, clock.Elapsed);
+            return Remember(to, stamp, HourlyActivity.None(HourlyActivityStatus.NoIndex, from, to, Hours, clock.Elapsed));
         }
 
         var allowed = new int[Hours];
@@ -259,10 +279,24 @@ public sealed class HourlyActivityReader
             hooks.CommandText = BuildHookSql(shape == Shape.WithDetails);
             Bind(hooks, from, to);
 
+            string? lastHourPrefix = null;
+            var lastSlot = -1;
             await using var reader = await hooks.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                var slot = SlotOf(reader.IsDBNull(0) ? null : reader.GetString(0), from);
+                var prefix = reader.IsDBNull(0) ? null : reader.GetString(0);
+                int slot;
+                if (prefix is not null && string.Equals(prefix, lastHourPrefix, StringComparison.Ordinal))
+                {
+                    slot = lastSlot;
+                }
+                else
+                {
+                    slot = SlotOf(prefix, from);
+                    lastHourPrefix = prefix;
+                    lastSlot = slot;
+                }
+
                 if (slot < 0)
                 {
                     continue;
@@ -303,7 +337,13 @@ public sealed class HourlyActivityReader
             hours[i] = new HourlyBucket(from.AddHours(i), allowed[i], blocked[i]);
         }
 
-        return new HourlyActivity(HourlyActivityStatus.Ok, hours, from, to, clock.Elapsed);
+        return Remember(to, stamp, new HourlyActivity(HourlyActivityStatus.Ok, hours, from, to, clock.Elapsed));
+    }
+
+    private HourlyActivity Remember(DateTimeOffset to, AuditStamp stamp, HourlyActivity result)
+    {
+        _results.Store(to, stamp, result);
+        return result;
     }
 
     private async Task<IReadOnlyList<string>> ExplainCoreAsync(DateTimeOffset to, CancellationToken cancellationToken)

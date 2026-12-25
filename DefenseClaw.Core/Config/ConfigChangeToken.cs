@@ -98,12 +98,17 @@ public readonly record struct FileSignature(bool Exists, long Length, DateTime L
 /// </summary>
 public sealed class ConfigChangeToken : IDisposable
 {
+    private static readonly TimeSpan HealthyWatcherPollInterval = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan FallbackPollInterval = TimeSpan.FromSeconds(2);
+
     private readonly object _gate = new();
     private readonly Dictionary<ConfigFileKind, string> _paths;
     private readonly Dictionary<ConfigFileKind, FileSignature> _signatures = new();
     private readonly List<Action<ConfigChangedEventArgs>> _callbacks = new();
     private readonly FileSystemWatcher? _watcher;
     private readonly Timer _poll;
+    private readonly bool _hasExplicitPollInterval;
+    private bool _watcherFailed;
 
     /// <summary>The file names (config.yaml, .env) a watcher event has to name to be worth a signature check.</summary>
     private readonly HashSet<string> _watchedNames = new(StringComparer.OrdinalIgnoreCase);
@@ -139,6 +144,8 @@ public sealed class ConfigChangeToken : IDisposable
             _ = _watchedNames.Add(Path.GetFileName(path));
         }
 
+        _hasExplicitPollInterval = pollInterval is not null;
+
         var directory = Path.GetDirectoryName(Path.GetFullPath(configPath));
         if (!string.IsNullOrEmpty(directory) && Directory.Exists(directory))
         {
@@ -152,16 +159,27 @@ public sealed class ConfigChangeToken : IDisposable
             _watcher.Deleted += OnFileSystemEvent;
             _watcher.Renamed += OnFileSystemEvent;
             // A watcher that dies (buffer overflow, directory removed) must not silence
-            // the token: the poll timer keeps running regardless.
-            _watcher.Error += (_, _) => { };
-            _watcher.EnableRaisingEvents = true;
+            // the token: revert the fallback poll timer to the faster cadence when no explicit interval was set.
+            _watcher.Error += OnWatcherError;
         }
 
         _settleDelay = settleDelay ?? DefaultSettleDelay;
         _settle = new Timer(_ => CheckAll(settle: true), null, Timeout.Infinite, Timeout.Infinite);
 
-        var interval = pollInterval ?? TimeSpan.FromSeconds(2);
+        var interval = pollInterval ?? (_watcher is not null ? HealthyWatcherPollInterval : FallbackPollInterval);
         _poll = new Timer(_ => CheckAll(settle: true), null, interval, interval);
+
+        if (_watcher is not null)
+        {
+            try
+            {
+                _watcher.EnableRaisingEvents = true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException or ObjectDisposedException or FileNotFoundException)
+            {
+                SwitchToFallbackPoll();
+            }
+        }
     }
 
     /// <summary>True once any watched file has changed since construction or the last reset.</summary>
@@ -219,18 +237,49 @@ public sealed class ConfigChangeToken : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        lock (_gate)
         {
-            return;
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
         }
 
-        _disposed = true;
         _poll.Dispose();
         _settle.Dispose();
         if (_watcher is not null)
         {
             _watcher.EnableRaisingEvents = false;
             _watcher.Dispose();
+        }
+    }
+
+    private void OnWatcherError(object sender, ErrorEventArgs e) => SwitchToFallbackPoll();
+
+    private void SwitchToFallbackPoll()
+    {
+        if (_hasExplicitPollInterval || _disposed)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            if (_disposed || _watcherFailed)
+            {
+                return;
+            }
+
+            _watcherFailed = true;
+            try
+            {
+                _ = _poll.Change(FallbackPollInterval, FallbackPollInterval);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
         }
     }
 
