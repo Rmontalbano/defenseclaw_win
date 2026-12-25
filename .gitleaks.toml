@@ -42,6 +42,19 @@ regexes = [
   '''^(synth|tok-S|abcdef|a1b2c3d4)''',
 ]
 
+# One made-up token in the native-finding masking test, which checks that a token in a finding's text is masked on screen.
+# Its value starts with `abc-synth`, not `synth`, so it has an entry of its own, for that one file.
+[[allowlists]]
+description = "Synthetic token in the native-finding masking test"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = [
+  '''(^|[\\/])DefenseClaw\.App\.Tests[\\/]Alerts[\\/]NativeFindingAlertsTests\.cs$''',
+]
+regexes = [
+  '''^abc-synth''',
+]
+
 # The bare PEM header lines that the secret-heuristics test feeds to the detector (the plain, RSA, OPENSSH and PGP
 # private-key headers). They are header strings only: no key body follows. The default private-key rule matches across
 # several adjacent InlineData lines, because all it needs is one header, 64 characters and another header end.
