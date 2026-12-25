@@ -18,7 +18,7 @@
       SQLite 3.53.3. Directory.Build.props audits the whole dependency graph, so going back below 10.0.11 fails the restore.
     -->
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
-    <PackageReference Include="YamlDotNet" Version="18.1.0" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
 </Project>
