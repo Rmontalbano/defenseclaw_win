@@ -90,4 +90,48 @@ public class FlyoutPlacementTests
         Assert.True(monitor!.Value.WorkArea.Width > 0);
         Assert.True(monitor.Value.WorkArea.Height > 0);
     }
+
+    [Fact]
+    public void Menu_bottom_right_main_screen_click_opens_above_taskbar_on_primary()
+    {
+        var at = FlyoutPlacement.ComputeMenu(1880, 1050, Primary, Width, Height);
+
+        Assert.Equal((1880 - Width, 1040 - Height), at);
+        AssertInside(Primary, at);
+    }
+
+    [Fact]
+    public void Menu_click_on_second_monitor_to_the_right_stays_on_that_monitor()
+    {
+        var at = FlyoutPlacement.ComputeMenu(2100, 1050, Right, Width, Height);
+
+        Assert.Equal((2100, 1040 - Height), at);
+        AssertInside(Right, at);
+    }
+
+    [Fact]
+    public void Menu_click_on_monitor_to_the_left_keeps_negative_coordinates()
+    {
+        var at = FlyoutPlacement.ComputeMenu(-100, 1050, Left, Width, Height);
+
+        Assert.Equal((-100 - Width, 1040 - Height), at);
+        AssertInside(Left, at);
+    }
+
+    [Fact]
+    public void Menu_click_along_top_taskbar_opens_downward()
+    {
+        var at = FlyoutPlacement.ComputeMenu(1000, 20, Primary, Width, Height);
+
+        Assert.Equal((1000, 20), at);
+        AssertInside(Primary, at);
+    }
+
+    [Fact]
+    public void Menu_on_work_area_smaller_than_menu_pins_to_top_left()
+    {
+        var tiny = new PixelRect(100, 100, 200, 200);
+
+        Assert.Equal((100, 100), FlyoutPlacement.ComputeMenu(150, 190, tiny, Width, Height));
+    }
 }

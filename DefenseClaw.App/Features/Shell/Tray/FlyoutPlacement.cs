@@ -1,4 +1,7 @@
 using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
 
 namespace DefenseClaw.App.Views;
 
@@ -51,6 +54,67 @@ internal static class FlyoutPlacement
             Math.Clamp(top, work.Top, Math.Max(work.Top, work.Bottom - heightPx)));
     }
 
+    /// <summary>
+    /// Top-left of a <paramref name="widthPx"/> x <paramref name="heightPx"/> context menu opened at
+    /// (<paramref name="cursorX"/>, <paramref name="cursorY"/>), clamped into <paramref name="work"/>:
+    /// opens right/down when it fits, flips left/up at screen edges so the menu stays on the cursor's monitor.
+    /// </summary>
+    public static (int X, int Y) ComputeMenu(int cursorX, int cursorY, PixelRect work, int widthPx, int heightPx)
+    {
+        var left = cursorX + widthPx <= work.Right ? cursorX : cursorX - widthPx;
+        var top = cursorY + heightPx <= work.Bottom ? cursorY : cursorY - heightPx;
+
+        return (
+            Math.Clamp(left, work.Left, Math.Max(work.Left, work.Right - widthPx)),
+            Math.Clamp(top, work.Top, Math.Max(work.Top, work.Bottom - heightPx)));
+    }
+
+    /// <summary>Current cursor position in physical screen pixels.</summary>
+    public static bool TryGetCursorPos(out int x, out int y)
+    {
+        if (GetCursorPos(out var point))
+        {
+            x = point.X;
+            y = point.Y;
+            return true;
+        }
+
+        x = 0;
+        y = 0;
+        return false;
+    }
+
+    /// <summary>
+    /// Moves an open <paramref name="menu"/> popup onto the monitor holding (<paramref name="cursorX"/>, <paramref name="cursorY"/>)
+    /// in screen pixels, re-clamping once if cross-monitor DPI scaling resizes the popup.
+    /// </summary>
+    public static bool PlaceContextMenu(ContextMenu menu, int cursorX, int cursorY)
+    {
+        ArgumentNullException.ThrowIfNull(menu);
+
+        if ((PresentationSource.FromVisual(menu) as HwndSource)?.Handle is not { } handle || handle == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        if (MonitorAt(cursorX, cursorY) is not { } monitor || BoundsOf(handle) is not { Width: > 0, Height: > 0 } before)
+        {
+            return false;
+        }
+
+        var (x, y) = ComputeMenu(cursorX, cursorY, monitor.WorkArea, before.Width, before.Height);
+        _ = MoveTo(handle, x, y);
+
+        menu.UpdateLayout();
+        if (BoundsOf(handle) is { Width: > 0, Height: > 0 } after && (after.Width != before.Width || after.Height != before.Height))
+        {
+            var (settledX, settledY) = ComputeMenu(cursorX, cursorY, monitor.WorkArea, after.Width, after.Height);
+            _ = MoveTo(handle, settledX, settledY);
+        }
+
+        return true;
+    }
+
     /// <summary>The monitor nearest to a screen point (physical pixels), or null when Win32 cannot say.</summary>
     public static MonitorGeometry? MonitorAt(int x, int y)
     {
@@ -76,6 +140,11 @@ internal static class FlyoutPlacement
     /// <summary>The window's current outer rectangle in screen pixels.</summary>
     public static PixelRect? BoundsOf(IntPtr window) =>
         GetWindowRect(window, out var rect) ? new PixelRect(rect.Left, rect.Top, rect.Right, rect.Bottom) : null;
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorPos(out NativePoint point);
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("user32.dll")]

@@ -69,10 +69,6 @@ public sealed class TrayIconService : IDisposable
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
 
-        // Before the menu is built, so the checkmark it shows is the repaired state: a Run
-        // entry left pointing at an exe that has since moved is fixed here, once per launch.
-        AutostartManager.RepairIfStale();
-
         _services.GatewayLifecycle.Notice += OnGatewayNotice;
 
         _flyoutViewModel = new TrayFlyoutViewModel(
@@ -117,6 +113,10 @@ public sealed class TrayIconService : IDisposable
 
         Apply(_services.Monitor.Current);
         _icon.ForceCreate(enablesEfficiencyMode: false);
+
+        // Repair a stale Run entry off the UI thread once the tray icon exists; menu.Opened reads
+        // AutostartManager.IsEnabled before the menu shows.
+        _ = Task.Run(AutostartManager.RepairIfStale);
 
         // After the icon exists: the first look at the queue may toast what arrived while the app was closed.
         _alertNotifier.Start();
@@ -270,7 +270,6 @@ public sealed class TrayIconService : IDisposable
         {
             Header = "Start with Windows",
             IsCheckable = true,
-            IsChecked = AutostartManager.IsEnabled,
         };
         _autostartItem.Click += (_, _) => _ = ToggleAutostart();
         _ = menu.Items.Add(_autostartItem);
@@ -292,6 +291,7 @@ public sealed class TrayIconService : IDisposable
             }
 
             pauseItem.Header = PauseHeader();
+            ApplyGatewayMenuItems(_services.Monitor.Current);
         };
 
         _ = menu.Items.Add(new Separator());
@@ -321,6 +321,27 @@ public sealed class TrayIconService : IDisposable
         var exit = new MenuItem { Header = "Exit" };
         exit.Click += (_, _) => OnExitRequested();
         _ = menu.Items.Add(exit);
+
+        // H.NotifyIcon.Wpf converts cursor coordinates using PresentationSource.FromVisual(menu), which can be null or bound to
+        // another monitor's DPI on the very first open; anchor the popup directly in physical pixels on the cursor's monitor.
+        menu.Opened += (_, _) =>
+        {
+            if (!FlyoutPlacement.TryGetCursorPos(out var cursorX, out var cursorY))
+            {
+                return;
+            }
+
+            _ = FlyoutPlacement.PlaceContextMenu(menu, cursorX, cursorY);
+            _ = menu.Dispatcher.BeginInvoke(
+                System.Windows.Threading.DispatcherPriority.Loaded,
+                () =>
+                {
+                    if (menu.IsOpen)
+                    {
+                        _ = FlyoutPlacement.PlaceContextMenu(menu, cursorX, cursorY);
+                    }
+                });
+        };
 
         return menu;
     }
@@ -498,13 +519,22 @@ public sealed class TrayIconService : IDisposable
             Notify(blockedToast.Title, blockedToast.Body, IconFor(blockedToast.Level));
         }
 
+        ApplyGatewayMenuItems(snapshot);
+    }
+
+    private void ApplyGatewayMenuItems(GatewaySnapshot snapshot)
+    {
+        var asAdmin = _services.GatewayLifecycle.AdministratorPathActive;
+
         // Menu availability shares GatewayControl's rules with the command palette; the reason is
         // the item's tooltip so a greyed-out entry says why.
         if (_gatewayItem is not null)
         {
             var action = snapshot.IsRunning ? GatewayAction.Stop : GatewayAction.Start;
             var (allowed, reason) = GatewayControl.Availability(action, snapshot, _services.Installation);
-            _gatewayItem.Header = snapshot.IsRunning ? "Stop Gateway" : "Start Gateway";
+            _gatewayItem.Header = asAdmin
+                ? GatewayControl.AdministratorTitle(action)
+                : snapshot.IsRunning ? "Stop Gateway" : "Start Gateway";
             _gatewayItem.IsEnabled = allowed;
             _gatewayItem.ToolTip = allowed ? GatewayControl.Summary(action) : reason;
         }
@@ -512,6 +542,7 @@ public sealed class TrayIconService : IDisposable
         if (_restartItem is not null)
         {
             var (allowed, reason) = GatewayControl.Availability(GatewayAction.Restart, snapshot, _services.Installation);
+            _restartItem.Header = asAdmin ? GatewayControl.AdministratorTitle(GatewayAction.Restart) : "Restart Gateway";
             _restartItem.IsEnabled = allowed;
             _restartItem.ToolTip = allowed ? GatewayControl.Summary(GatewayAction.Restart) : reason;
         }
