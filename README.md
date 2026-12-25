@@ -130,7 +130,7 @@ Other behaviour to know about:
 - **Monitor:** Alerts, Logs, Audit.
 - **Protect:** Policies, Sandboxes (explains that sandboxes run on Linux and macOS only), Skills, MCP Servers, Plugins, Tools.
 - **Discover:** Inventory, AI Discovery (with a read-only Skills view), Runtime Sensors (needs DefenseClaw 1.0 with the AI Discovery runtime planes), Registries, Agents.
-- **System:** Setup (guided wizards for connectors, LLM and guardrails, notification routing, with a Policy and Runtime section that opens Model Routing, Policies, Agent Substrate and the redaction window), Model Routing (read-only Routing, Usage and Prices tabs), Agent Substrate (requirements and copy-only commands), Activity (every command run and its output).
+- **System:** Setup (guided wizards for connectors, LLM and guardrails, notification routing, with a Policy and Runtime section that opens Model Routing, Policies, Agent Substrate and the redaction window), Model Routing (read-only Routing, Usage and Prices tabs), Agent Substrate (requirements and copy-only commands), Activity (every operator command and page query run, and its output; background alert polls are omitted).
 - **Settings:** connection, administrator mode, start at sign-in, the app's own update settings, and the CLI and file locations.
 
 The layout follows the Mac app 1.1.40. The menu bar has File, View, Go, Gateway, Actions and Help. The command palette opens with Ctrl+K.

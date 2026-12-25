@@ -127,8 +127,22 @@ workflow uses that section as the release's Highlights and fails when it is empt
   line, attention rows have an expander for the outage rule, and a protected-file change says "Attribution is by time." The Hook fail mode
   row reads "not saved, policy tier decides" where that rule applies. The Settings auto-start row lists when the gateway is not started.
 - First run: the "policy" fail mode choice now says it keeps a mode saved earlier, and that other hook failures always block.
+- Pages load faster: Overview, Model Routing, AI Runtime Sensors, Policies, Inventory and Setup run their reads side by side, and audit totals
+  that have not changed are not read again.
+- Long lists update in one step instead of row by row, and Logs no longer updates the screen while it is hidden.
+- Startup does less: the update and start-at-sign-in checks run in the background, log files open only when Logs does, and window icons are
+  kept between launches.
+- The app is set to use less memory, and the download leaves out languages it does not use.
+- Background alert checks are no longer listed in Activity. Commands you run and page reads still are.
+- Administrator mode: Stop goes straight to the administrator stop when the running gateway is the app's administrator copy, and the window
+  shows progress while the gateway starts, stops or restarts.
 
 ### Fixed
+- Tray menu: the first right-click opens on the monitor you clicked, not another one.
+- Gateway start, stop and restart are labelled "as Administrator" in the tray, the Gateway menu, the command palette and Overview Diagnostics
+  while administrator mode is active.
+- Installer: `install.ps1 -Version` warns when GitHub's API cannot be reached, because it then cannot tell whether that version is a draft or
+  a pre-release.
 - Runtime update check: when GitHub's API refuses or does not answer (its anonymous rate limit is shared per IP address), the app reads the latest release from the repository's release page instead, accepting only a redirect to this repository's own tag with a valid version; the installer's checksum and signature checks are unchanged.
 - A failed update check is no longer shown as "Up to date": Settings, the Updates window, the banner and the app's own update row say "Could not check" with the reason and the age of the last good check.
 - With the gateway stopped: Settings shows the installed runtime version from the CLI ("1.0.12 (from the CLI)") and no longer says "Up to date" beside "Not detected"; Model Routing says the gateway is not running at once, keeps the Prices tab, and reads again when the gateway is back.
