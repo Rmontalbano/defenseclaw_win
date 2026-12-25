@@ -127,6 +127,7 @@ param(
             }
             catch {
                 Write-Host "    GitHub API unavailable ($($_.Exception.Message)); falling back to direct release URLs for $requestedTag." -ForegroundColor Yellow
+                Write-Host "    Warning: could not verify whether $requestedTag is a draft or pre-release because the GitHub API could not be reached." -ForegroundColor Yellow
             }
         }
         else {
