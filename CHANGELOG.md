@@ -13,7 +13,7 @@ workflow uses that section as the release's Highlights and fails when it is empt
   the same panels, setup flows, policy and inventory views, and runtime views, with every state-changing action reviewed and
   shown in the Activity panel before it runs.
 - Support for DefenseClaw 1.0: the app detects which runtime is installed and only offers the features that runtime has.
-  It covers the 1.0 releases 1.0.0 to 1.0.13; a feature added by a later release is offered only when the installed runtime has it.
+  It covers the 1.0 releases 1.0.0 to 1.0.14; a feature added by a later release is offered only when the installed runtime has it.
 - DefenseClaw 1.0.7: the Decision model card (`setup decision-model`, including which connectors it answers alone); an Overview row
   when the audit store is over its size cap; a "not enforced" row for a connector the gateway did not start, with reviewed Remove and
   Restart; hook refusals during a gateway outage labelled in Logs and Audit; JUDGE-UNAVAILABLE-ESCALATED labelled wherever its rule id appears; the per-user
@@ -92,6 +92,9 @@ workflow uses that section as the release's Highlights and fails when it is empt
   `ai_discovery.runtime.enable_file_drop_detection`, `ai_discovery.runtime.file_drop_roots`, `guardrail.detection_strategy_tool_result`,
   `guardrail.semantic_tool_result_threshold`) and updates its profile-assignments note when `guardrail.profile_selection` is `priority`. Rollback advice
   knows the eight 1.0.13 config keys and Plane D (`ai_discovery.runtime.planes`).
+- DefenseClaw 1.0.14: recognised. While an Emergency Stop (Preview) is active, Overview says so in the first row of "What needs attention", with what
+  its mode does and a command that shows the details. It also says when the stop's saved state is damaged, because the gateway then blocks every
+  agent. The config editor has hints for the `emergency_stop` keys, and rollback advice covers them. The app does not start or release a stop.
 - Overview and tray, runtimes 1.0.10 and later: Hook Calls counts the allows the runtime keeps only as a `hook_decision` row. Each call counts once and totals on
   older runtimes are unchanged. The number shows "+" while rows are still being counted or the count is not exact.
 - Layout follows the Mac app 1.1.40. The sidebar has Overview above four groups: Monitor (Alerts, Logs, Audit), Protect (Policies, Sandboxes, Skills,

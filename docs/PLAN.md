@@ -2,7 +2,7 @@
 
 > [!NOTE]
 > Historical design spec (July 2026, DefenseClaw 0.8.7 baseline, pre-implementation). Kept for context.
-> The repository ships under the Apache-2.0 license ([LICENSE](../LICENSE)), supports DefenseClaw 0.8.10 and 1.0.0–1.0.13 ([README.md](../README.md)), and follows the Mac-aligned folder layout ([MAC-WINDOWS-SURFACE-MAP.md](MAC-WINDOWS-SURFACE-MAP.md)).
+> The repository ships under the Apache-2.0 license ([LICENSE](../LICENSE)), supports DefenseClaw 0.8.10 and 1.0.0–1.0.14 ([README.md](../README.md)), and follows the Mac-aligned folder layout ([MAC-WINDOWS-SURFACE-MAP.md](MAC-WINDOWS-SURFACE-MAP.md)).
 
 ## Context
 

@@ -198,6 +198,10 @@ public sealed class GatewayHealth
     [JsonIgnore]
     public PolicyReloadHealth? PolicyReload => PolicyReloadHealth.From(AdditionalData);
 
+    /// <summary>The Emergency Stop in force (1.0.14), or null. Read from <see cref="AdditionalData"/> like the two above.</summary>
+    [JsonIgnore]
+    public EmergencyStopHealth? EmergencyStop => EmergencyStopHealth.From(AdditionalData);
+
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? AdditionalData { get; init; }
 

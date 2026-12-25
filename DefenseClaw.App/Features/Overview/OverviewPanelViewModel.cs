@@ -811,6 +811,9 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
     {
         var rows = new List<AttentionRow>();
 
+        // 1.0.14: an Emergency Stop comes first, because it is why agents are blocked. Built in OverviewPanelViewModel.EmergencyStop.cs.
+        AppendEmergencyStopAttention(rows, snapshot);
+
         if (Services.ConfigLoadError is { Length: > 0 } configError)
         {
             rows.Add(new AttentionRow
