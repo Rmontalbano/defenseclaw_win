@@ -353,6 +353,12 @@ public enum RuntimeCapability
     /// <c>guardrail.semantic_tool_result_threshold</c> and <c>enterprise.owner_selection</c>. Judged from the runtime's version (1.0.13 or later).
     /// </summary>
     Config1013Keys,
+
+    /// <summary>
+    /// The config keys of 1.0.14, all under Emergency Stop (Preview): <c>emergency_stop.enabled</c>, <c>emergency_stop.signed_inbox</c> and <c>emergency_stop.layers.{sandbox,process,kernel,egress}</c>.
+    /// Judged from the runtime's version (1.0.14 or later).
+    /// </summary>
+    Config1014Keys,
 }
 
 /// <summary>Names, the verified commit and the one sentence a hidden feature carries.</summary>
@@ -435,6 +441,7 @@ public static class RuntimeCapabilityCatalog
         RuntimeCapability.RuntimeVisibilityPlaneD => "AI Discovery runtime visibility (Plane D, 1.0.13)",
         RuntimeCapability.PriorityProfileSelection => "Priority guardrail profile selection (1.0.13)",
         RuntimeCapability.Config1013Keys => "Config keys of 1.0.13",
+        RuntimeCapability.Config1014Keys => "Config keys of 1.0.14",
         _ => capability.ToString(),
     };
 
@@ -510,6 +517,7 @@ public static class RuntimeCapabilityCatalog
         RuntimeCapability.RuntimeVisibilityPlaneD => "1.0.13 or later: 'agent discovery runtime enable' takes --enable-runtime-visibility/--no-enable-runtime-visibility and ai_discovery.runtime.planes accepts 'd'",
         RuntimeCapability.PriorityProfileSelection => "1.0.13 or later: guardrail.profile_selection supports 'priority' (lowest guardrail.profiles.*.priority wins) alongside the default 'strictest'",
         RuntimeCapability.Config1013Keys => "1.0.13 or later: the schema has guardrail.profile_selection, guardrail.profiles.*.priority, guardrail.profiles.*.machine_overlay, ai_discovery.runtime.enable_file_drop_detection, ai_discovery.runtime.file_drop_roots, guardrail.detection_strategy_tool_result, guardrail.semantic_tool_result_threshold and enterprise.owner_selection",
+        RuntimeCapability.Config1014Keys => "1.0.14 or later: the schema has emergency_stop.enabled, emergency_stop.signed_inbox and emergency_stop.layers (sandbox, process, kernel, egress)",
         _ => string.Empty,
     };
 }

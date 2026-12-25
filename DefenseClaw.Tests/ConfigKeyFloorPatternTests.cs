@@ -53,7 +53,7 @@ public class ConfigKeyFloorPatternTests
     {
         var floors = ConfigKeyFloors.Floors;
 
-        Assert.Equal(112, floors.Count);
+        Assert.Equal(113, floors.Count);
         Assert.Equal(
             ["decision_model", "decision_model.hook_connectors", "observability.local.max_store_mb", "guardrail.judge.max_parallel", "guardrail.protected_files", "guardrail.judge.extra_body"],
             floors.Take(6).Select(static f => f.Key));
@@ -65,7 +65,9 @@ public class ConfigKeyFloorPatternTests
         Assert.Equal("openshell.image.pull_policy", floors[92].Key);
         Assert.Equal("substrate.secrets[].inject.allow_echo", floors[103].Key);
         Assert.Equal("guardrail.detection_strategy_tool_result", floors[104].Key);
-        Assert.Equal("enterprise.owner_selection", floors[^1].Key);
+        Assert.Equal("enterprise.owner_selection", floors[111].Key);
+        Assert.Equal("emergency_stop", floors[^1].Key);
+        Assert.Equal(new Version(1, 0, 14), floors[^1].FirstRelease);
         Assert.Equal(floors.Count, floors.Select(static f => f.Key).Distinct(StringComparer.Ordinal).Count());
     }
 

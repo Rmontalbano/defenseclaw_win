@@ -150,6 +150,9 @@ public static class ConfigKeyFloors
         new("guardrail.profiles.*.priority", Since(13)),
         new("guardrail.profiles.*.machine_overlay", Since(13)),
         new("enterprise.owner_selection", Since(13)),
+
+        // cli/defenseclaw/upgrade_shim.py@1.0.14:200 (NEWER_CONFIG_KEYS): the one entry it adds since 1.0.13, the whole block.
+        new("emergency_stop", Since(14)),
     ];
 
     /// <summary>

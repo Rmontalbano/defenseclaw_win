@@ -347,7 +347,7 @@ public class ConfigFieldCatalogTests
         {
             var info = (ConfigFieldCatalog.Resolve(path, Windows)
                 ?? ConfigFieldCatalog.Resolve(path, Windows with { Keys104 = true })
-                ?? ConfigFieldCatalog.Resolve(path, Windows with { Keys104 = true, JudgeExtraBody = true, OpenAiCompatibleProviders = true, OpenShellMiddlewareRetired = true, Config1011Keys = true, Config1013Keys = true }))!;
+                ?? ConfigFieldCatalog.Resolve(path, Windows with { Keys104 = true, JudgeExtraBody = true, OpenAiCompatibleProviders = true, OpenShellMiddlewareRetired = true, Config1011Keys = true, Config1013Keys = true, Config1014Keys = true }))!;
 
             if (info.IsChoice)
             {

@@ -96,6 +96,9 @@ public static class RuntimeProbe
     /// <summary>The 1.0.13 release: Plane D runtime visibility, priority guardrail profile selection, and the 1.0.13 config keys.</summary>
     public static readonly Version Release1013 = new(1, 0, 13);
 
+    /// <summary>The 1.0.14 release: Emergency Stop (Preview) and its config keys.</summary>
+    public static readonly Version Release1014 = new(1, 0, 14);
+
     /// <summary>The version that added <c>guardrail use-pack --repin --yes</c> (cmd_guardrail.py at tag 1.0.4; absent at 1.0.3).</summary>
     internal static readonly Version RepinVersion = new(1, 0, 4);
 
@@ -467,6 +470,12 @@ public static class RuntimeProbe
             present.Add(RuntimeCapability.RuntimeVisibilityPlaneD);
             present.Add(RuntimeCapability.PriorityProfileSelection);
             present.Add(RuntimeCapability.Config1013Keys);
+        }
+
+        // 1.0.14 adds the emergency_stop config keys: the version decides, on the same terms as above.
+        if (identity.ParsedVersion is { } release1014 && release1014 >= Release1014 && (root.Count > 0 || setup.Count > 0))
+        {
+            present.Add(RuntimeCapability.Config1014Keys);
         }
 
         if (HasAll(setup, RegistryMarkers))

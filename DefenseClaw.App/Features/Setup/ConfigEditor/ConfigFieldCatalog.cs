@@ -37,12 +37,13 @@ public sealed record ConfigFieldInfo(string Hint, IReadOnlyList<string>? Options
 /// <param name="OpenShellMiddlewareRetired">The runtime retired <c>openshell.middleware.enabled</c> (<see cref="DefenseClaw.Core.Runtime.RuntimeCapability.OpenShellMiddlewareRetired"/>, 1.0.8): the form shows it read-only and warns that it does nothing.</param>
 /// <param name="Config1011Keys">The runtime has the config keys 1.0.11 added (<see cref="DefenseClaw.Core.Runtime.RuntimeCapability.Config1011Keys"/>): <c>ai_discovery.include_skill_content_hashes</c>, <c>ai_discovery.include_skill_manifests</c> and <c>guardrail.include_hook_event_content</c> are in the catalogue; releases before 1.0.11 refuse a config that carries them, so without the flag they are not offered.</param>
 /// <param name="Config1013Keys">The runtime has the config keys 1.0.13 added (<see cref="DefenseClaw.Core.Runtime.RuntimeCapability.Config1013Keys"/>): <c>guardrail.profile_selection</c>, <c>guardrail.profiles.*.priority</c>, <c>guardrail.profiles.*.machine_overlay</c>, <c>ai_discovery.runtime.enable_file_drop_detection</c>, <c>ai_discovery.runtime.file_drop_roots</c>, <c>guardrail.detection_strategy_tool_result</c> and <c>guardrail.semantic_tool_result_threshold</c> are in the catalogue; without the flag they are not offered.</param>
-public sealed record ConfigChoiceProfile(string OsName, bool ExtendedConnectors, bool ConnectorsRetired = false, bool SavedFailModeIgnored = false, bool Keys104 = false, bool SavedFailModeWins = false, bool JudgeExtraBody = false, bool OpenAiCompatibleProviders = false, bool OpenShellMiddlewareRetired = false, bool OpenClawNativeWindows = false, bool Config1011Keys = false, bool Config1013Keys = false)
+/// <param name="Config1014Keys">The runtime has the config keys 1.0.14 added (<see cref="DefenseClaw.Core.Runtime.RuntimeCapability.Config1014Keys"/>): the <c>emergency_stop</c> block is in the catalogue; without the flag it is not offered.</param>
+public sealed record ConfigChoiceProfile(string OsName, bool ExtendedConnectors, bool ConnectorsRetired = false, bool SavedFailModeIgnored = false, bool Keys104 = false, bool SavedFailModeWins = false, bool JudgeExtraBody = false, bool OpenAiCompatibleProviders = false, bool OpenShellMiddlewareRetired = false, bool OpenClawNativeWindows = false, bool Config1011Keys = false, bool Config1013Keys = false, bool Config1014Keys = false)
 {
     /// <summary>This machine's operating system, with the 0.8.10 connector set: what the editor uses until the runtime says otherwise.</summary>
     public static ConfigChoiceProfile ForHost(bool extendedConnectors = false, bool connectorsRetired = false, bool savedFailModeIgnored = false, bool keys104 = false, bool savedFailModeWins = false,
-        bool judgeExtraBody = false, bool openAiCompatibleProviders = false, bool openShellMiddlewareRetired = false, bool openClawNativeWindows = false, bool config1011Keys = false, bool config1013Keys = false) =>
-        new(HostOsName(), extendedConnectors, connectorsRetired, savedFailModeIgnored, keys104, savedFailModeWins, judgeExtraBody, openAiCompatibleProviders, openShellMiddlewareRetired, openClawNativeWindows, config1011Keys, config1013Keys);
+        bool judgeExtraBody = false, bool openAiCompatibleProviders = false, bool openShellMiddlewareRetired = false, bool openClawNativeWindows = false, bool config1011Keys = false, bool config1013Keys = false, bool config1014Keys = false) =>
+        new(HostOsName(), extendedConnectors, connectorsRetired, savedFailModeIgnored, keys104, savedFailModeWins, judgeExtraBody, openAiCompatibleProviders, openShellMiddlewareRetired, openClawNativeWindows, config1011Keys, config1013Keys, config1014Keys);
 
     /// <summary>Windows with the 0.8.10 connector set: this app's own profile when no runtime has been probed.</summary>
     public static ConfigChoiceProfile Windows { get; } = new("windows", false);
@@ -460,6 +461,14 @@ public static class ConfigFieldCatalog
         Add("guardrail.profiles.*.machine_overlay", new Entry(c => $"Machine overlay key for {c[0]} on standalone managed devices (Preview).", Available: static p => p.Config1013Keys));
         Add("guardrail.detection_strategy_tool_result", new Entry(_ => "Tool-result detection strategy. Semantic modes are Linux/macOS CUDA preview and are refused on Windows and managed installs.", _ => new[] { string.Empty, "regex_only", "regex_and_semantic", "semantic_only" }, Available: static p => p.Config1013Keys));
         Add("guardrail.semantic_tool_result_threshold", new Entry(_ => "Score threshold for local semantic tool-result detection (Linux/macOS CUDA preview; refused on Windows).", Available: static p => p.Config1013Keys));
+
+        // ---- Emergency Stop (1.0.14, Preview): internal/config/emergency_stop.go@1.0.14
+        Add("emergency_stop.enabled", new Entry(_ => "Allow a new Emergency Stop to be started. Off refuses new ones; releasing one still works. Default on.", Available: static p => p.Config1014Keys));
+        Add("emergency_stop.signed_inbox", new Entry(_ => "Managed computers only. Accept signed stop files from a drop-in folder. Default off.", Available: static p => p.Config1014Keys));
+        Add("emergency_stop.layers.sandbox", new Entry(_ => "Let a stop refuse and stop sandboxes. Default auto.", _ => new[] { "auto", "off" }, Available: static p => p.Config1014Keys));
+        Add("emergency_stop.layers.process", new Entry(_ => "Let a contain or terminate stop freeze or end agent processes. Default auto.", _ => new[] { "auto", "off" }, Available: static p => p.Config1014Keys));
+        Add("emergency_stop.layers.kernel", new Entry(_ => "Managed Linux only. Let a stop block agent programs in the kernel. Default auto.", _ => new[] { "auto", "off" }, Available: static p => p.Config1014Keys));
+        Add("emergency_stop.layers.egress", new Entry(_ => "Reserved for a host firewall layer that 1.0.14 does not have yet. Default off.", _ => new[] { "auto", "off" }, Available: static p => p.Config1014Keys));
 
         // ---- Guardrail, one connector's overrides: _per_connector_guardrail_fields, setup.py:5688-5834
         Add("guardrail.connectors.*.mode", new Entry(c => $"Per-connector mode for {c[0]} (blank inherits the global mode).", _ => new[] { "observe", "action" }));
