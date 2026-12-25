@@ -78,6 +78,7 @@
                            TitleToolTip="{Binding Description}"
                            Caption="{Binding CaptionText}"
                            HasSearch="True"
+                           SearchDelay="200"
                            SearchText="{Binding FilterText}"
                            SearchPlaceholder="Filter agents…"
                            SearchAutomationName="Filter agents"

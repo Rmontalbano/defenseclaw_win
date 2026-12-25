@@ -822,11 +822,12 @@
                             Margin="0,8,0,0"
                             MaxHeight="150"
                             Visibility="{Binding HasPreviewOutput, Converter={StaticResource BoolToVisibility}}">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                            <TextBox Style="{StaticResource DcMonoTextBox}"
-                                     AutomationProperties.Name="Preview output"
-                                     Text="{Binding PreviewOutput, Mode=OneWay}" />
-                        </ScrollViewer>
+                        <TextBox Style="{StaticResource DcMonoTextBox}"
+                                 MaxHeight="134"
+                                 VerticalScrollBarVisibility="Auto"
+                                 HorizontalScrollBarVisibility="Auto"
+                                 AutomationProperties.Name="Preview output"
+                                 Text="{Binding PreviewOutput, Mode=OneWay}" />
                     </Border>
 
                     <ui:InfoBar Margin="0,8,0,0"

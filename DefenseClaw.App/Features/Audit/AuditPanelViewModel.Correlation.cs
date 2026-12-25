@@ -415,11 +415,15 @@ public sealed partial class AuditPanelViewModel
                 events = events.Where(ActionableRule.IsActionable).ToList();
             }
 
-            var text = AuditExport.Serialize(events, format);
-
             // Excel reads a BOM-less CSV as the system code page; JSON is UTF-8 by definition, where a BOM is noise.
             var encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: format == AuditExportFormat.Csv);
-            await File.WriteAllTextAsync(path, text, encoding, token);
+            await Task.Run(
+                async () =>
+                {
+                    var text = AuditExport.Serialize(events, format);
+                    await File.WriteAllTextAsync(path, text, encoding, token).ConfigureAwait(false);
+                },
+                token);
 
             var written = events.Count.ToString("N0", CultureInfo.CurrentCulture);
             var total = totalRead is null ? (int?)null : await totalRead;

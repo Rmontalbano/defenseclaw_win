@@ -115,8 +115,10 @@ public sealed partial class ReadinessViewModel : ObservableObject
     /// <summary>Re-reads the doctor cache (a small file) and rebuilds. For activation and Refresh, not for a timer.</summary>
     public async Task ReloadAsync()
     {
-        _doctorMissing = await ReadDoctorMissingAsync().ConfigureAwait(true);
-        await RefreshCoworkAsync().ConfigureAwait(true);
+        var doctorTask = ReadDoctorMissingAsync();
+        var coworkTask = RefreshCoworkAsync();
+        await Task.WhenAll(doctorTask, coworkTask).ConfigureAwait(true);
+        _doctorMissing = await doctorTask.ConfigureAwait(true);
         Rebuild();
     }
 
@@ -256,8 +258,7 @@ public sealed partial class ReadinessViewModel : ObservableObject
     {
         // A restart the fix ran has already cleared the restart queue: the runner told it (RestartQueue.Note), and the rows read the queue.
         // A fix may change the credential list (doctor --fix) and the config the rows read: take both again.
-        await _credentials.RefreshAsync().ConfigureAwait(true);
-        await ReloadAsync().ConfigureAwait(true);
+        await Task.WhenAll(_credentials.RefreshAsync(), ReloadAsync()).ConfigureAwait(true);
     }
 
     private async Task DefaultOpenWizardAsync(string target)

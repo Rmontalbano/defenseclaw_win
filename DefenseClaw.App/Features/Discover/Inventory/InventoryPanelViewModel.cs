@@ -148,6 +148,8 @@ public sealed partial class InventoryPanelViewModel : PanelViewModelBase
 
     private bool _loadRunning;
     private DateTimeOffset? _loadedAt;
+    private bool _componentsFilterDirty;
+    private bool _bomSearchDirty;
 
     /// <summary>The load the table browser is currently waiting on; cancelled when the selection changes.</summary>
     private CancellationTokenSource? _browseCts;
@@ -305,9 +307,18 @@ public sealed partial class InventoryPanelViewModel : PanelViewModelBase
 
     partial void OnSearchTextChanged(string value)
     {
-        ComponentsView.Refresh();
-        UpdateEmptyState();
-        BomBrowser.SearchText = value;
+        if (IsBomView)
+        {
+            _componentsFilterDirty = true;
+            _bomSearchDirty = false;
+            BomBrowser.SearchText = value;
+        }
+        else
+        {
+            ComponentsView.Refresh();
+            UpdateEmptyState();
+            _bomSearchDirty = true;
+        }
     }
 
     partial void OnGroupByChanged(string value)
@@ -415,10 +426,12 @@ public sealed partial class InventoryPanelViewModel : PanelViewModelBase
                 // Normal until AI discovery has run once, so this is an empty state, not a warning.
                 DatabaseMissing = true;
                 _allComponents.Clear();
+                ComponentsView.Refresh();
+
+                _componentsFilterDirty = false;
                 Tables.Clear();
                 ScanNote = null;
                 UsingFallbackView = false;
-                ComponentsView.Refresh();
                 StatusMessage = $"No inventory.db yet · as of {DateTimeOffset.Now.ToString("HH:mm", CultureInfo.InvariantCulture)}";
                 _loadedAt = DateTimeOffset.Now;
                 HasLoaded = true;
@@ -430,11 +443,21 @@ public sealed partial class InventoryPanelViewModel : PanelViewModelBase
 
             // The table list and its counts are the expensive part (a capped COUNT on a multi-million-row
             // table); the activation catch-up only refreshes the rollup, and Refresh does everything.
-            IReadOnlyList<InventoryTable>? tables = null;
+            Task<IReadOnlyList<InventoryTable>>? tablesTask = null;
             if (refreshTables || Tables.Count == 0)
             {
-                tables = await Services.Inventory.ListTablesAsync(cancellationToken).ConfigureAwait(true);
+                tablesTask = Services.Inventory.ListTablesAsync(cancellationToken);
+            }
 
+            // The rollup for the latest full scan — not a browse of ai_components_v, which is 14-20 s
+            // and history-inflated. null = this database lacks the layout it is built from.
+            var rollupTask = Services.Inventory.GetLatestComponentsAsync(cancellationToken);
+            await Task.WhenAll(tablesTask ?? Task.CompletedTask, rollupTask).ConfigureAwait(true);
+
+            IReadOnlyList<InventoryTable>? tables = null;
+            if (tablesTask is not null)
+            {
+                tables = await tablesTask.ConfigureAwait(true);
                 Tables.Clear();
                 foreach (var table in tables)
                 {
@@ -442,9 +465,7 @@ public sealed partial class InventoryPanelViewModel : PanelViewModelBase
                 }
             }
 
-            // The rollup for the latest full scan — not a browse of ai_components_v, which is 14-20 s
-            // and history-inflated. null = this database lacks the layout it is built from.
-            var rollup = await Services.Inventory.GetLatestComponentsAsync(cancellationToken).ConfigureAwait(true);
+            var rollup = await rollupTask.ConfigureAwait(true);
 
             _allComponents.Clear();
             if (rollup is null)
@@ -464,6 +485,8 @@ public sealed partial class InventoryPanelViewModel : PanelViewModelBase
             }
 
             ComponentsView.Refresh();
+
+            _componentsFilterDirty = false;
             _loadedAt = DateTimeOffset.Now;
             var asOf = _loadedAt.Value.ToString("HH:mm", CultureInfo.InvariantCulture);
             StatusMessage = rollup is null
@@ -476,7 +499,7 @@ public sealed partial class InventoryPanelViewModel : PanelViewModelBase
             // a capped COUNT on a multi-million-row table (ai_signals on this box) is not free.
             if (tables is not null)
             {
-                _ = LoadTableCountsAsync(tables.Select(t => t.Name).ToArray(), cancellationToken);
+                _ = LoadTableCountsAsync(tables, cancellationToken);
             }
         }
         catch (Exception ex) when (ex is IOException or SqliteException or UnauthorizedAccessException)
@@ -500,11 +523,53 @@ public sealed partial class InventoryPanelViewModel : PanelViewModelBase
     /// estimate labelled as one (<c>~4,907,787</c>), a view shows <c>n/a</c> without being queried,
     /// and a count that fails shows <c>n/a</c> too — the table itself still browses.
     /// </summary>
-    private async Task LoadTableCountsAsync(IReadOnlyList<string> tableNames, CancellationToken cancellationToken)
+    private async Task LoadTableCountsAsync(IReadOnlyList<InventoryTable> tables, CancellationToken cancellationToken)
     {
-        foreach (var name in tableNames)
+        var byName = new Dictionary<string, InventoryTableSummary>(Tables.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var summary in Tables)
         {
-            if (cancellationToken.IsCancellationRequested)
+            _ = byName.TryAdd(summary.Name, summary);
+        }
+
+        var toCount = new List<(string Name, InventoryTableSummary? Summary)>(tables.Count);
+        foreach (var table in tables)
+        {
+            byName.TryGetValue(table.Name, out var summary);
+            if (table.IsView)
+            {
+                if (summary is not null)
+                {
+                    summary.RowCount = InventoryRowCount.NotCounted;
+                }
+
+                continue;
+            }
+
+            toCount.Add((table.Name, summary));
+        }
+
+        if (toCount.Count == 0)
+        {
+            return;
+        }
+
+        using var throttle = new SemaphoreSlim(3, 3);
+        var tasks = new Task[toCount.Count];
+        for (var i = 0; i < toCount.Count; i++)
+        {
+            var entry = toCount[i];
+            tasks[i] = CountOneAsync(entry.Name, entry.Summary, throttle, cancellationToken);
+        }
+
+        await Task.WhenAll(tasks).ConfigureAwait(true);
+
+        async Task CountOneAsync(string name, InventoryTableSummary? summary, SemaphoreSlim gate, CancellationToken token)
+        {
+            try
+            {
+                await gate.WaitAsync(token).ConfigureAwait(true);
+            }
+            catch (OperationCanceledException)
             {
                 return;
             }
@@ -512,7 +577,7 @@ public sealed partial class InventoryPanelViewModel : PanelViewModelBase
             InventoryRowCount count;
             try
             {
-                count = await Services.Inventory.CountRowsAsync(name, cancellationToken).ConfigureAwait(true);
+                count = await Services.Inventory.CountRowsAsync(name, token).ConfigureAwait(true);
             }
             catch (OperationCanceledException)
             {
@@ -522,8 +587,11 @@ public sealed partial class InventoryPanelViewModel : PanelViewModelBase
             {
                 count = InventoryRowCount.NotCounted;
             }
+            finally
+            {
+                _ = gate.Release();
+            }
 
-            var summary = Tables.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase));
             if (summary is not null)
             {
                 summary.RowCount = count;

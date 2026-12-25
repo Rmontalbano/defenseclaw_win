@@ -217,23 +217,25 @@
                                 <Border Grid.Column="0" Style="{StaticResource DiffWell}" Tag="Before">
                                     <StackPanel>
                                         <TextBlock Style="{StaticResource DiffHeading}" Tag="Before" Text="− Before" />
-                                        <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
-                                            <TextBox Style="{StaticResource DcMonoTextBox}"
-                                                     TextWrapping="NoWrap"
-                                                     AutomationProperties.Name="Before"
-                                                     Text="{Binding BeforeText, Mode=OneWay}" />
-                                        </ScrollViewer>
+                                        <TextBox Style="{StaticResource DcMonoTextBox}"
+                                                 MaxHeight="360"
+                                                 VerticalScrollBarVisibility="Auto"
+                                                 HorizontalScrollBarVisibility="Auto"
+                                                 TextWrapping="NoWrap"
+                                                 AutomationProperties.Name="Before"
+                                                 Text="{Binding BeforeText, Mode=OneWay}" />
                                     </StackPanel>
                                 </Border>
                                 <Border Grid.Column="2" Style="{StaticResource DiffWell}" Tag="After">
                                     <StackPanel>
                                         <TextBlock Style="{StaticResource DiffHeading}" Tag="After" Text="+ After" />
-                                        <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
-                                            <TextBox Style="{StaticResource DcMonoTextBox}"
-                                                     TextWrapping="NoWrap"
-                                                     AutomationProperties.Name="After"
-                                                     Text="{Binding AfterText, Mode=OneWay}" />
-                                        </ScrollViewer>
+                                        <TextBox Style="{StaticResource DcMonoTextBox}"
+                                                 MaxHeight="360"
+                                                 VerticalScrollBarVisibility="Auto"
+                                                 HorizontalScrollBarVisibility="Auto"
+                                                 TextWrapping="NoWrap"
+                                                 AutomationProperties.Name="After"
+                                                 Text="{Binding AfterText, Mode=OneWay}" />
                                     </StackPanel>
                                 </Border>
                             </Grid>
@@ -244,17 +246,40 @@
                                     Visibility="{Binding ShowUnified, Converter={StaticResource BoolToVisibility}}">
                             <ctl:DcCardHeader Margin="0,0,0,6" Symbol="ArrowSwap24" Section="Observe" Content="Diff" />
                             <Border Style="{StaticResource DcCodeBlock}" Padding="0,4">
-                                <ScrollViewer MaxHeight="420" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
-                                    <ItemsControl ItemsSource="{Binding UnifiedLines}" AutomationProperties.Name="Unified diff">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Border Style="{StaticResource UnifiedLine}">
-                                                    <TextBlock Style="{StaticResource DcMono}" Text="{Binding Text}" />
-                                                </Border>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </ScrollViewer>
+                                <ListBox ItemsSource="{Binding UnifiedLines}"
+                                         AutomationProperties.Name="Unified diff"
+                                         MaxHeight="420"
+                                         BorderThickness="0"
+                                         Background="Transparent"
+                                         HorizontalContentAlignment="Stretch"
+                                         ScrollViewer.CanContentScroll="True"
+                                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                                         VirtualizingPanel.IsVirtualizing="True"
+                                         VirtualizingPanel.VirtualizationMode="Recycling">
+                                    <ListBox.ItemContainerStyle>
+                                        <Style TargetType="{x:Type ListBoxItem}">
+                                            <Setter Property="Padding" Value="0" />
+                                            <Setter Property="MinHeight" Value="0" />
+                                            <Setter Property="Focusable" Value="False" />
+                                            <Setter Property="IsHitTestVisible" Value="False" />
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="{x:Type ListBoxItem}">
+                                                        <ContentPresenter />
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                        </Style>
+                                    </ListBox.ItemContainerStyle>
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Style="{StaticResource UnifiedLine}">
+                                                <TextBlock Style="{StaticResource DcMono}" Text="{Binding Text}" />
+                                            </Border>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
                             </Border>
                         </StackPanel>
 
@@ -263,12 +288,13 @@
                                     Visibility="{Binding ShowRecorded, Converter={StaticResource BoolToVisibility}}">
                             <ctl:DcCardHeader Margin="0,0,0,6" Symbol="Code24" Section="Observe" Content="Recorded detail" />
                             <Border Style="{StaticResource DcCodeBlock}">
-                                <ScrollViewer MaxHeight="420" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
-                                    <TextBox Style="{StaticResource DcMonoTextBox}"
-                                             TextWrapping="NoWrap"
-                                             AutomationProperties.Name="Recorded detail"
-                                             Text="{Binding RecordedText, Mode=OneWay}" />
-                                </ScrollViewer>
+                                <TextBox Style="{StaticResource DcMonoTextBox}"
+                                         MaxHeight="420"
+                                         VerticalScrollBarVisibility="Auto"
+                                         HorizontalScrollBarVisibility="Auto"
+                                         TextWrapping="NoWrap"
+                                         AutomationProperties.Name="Recorded detail"
+                                         Text="{Binding RecordedText, Mode=OneWay}" />
                             </Border>
                         </StackPanel>
 

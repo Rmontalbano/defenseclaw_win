@@ -160,6 +160,9 @@ public static class ShieldIconFactory
     /// <summary>A real tray ICO (eight sizes, 16-48 px) is ~35 KB; anything past this is not something this factory wrote.</summary>
     private const int MaxPersistedBytes = 64 * 1024;
 
+    /// <summary>A real window ICO (15 sizes, 16-256 px) is ~240 KB; anything past this is not something this factory wrote.</summary>
+    private const int MaxPersistedWindowBytes = 512 * 1024;
+
     /// <summary>How long another build's persisted icons are left alone; see <see cref="PruneStale"/>.</summary>
     private static readonly TimeSpan StaleAfter = TimeSpan.FromDays(14);
 
@@ -347,6 +350,12 @@ public static class ShieldIconFactory
                 ".ico")
             : null;
 
+    /// <summary><c>shield-{build}-window-{state}.ico</c>.</summary>
+    private static string? PersistedWindowPath(ShieldState state) =>
+        CacheDirectory is { Length: > 0 } directory
+            ? Path.Combine(directory, $"shield-{BuildKey}-window-{state.ToString().ToLowerInvariant()}.ico")
+            : null;
+
     /// <summary>
     /// The persisted ICO for <paramref name="key"/> and a fresh icon built from it, or false when
     /// there is none this build wrote, or it does not load. A bad file is deleted so it is drawn
@@ -358,6 +367,34 @@ public static class ShieldIconFactory
         icon = null!;
 
         var path = PersistedPath(key);
+        if (!TryReadPersistedBytes(path, MaxPersistedBytes, out var candidate))
+        {
+            return false;
+        }
+
+        try
+        {
+            icon = FromIcoBytes(candidate);
+            bytes = candidate;
+            return true;
+        }
+#pragma warning disable CA1031 // Whatever is wrong with the cache, drawing the icon is the answer.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            Trace.TraceWarning($"shield icon cache: ignoring {path}: {ex.Message}");
+            if (path is not null)
+            {
+                DeleteQuietly(path);
+            }
+
+            return false;
+        }
+    }
+
+    private static bool TryReadPersistedBytes(string? path, int maxBytes, out byte[] bytes)
+    {
+        bytes = Array.Empty<byte>();
         if (path is null)
         {
             return false;
@@ -371,14 +408,13 @@ public static class ShieldIconFactory
             }
 
             var candidate = File.ReadAllBytes(path);
-            if (candidate.Length is < 22 or > MaxPersistedBytes ||
+            if (candidate.Length < 22 || candidate.Length > maxBytes ||
                 candidate[0] != 0 || candidate[1] != 0 || candidate[2] != 1 || candidate[3] != 0)
             {
                 DeleteQuietly(path);
                 return false;
             }
 
-            icon = FromIcoBytes(candidate);
             bytes = candidate;
             return true;
         }
@@ -396,9 +432,10 @@ public static class ShieldIconFactory
     /// Best-effort write of a freshly encoded icon. Written beside the target and moved into place,
     /// so a launch that reads it never sees half a file and two launches never interleave.
     /// </summary>
-    private static void Persist(TrayShieldKey key, byte[] bytes)
+    private static void Persist(TrayShieldKey key, byte[] bytes) => PersistBytes(PersistedPath(key), bytes);
+
+    private static void PersistBytes(string? path, byte[] bytes)
     {
-        var path = PersistedPath(key);
         if (path is null)
         {
             return;
@@ -479,17 +516,55 @@ public static class ShieldIconFactory
     /// </summary>
     public static BitmapFrame CreateWindowIcon(ShieldState state = ShieldState.Running)
     {
-        byte[]? bytes;
+        byte[] bytes;
+        BitmapFrame? frame = null;
         lock (Gate)
         {
-            if (!WindowIconBytesCache.TryGetValue(state, out bytes))
+            if (WindowIconBytesCache.TryGetValue(state, out var cached))
             {
-                bytes = ShieldArtwork.EncodeIco(state, ShieldArtwork.WindowIconSizes);
+                bytes = cached;
+            }
+            else
+            {
+                var path = PersistedWindowPath(state);
+                byte[]? loaded = null;
+                if (TryReadPersistedBytes(path, MaxPersistedWindowBytes, out var persisted))
+                {
+                    try
+                    {
+                        frame = DecodeLargestWindowFrame(persisted);
+                        loaded = persisted;
+                    }
+#pragma warning disable CA1031 // Whatever is wrong with the cache, drawing the icon is the answer.
+                    catch (Exception ex)
+#pragma warning restore CA1031
+                    {
+                        Trace.TraceWarning($"shield icon cache: ignoring {path}: {ex.Message}");
+                        if (path is not null)
+                        {
+                            DeleteQuietly(path);
+                        }
+                    }
+                }
+
+                if (loaded is null)
+                {
+                    loaded = ShieldArtwork.EncodeIco(state, ShieldArtwork.WindowIconSizes);
+                    frame = DecodeLargestWindowFrame(loaded);
+                    PersistBytes(path, loaded);
+                }
+
+                bytes = loaded;
                 WindowIconBytesCache[state] = bytes;
             }
         }
 
-        using var stream = new MemoryStream(bytes, writable: false);
+        return frame ?? DecodeLargestWindowFrame(bytes);
+    }
+
+    private static BitmapFrame DecodeLargestWindowFrame(byte[] icoBytes)
+    {
+        using var stream = new MemoryStream(icoBytes, writable: false);
         var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
 
         // The largest frame, for anything that draws Window.Icon directly; the icon handles use all of them.

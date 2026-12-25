@@ -23,8 +23,8 @@ namespace DefenseClaw.App.ViewModels;
 /// </para>
 /// <para>
 /// <b>Lifecycle of the file streams.</b> <see cref="AppServices.GatewayLog"/> and <see cref="AppServices.WatchdogLog"/> are constructed with
-/// <c>StartAtEnd: true</c> and deliberately not started - this panel owns them. On first load it seeds each tailer from the
-/// tail of its file with <see cref="LogTailer.SeedFromTail"/> (the last 512 KB / 5,000 lines, as the TUI does), then starts live watching on both so
+/// <c>StartAtEnd: false</c> (skipping synchronous file opens at startup) and deliberately not started - this panel owns them. On first load it seeds each tailer from the
+/// tail of its file with <see cref="LogTailer.SeedFromTail"/> (the last 512 KB / 5,000 lines, as the TUI does; if an existing file is momentarily unreadable, the first live read still seeds from its tail rather than byte 0), then starts live watching on both so
 /// switching the source is instant. Both <see cref="LogTailer.LinesReceived"/> and <see cref="LogTailer.Truncated"/> fire on a background
 /// thread, so every handler marshals through <see cref="Application.Current"/>'s dispatcher. So do <see cref="LogTailer.TailFaulted"/> and
 /// <see cref="LogTailer.TailRecovered"/>: a tail that hit an error keeps retrying by itself, and while it does the panel says so in a
@@ -272,6 +272,11 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
 
         if (IsActive)
         {
+            _isPanelActive = true;
+            _ = DrainPendingLines(_gateway);
+            _ = DrainPendingLines(_watchdog);
+            RebuildComponentFilters();
+            ApplyFilters();
             BeginStructuredIfShown();
         }
     }
@@ -283,6 +288,7 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
     /// </summary>
     protected override void OnActivated()
     {
+        _isPanelActive = true;
         Services.ConnectorScope.Changed += OnConnectorScopeChanged;
 
         // The runtime may have been probed (or upgraded) while the panel was away; the redaction button follows it.
@@ -292,6 +298,16 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
         if (!_seeded)
         {
             return;
+        }
+
+        if (DrainPendingLines(_gateway) && ReferenceEquals(ActiveFileState, _gateway))
+        {
+            _projectionStale = true;
+        }
+
+        if (DrainPendingLines(_watchdog) && ReferenceEquals(ActiveFileState, _watchdog))
+        {
+            _projectionStale = true;
         }
 
         if (_projectionStale)
@@ -306,6 +322,7 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
     /// <summary>Leaving the screen stops reading the database: a read in flight is interrupted and the poll timer stops.</summary>
     protected override void OnDeactivated()
     {
+        _isPanelActive = false;
         Services.ConnectorScope.Changed -= OnConnectorScopeChanged;
         Services.Runtime.Changed -= OnRuntimeChanged;
         StopStructured();
@@ -553,6 +570,12 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
 
     private static void ClearBuffer(SourceState state)
     {
+        lock (state.PendingLock)
+        {
+            state.PendingLines?.Clear();
+            state.PendingArrived = 0;
+        }
+
         state.Buffer.Clear();
         state.Components.Clear();
         state.HasComponentless = false;
@@ -720,9 +743,31 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
     internal void AcceptTailRecovered(string source) =>
         ApplyTailRecovered(FileStateNamed(source));
 
+    private volatile bool _isPanelActive;
+
     /// <summary><see cref="LogTailer.LinesReceived"/> fires on a background poll thread.</summary>
     private void OnLinesReceived(SourceState state, IReadOnlyList<LogLine> lines)
     {
+        lock (state.PendingLock)
+        {
+            if (!_isPanelActive)
+            {
+                var pending = state.PendingLines ??= new Queue<LogLine>();
+                var start = lines.Count > MaxBufferedLines ? lines.Count - MaxBufferedLines : 0;
+                for (var i = start; i < lines.Count; i++)
+                {
+                    pending.Enqueue(lines[i]);
+                    if (pending.Count > MaxBufferedLines)
+                    {
+                        _ = pending.Dequeue();
+                    }
+                }
+
+                state.PendingArrived += lines.Count;
+                return;
+            }
+        }
+
         var dispatcher = Application.Current?.Dispatcher;
         if (dispatcher is null)
         {
@@ -730,6 +775,33 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
         }
 
         dispatcher.BeginInvoke(() => ApplyLines(state, lines));
+    }
+
+    private static bool DrainPendingLines(SourceState state)
+    {
+        LogLine[]? pending;
+        long arrived;
+        lock (state.PendingLock)
+        {
+            arrived = state.PendingArrived;
+            state.PendingArrived = 0;
+            if (state.PendingLines is null || state.PendingLines.Count == 0)
+            {
+                state.Arrived += arrived;
+                return false;
+            }
+
+            pending = state.PendingLines.ToArray();
+            state.PendingLines.Clear();
+        }
+
+        state.Arrived += arrived;
+        foreach (var line in pending)
+        {
+            Append(state, new LogEntry(line, state.StreamName));
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -765,6 +837,7 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
         var isActiveSource = ReferenceEquals(state, ActiveFileState);
         var componentsChanged = false;
         var shown = isActiveSource ? new List<LogEntry>(lines.Count) : null;
+        var disabledComponents = shown is not null ? BuildDisabledComponents() : null;
         var last = isActiveSource && DisplayedLines.Count > 0 ? DisplayedLines[^1] : null;
 
         foreach (var line in lines)
@@ -775,7 +848,7 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
             Append(state, entry);
             componentsChanged |= state.Components.Count != before || state.HasComponentless != hadComponentless;
 
-            if (shown is null || !Passes(entry))
+            if (shown is null || !Passes(entry, disabledComponents))
             {
                 continue;
             }
@@ -824,6 +897,12 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
     /// <summary><see cref="LogTailer.Truncated"/> fires on a background poll thread.</summary>
     private void OnTruncated(SourceState state)
     {
+        lock (state.PendingLock)
+        {
+            state.PendingLines?.Clear();
+            state.PendingArrived = 0;
+        }
+
         var dispatcher = Application.Current?.Dispatcher;
         if (dispatcher is null)
         {
@@ -919,20 +998,30 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
 
     private void OnComponentFilterChanged(object? sender, PropertyChangedEventArgs e) => Reproject();
 
+    private HashSet<string>? BuildDisabledComponents()
+    {
+        HashSet<string>? disabled = null;
+        foreach (var filter in ComponentFilters)
+        {
+            if (!filter.IsEnabled)
+            {
+                (disabled ??= new HashSet<string>(StringComparer.Ordinal)).Add(filter.Name);
+            }
+        }
+
+        return disabled;
+    }
+
     /// <summary>
     /// The one filter predicate, shared by the full rebuild and the append path so a line can never be shown by one and hidden by the other:
     /// the component checklist, the connector scope, the preset, the severity floor, the action and event pickers and the search text.
     /// </summary>
-    private bool Passes(LogEntry entry)
+    private bool Passes(LogEntry entry, HashSet<string>? disabledComponents)
     {
-        if (ComponentFilters.Count > 0 && !ComponentFilters.All(f => f.IsEnabled))
+        if (disabledComponents is not null)
         {
             var name = entry.HasComponent ? entry.ComponentText : NoComponentLabel;
-            var match = ComponentFilters.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.Ordinal));
-
-            // A component seen for the first time has no checkbox yet; show it, and the
-            // rebuild that follows adds it enabled.
-            if (match is not null && !match.IsEnabled)
+            if (disabledComponents.Contains(name))
             {
                 return false;
             }
@@ -985,12 +1074,13 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
         var actionable = IsActionableApplied;
         var lowSignal = 0;
 
+        var disabledComponents = BuildDisabledComponents();
         var rows = new List<LogEntry>();
         LogEntry? last = null;
         var matching = 0;
         foreach (var entry in source)
         {
-            if (!Passes(entry))
+            if (!Passes(entry, disabledComponents))
             {
                 continue;
             }
@@ -1331,6 +1421,12 @@ public sealed partial class LogsPanelViewModel : PanelViewModelBase, IAcceptsNav
 
         /// <summary>Lines the live tail has delivered over the life of the panel (the seed and a reload are not arrivals); what "+N since pause" is the difference of.</summary>
         public long Arrived { get; set; }
+
+        public object PendingLock { get; } = new();
+
+        public Queue<LogLine>? PendingLines { get; set; }
+
+        public long PendingArrived { get; set; }
     }
 
     /// <summary>One database stream: what was last read from it.</summary>

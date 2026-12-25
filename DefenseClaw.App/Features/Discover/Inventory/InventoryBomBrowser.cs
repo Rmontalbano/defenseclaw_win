@@ -440,7 +440,7 @@ public sealed partial class InventoryBomBrowser : ObservableObject
     {
         if (!_rebuilding)
         {
-            Rebuild();
+            FilterOnly();
         }
     }
 
@@ -448,7 +448,7 @@ public sealed partial class InventoryBomBrowser : ObservableObject
     {
         if (!_rebuilding)
         {
-            Rebuild();
+            FilterOnly();
         }
     }
 
@@ -467,6 +467,22 @@ public sealed partial class InventoryBomBrowser : ObservableObject
     private bool Collected(IReadOnlyList<InventoryBomConnector> connectors, InventoryBomKind kind) =>
         (_scanned.Count == 0 || _scanned.Contains(kind)) && connectors.All(c => c.Count(kind) is not { Collected: false });
 
+    private IReadOnlyList<InventoryBomConnector> _scopedConnectors = Array.Empty<InventoryBomConnector>();
+    private string _baseEmptyTitle = string.Empty;
+    private string _baseEmptyDetail = string.Empty;
+
+    private void FilterOnly()
+    {
+        var selected = SelectedRow;
+        if (IsExtrasTab)
+        {
+            PublishFilteredExtras(selected);
+            return;
+        }
+
+        PublishFilteredRows(selected);
+    }
+
     private void Rebuild()
     {
         var selected = SelectedRow;
@@ -479,11 +495,11 @@ public sealed partial class InventoryBomBrowser : ObservableObject
 
         var snapshot = Snapshot;
         var connectors = snapshot is null ? new List<InventoryBomConnector>() : snapshot.Connectors.Where(InScope).ToList();
+        _scopedConnectors = connectors;
         ShowConnectorColumn = snapshot is { HasSeveralConnectors: true };
 
         string emptyTitle = string.Empty;
         string emptyDetail = string.Empty;
-        string resultCaption = string.Empty;
 
         if (snapshot is null)
         {
@@ -531,7 +547,20 @@ public sealed partial class InventoryBomBrowser : ObservableObject
             }
         }
 
-        var shown = Filtered(connectors);
+        _baseEmptyTitle = emptyTitle;
+        _baseEmptyDetail = emptyDetail;
+        PublishFilteredRows(selected);
+    }
+
+    private void PublishFilteredRows(InventoryBomRowItem? selected)
+    {
+        var snapshot = Snapshot;
+        var connectors = _scopedConnectors;
+        var emptyTitle = _baseEmptyTitle;
+        var emptyDetail = _baseEmptyDetail;
+        var resultCaption = string.Empty;
+
+        var shown = Filtered();
         Rows.ReplaceAll(shown);
 
         if (snapshot is not null && connectors.Count > 0 && shown.Count == 0 && emptyTitle.Length == 0)
@@ -579,7 +608,7 @@ public sealed partial class InventoryBomBrowser : ObservableObject
         Columns = columns;
     }
 
-    private List<InventoryBomRowItem> Filtered(IReadOnlyList<InventoryBomConnector> connectors)
+    private List<InventoryBomRowItem> Filtered()
     {
         IEnumerable<InventoryBomRowItem> rows = _all;
         if (ActiveKind is not null && StatusFilter != "all")

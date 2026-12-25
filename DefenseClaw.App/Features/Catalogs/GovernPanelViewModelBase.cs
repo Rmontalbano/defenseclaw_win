@@ -738,14 +738,20 @@ public abstract partial class GovernPanelViewModelBase : PanelViewModelBase, IGo
             return;
         }
 
-        var stdout = partial?.Stdout ?? string.Concat(invocation.OutputLines
-            .Where(l => l.Stream == CliStream.StandardOutput)
-            .Select(l => l.Text + "\n"));
-
         List<GovernRow> rows;
         try
         {
-            rows = ParseRows(stdout);
+            List<GovernRow> ReadRows()
+            {
+                var stdout = partial?.Stdout ?? string.Concat(invocation.OutputLines
+                    .Where(l => l.Stream == CliStream.StandardOutput)
+                    .Select(l => l.Text + "\n"));
+                return ParseRows(stdout);
+            }
+
+            rows = invocation.OutputLines.Count > 250
+                ? await Task.Run(ReadRows).ConfigureAwait(true)
+                : ReadRows();
         }
         catch (Exception ex) when (ex is JsonException or FormatException)
         {

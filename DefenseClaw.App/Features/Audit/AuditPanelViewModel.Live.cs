@@ -414,24 +414,54 @@ public sealed partial class AuditPanelViewModel
 
         // Newest first, where the query's own order (retention nanos, then id, both descending) puts each: nearly always the top.
         fresh.Sort(static (a, b) => Compare(b, a));
-        var at = 0;
-        foreach (var row in fresh)
+        var pushedOut = false;
+        if (fresh.Count <= 20)
         {
-            while (at < Rows.Count && Compare(Rows[at], row) > 0)
+            var at = 0;
+            foreach (var row in fresh)
             {
+                while (at < Rows.Count && Compare(Rows[at], row) > 0)
+                {
+                    at++;
+                }
+
+                Rows.Insert(at, row);
                 at++;
             }
 
-            Rows.Insert(at, row);
-            at++;
+            // The list is a window onto the newest MaxRows: what the new rows push past the end goes, and the window says so.
+            while (Rows.Count > MaxRows)
+            {
+                Rows.RemoveAt(Rows.Count - 1);
+                pushedOut = true;
+            }
         }
-
-        // The list is a window onto the newest MaxRows: what the new rows push past the end goes, and the window says so.
-        var pushedOut = false;
-        while (Rows.Count > MaxRows)
+        else
         {
-            Rows.RemoveAt(Rows.Count - 1);
-            pushedOut = true;
+            var totalCount = Rows.Count + fresh.Count;
+            pushedOut = totalCount > MaxRows;
+            var merged = new AuditRow[Math.Min(MaxRows, totalCount)];
+            var fi = 0;
+            var ri = 0;
+            var outIdx = 0;
+            while (outIdx < merged.Length)
+            {
+                if (fi < fresh.Count && (ri >= Rows.Count || Compare(fresh[fi], Rows[ri]) >= 0))
+                {
+                    merged[outIdx++] = fresh[fi++];
+                }
+                else
+                {
+                    merged[outIdx++] = Rows[ri++];
+                }
+            }
+
+            var selected = SelectedRow;
+            Rows.ReplaceAll(merged);
+            if (selected is not null && Array.IndexOf(merged, selected) >= 0 && !ReferenceEquals(SelectedRow, selected))
+            {
+                SelectedRow = selected;
+            }
         }
 
         if (pushedOut)

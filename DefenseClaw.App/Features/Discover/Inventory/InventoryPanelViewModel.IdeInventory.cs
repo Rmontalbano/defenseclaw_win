@@ -41,7 +41,19 @@ public sealed partial class InventoryPanelViewModel
     {
         if (value == ViewBom)
         {
+            if (_bomSearchDirty)
+            {
+                _bomSearchDirty = false;
+                BomBrowser.SearchText = SearchText;
+            }
+
             _ = LoadBomExtrasSafelyAsync();
+        }
+        else if (_componentsFilterDirty)
+        {
+            _componentsFilterDirty = false;
+            ComponentsView.Refresh();
+            UpdateEmptyState();
         }
     }
 

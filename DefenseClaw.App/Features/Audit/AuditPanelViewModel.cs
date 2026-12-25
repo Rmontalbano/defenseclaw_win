@@ -193,7 +193,7 @@ public sealed partial class AuditPanelViewModel : PanelViewModelBase, IAcceptsNa
     public override string Description =>
         "Audit events by bucket, severity, connector and time. Read-only.";
 
-    public ObservableCollection<AuditRow> Rows { get; } = new();
+    public BatchObservableCollection<AuditRow> Rows { get; } = new();
 
     public ObservableCollection<string> Buckets { get; } = new();
 
@@ -642,29 +642,48 @@ public sealed partial class AuditPanelViewModel : PanelViewModelBase, IAcceptsNa
                 return;
             }
 
+            var truncated = false;
+            var hookGate = HookGate;
             if (!append)
             {
                 _shown = null;
-                Rows.Clear();
                 HiddenCount = 0;
+                var next = new List<AuditRow>(Math.Min(page.Events.Count, MaxRows));
+                foreach (var row in page.Events)
+                {
+                    if (platformOnly && row.Connector is not null)
+                    {
+                        continue;
+                    }
+
+                    if (next.Count >= MaxRows)
+                    {
+                        truncated = true;
+                        break;
+                    }
+
+                    next.Add(new AuditRow(row, hookGate));
+                }
+
+                Rows.ReplaceAll(next.ToArray());
             }
-
-            var truncated = false;
-            var hookGate = HookGate;
-            foreach (var row in page.Events)
+            else
             {
-                if (platformOnly && row.Connector is not null)
+                foreach (var row in page.Events)
                 {
-                    continue;
-                }
+                    if (platformOnly && row.Connector is not null)
+                    {
+                        continue;
+                    }
 
-                if (Rows.Count >= MaxRows)
-                {
-                    truncated = true;
-                    break;
-                }
+                    if (Rows.Count >= MaxRows)
+                    {
+                        truncated = true;
+                        break;
+                    }
 
-                Rows.Add(new AuditRow(row, hookGate));
+                    Rows.Add(new AuditRow(row, hookGate));
+                }
             }
 
             // At the cap with anything left over - unread rows in this page, or another page

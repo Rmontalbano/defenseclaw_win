@@ -47,6 +47,7 @@
                            TitleToolTip="{Binding Description}"
                            Caption="{Binding HeaderStatusText}"
                            HasSearch="True"
+                           SearchDelay="200"
                            SearchText="{Binding FilterText}"
                            SearchPlaceholder="Filter skills…"
                            SearchAutomationName="Filter skills"

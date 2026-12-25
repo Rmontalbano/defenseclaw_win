@@ -99,14 +99,35 @@ public static class MutationDiffBuilder
             return Array.Empty<DiffLine>();
         }
 
-        if (TryEntries(diffJson, out var entries))
+        string text;
+        bool looksUnified;
+        try
         {
-            return entries;
+            using var document = JsonDocument.Parse(diffJson);
+            var root = document.RootElement;
+            if (TryEntries(root, out var entries))
+            {
+                return entries;
+            }
+
+            if (root.ValueKind is JsonValueKind.Array or JsonValueKind.Object)
+            {
+                text = JsonSerializer.Serialize(root, Indented);
+                looksUnified = false;
+            }
+            else
+            {
+                text = diffJson;
+                looksUnified = true;
+            }
+        }
+        catch (JsonException)
+        {
+            text = diffJson;
+            looksUnified = true;
         }
 
         var lines = new List<DiffLine>();
-        var text = IsJson(diffJson) ? Pretty(diffJson) : diffJson;
-        var looksUnified = !IsJson(diffJson);
         foreach (var line in text.Split('\n'))
         {
             var trimmed = line.TrimEnd('\r');
@@ -119,59 +140,38 @@ public static class MutationDiffBuilder
         return lines;
     }
 
-    private static bool IsJson(string text)
+    private static bool TryEntries(JsonElement root, out IReadOnlyList<DiffLine> lines)
     {
-        try
-        {
-            using var document = JsonDocument.Parse(text);
-            return document.RootElement.ValueKind is JsonValueKind.Array or JsonValueKind.Object;
-        }
-        catch (JsonException)
+        lines = Array.Empty<DiffLine>();
+        if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() == 0)
         {
             return false;
         }
-    }
 
-    private static bool TryEntries(string diffJson, out IReadOnlyList<DiffLine> lines)
-    {
-        lines = Array.Empty<DiffLine>();
-        try
+        var result = new List<DiffLine>();
+        foreach (var entry in root.EnumerateArray())
         {
-            using var document = JsonDocument.Parse(diffJson);
-            if (document.RootElement.ValueKind != JsonValueKind.Array || document.RootElement.GetArrayLength() == 0)
+            if (entry.ValueKind != JsonValueKind.Object || !HasAny(entry, "path", "before", "after"))
             {
                 return false;
             }
 
-            var result = new List<DiffLine>();
-            foreach (var entry in document.RootElement.EnumerateArray())
+            var path = Member(entry, "path");
+            var op = Member(entry, "op");
+            result.Add(new DiffLine(DiffLineKind.Context, $"@@ {(path.Length > 0 ? path : "(root)")}{(op.Length > 0 ? $" ({op})" : string.Empty)}"));
+            if (entry.TryGetProperty("before", out var before) && before.ValueKind != JsonValueKind.Null)
             {
-                if (entry.ValueKind != JsonValueKind.Object || !HasAny(entry, "path", "before", "after"))
-                {
-                    return false;
-                }
-
-                var path = Member(entry, "path");
-                var op = Member(entry, "op");
-                result.Add(new DiffLine(DiffLineKind.Context, $"@@ {(path.Length > 0 ? path : "(root)")}{(op.Length > 0 ? $" ({op})" : string.Empty)}"));
-                if (entry.TryGetProperty("before", out var before) && before.ValueKind != JsonValueKind.Null)
-                {
-                    result.Add(new DiffLine(DiffLineKind.Removed, "- " + Inline(before)));
-                }
-
-                if (entry.TryGetProperty("after", out var after) && after.ValueKind != JsonValueKind.Null)
-                {
-                    result.Add(new DiffLine(DiffLineKind.Added, "+ " + Inline(after)));
-                }
+                result.Add(new DiffLine(DiffLineKind.Removed, "- " + Inline(before)));
             }
 
-            lines = result;
-            return true;
+            if (entry.TryGetProperty("after", out var after) && after.ValueKind != JsonValueKind.Null)
+            {
+                result.Add(new DiffLine(DiffLineKind.Added, "+ " + Inline(after)));
+            }
         }
-        catch (JsonException)
-        {
-            return false;
-        }
+
+        lines = result;
+        return true;
     }
 
     private static bool HasAny(JsonElement element, params string[] names) => names.Any(name => element.TryGetProperty(name, out _));
@@ -214,19 +214,12 @@ public sealed class MutationRow
             : MutationDiffBuilder.OversizedIn(item, "reason", "details") is not null ? "(too large to display)" : "—";
 
         Mode = MutationDiffBuilder.ModeOf(item);
-        BeforeText = ValueText(item.BeforeJson, "before_json", "(empty)");
-        AfterText = ValueText(item.AfterJson, "after_json", "(empty)");
-        UnifiedLines = Mode != MutationDiffMode.Unified
-            ? Array.Empty<DiffLine>()
-            : item.DiffJson.Length == 0 && MutationDiffBuilder.OversizedIn(item, "diff_json") is { } diff
-                ? diff.PlaceholderLines(BoxColumns).Select(static line => new DiffLine(DiffLineKind.Context, line)).ToList()
-                : MutationDiffBuilder.Unified(item.DiffJson);
-        RecordedText = Mode != MutationDiffMode.Recorded
-            ? string.Empty
-            : item.StructuredJson.Length == 0 && MutationDiffBuilder.OversizedIn(item, "structured_json", "payload_json") is { } recorded
-                ? recorded.Placeholder(BoxColumns)
-                : DefenseClaw.Core.Logs.DisplayRedaction.KeepingPlaceholders(MutationDiffBuilder.Pretty(item.StructuredJson)); // shown masked, as the Audit inspector shows it
     }
+
+    private string? _beforeText;
+    private string? _afterText;
+    private IReadOnlyList<DiffLine>? _unifiedLines;
+    private string? _recordedText;
 
     // The code boxes scroll sideways instead of wrapping, so the placeholder for a value the reader did not load is broken into lines that
     // fit: the inspector's full-width boxes (diff, recorded detail) hold about 45 characters, each half of the before / after pair about 19.
@@ -281,14 +274,22 @@ public sealed class MutationRow
     public bool ShowNothing => Mode == MutationDiffMode.None;
 
     /// <summary>The value before the change, indented; "(empty)" when only an after value was recorded.</summary>
-    public string BeforeText { get; }
+    public string BeforeText => _beforeText ??= ValueText(Item.BeforeJson, "before_json", "(empty)");
 
-    public string AfterText { get; }
+    public string AfterText => _afterText ??= ValueText(Item.AfterJson, "after_json", "(empty)");
 
-    public IReadOnlyList<DiffLine> UnifiedLines { get; }
+    public IReadOnlyList<DiffLine> UnifiedLines => _unifiedLines ??= Mode != MutationDiffMode.Unified
+        ? Array.Empty<DiffLine>()
+        : Item.DiffJson.Length == 0 && MutationDiffBuilder.OversizedIn(Item, "diff_json") is { } diff
+            ? diff.PlaceholderLines(BoxColumns).Select(static line => new DiffLine(DiffLineKind.Context, line)).ToList()
+            : MutationDiffBuilder.Unified(Item.DiffJson);
 
     /// <summary>An audit row's structured record, indented.</summary>
-    public string RecordedText { get; }
+    public string RecordedText => _recordedText ??= Mode != MutationDiffMode.Recorded
+        ? string.Empty
+        : Item.StructuredJson.Length == 0 && MutationDiffBuilder.OversizedIn(Item, "structured_json", "payload_json") is { } recorded
+            ? recorded.Placeholder(BoxColumns)
+            : DefenseClaw.Core.Logs.DisplayRedaction.KeepingPlaceholders(MutationDiffBuilder.Pretty(Item.StructuredJson)); // shown masked, as the Audit inspector shows it
 
     /// <summary>The inspector's key / value rows; empty values are left out.</summary>
     public IReadOnlyList<KeyValuePair<string, string>> Fields

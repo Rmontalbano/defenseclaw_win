@@ -345,12 +345,8 @@ public sealed partial class AiRuntimePanelViewModel : PanelViewModelBase
 
     // ---- Lifecycle -------------------------------------------------------------------------------------------------------
 
-    public override async Task InitializeAsync(CancellationToken cancellationToken = default)
-    {
-        await LoadAsync().ConfigureAwait(true);
-        await LoadPrerequisitesAsync().ConfigureAwait(true);
-        await ReadPlaneCAsync().ConfigureAwait(true);
-    }
+    public override Task InitializeAsync(CancellationToken cancellationToken = default) =>
+        Task.WhenAll(LoadAsync(), LoadPrerequisitesAsync(), ReadPlaneCAsync());
 
     /// <summary>
     /// Catch-up first, then listen. The snapshot is re-read when the panel comes back after it has aged, and whenever the gateway comes back;
@@ -482,21 +478,16 @@ public sealed partial class AiRuntimePanelViewModel : PanelViewModelBase
         try
         {
             var result = ReadSnapshot is { } read
-                ? await read(CancellationToken.None).ConfigureAwait(true)
-                : await Services.Gateway.GetRawJsonAsync(AiRuntimeReader.Route, requiresAuth: true, CancellationToken.None).ConfigureAwait(true);
+                ? await read(CancellationToken.None).ConfigureAwait(false)
+                : await Services.Gateway.GetRawJsonAsync(AiRuntimeReader.Route, requiresAuth: true, CancellationToken.None).ConfigureAwait(false);
 
-            // Parsing is linear in the answer and runs off the UI thread; the document is disposed with it.
-            return await Task.Run(() =>
+            // Parsing is linear in the answer and runs off the UI thread without a Dispatcher bounce before setting state.
+            if (SynchronizationContext.Current is System.Windows.Threading.DispatcherSynchronizationContext)
             {
-                try
-                {
-                    return AiRuntimeReader.FromGateway(result);
-                }
-                finally
-                {
-                    result.Value?.Dispose();
-                }
-            }).ConfigureAwait(true);
+                return await Task.Run(() => ParseAndDispose(result)).ConfigureAwait(false);
+            }
+
+            return ParseAndDispose(result);
         }
 #pragma warning disable CA1031 // Any failure to read is a state of the panel, never an unhandled exception.
         catch (Exception ex)
@@ -505,6 +496,18 @@ public sealed partial class AiRuntimePanelViewModel : PanelViewModelBase
             return new AiRuntimeRead(AiRuntimeReadStatus.Failed, null, "The read failed unexpectedly (" + ex.GetType().Name + ").");
         }
 #pragma warning restore CA1031
+    }
+
+    private static AiRuntimeRead ParseAndDispose(GatewayResult<JsonDocument> result)
+    {
+        try
+        {
+            return AiRuntimeReader.FromGateway(result);
+        }
+        finally
+        {
+            result.Value?.Dispose();
+        }
     }
 
     /// <summary>Takes a read's outcome into the panel. See the type documentation for what is kept and what is cleared.</summary>

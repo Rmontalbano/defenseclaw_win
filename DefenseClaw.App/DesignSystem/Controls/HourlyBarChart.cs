@@ -56,6 +56,8 @@ public sealed class HourlyBarChart : FrameworkElement
 
     private readonly ToolTip _tip = new() { Placement = PlacementMode.Relative, StaysOpen = true };
     private int _hover = -1;
+    private (double Left, double Width)? _cachedPlot;
+    private double _cachedPlotWidth = -1;
 
     public HourlyBarChart()
     {
@@ -174,6 +176,7 @@ public sealed class HourlyBarChart : FrameworkElement
         var buckets = Buckets;
         if (buckets is null || buckets.Count == 0 || width < 80 || height < 60)
         {
+            _cachedPlot = null;
             return;
         }
 
@@ -202,8 +205,12 @@ public sealed class HourlyBarChart : FrameworkElement
         var plotHeight = plotBottom - plotTop;
         if (plotHeight < 20)
         {
+            _cachedPlot = null;
             return;
         }
+
+        _cachedPlot = (plotLeft, plotRight - plotLeft);
+        _cachedPlotWidth = width;
 
         var gridPen = new Pen(gridBrush, 1);
         double YOf(double value) => plotBottom - (value / top * plotHeight);
@@ -291,6 +298,11 @@ public sealed class HourlyBarChart : FrameworkElement
             return null;
         }
 
+        if (_cachedPlot is { } cached && _cachedPlotWidth == ActualWidth)
+        {
+            return cached;
+        }
+
         var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         var typeface = new Typeface(GetValue(ChartFontProperty) as FontFamily ?? SystemFonts.MessageFontFamily, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
         var (top, step) = Scale(buckets.Max(static b => b.Total));
@@ -300,7 +312,10 @@ public sealed class HourlyBarChart : FrameworkElement
             widest = Math.Max(widest, Text(value.ToString("N0", CultureInfo.CurrentCulture), typeface, Brushes.Black, dpi).Width);
         }
 
-        return (0, Math.Max(40, ActualWidth - (widest + AxisGap)));
+        var computed = (0.0, Math.Max(40, ActualWidth - (widest + AxisGap)));
+        _cachedPlot = computed;
+        _cachedPlotWidth = ActualWidth;
+        return computed;
     }
 
     private void UpdateHover(Point position)
@@ -318,7 +333,8 @@ public sealed class HourlyBarChart : FrameworkElement
 
     private void SetHover(int slot, Point position)
     {
-        if (slot != _hover)
+        var changed = slot != _hover;
+        if (changed)
         {
             _hover = slot;
             InvalidateVisual();
@@ -330,7 +346,11 @@ public sealed class HourlyBarChart : FrameworkElement
             return;
         }
 
-        _tip.Content = Describe(buckets[slot]);
+        if (changed || _tip.Content is null)
+        {
+            _tip.Content = Describe(buckets[slot]);
+        }
+
         _tip.HorizontalOffset = position.X + 14;
         _tip.VerticalOffset = position.Y + 18;
         _tip.IsOpen = true;
@@ -340,6 +360,7 @@ public sealed class HourlyBarChart : FrameworkElement
     {
         var chart = (HourlyBarChart)sender;
         chart._hover = -1;
+        chart._cachedPlot = null;
         chart._tip.IsOpen = false;
     }
 

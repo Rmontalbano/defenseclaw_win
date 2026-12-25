@@ -172,6 +172,7 @@
                            TitleToolTip="{Binding Description}"
                            Caption="{Binding ToolbarCaption}"
                            HasSearch="True"
+                           SearchDelay="200"
                            SearchText="{Binding SearchText}"
                            SearchWidth="280"
                            SearchPlaceholder="{Binding SearchPlaceholder}"

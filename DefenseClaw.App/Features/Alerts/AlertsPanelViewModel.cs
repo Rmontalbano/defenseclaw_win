@@ -160,8 +160,10 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
     /// </summary>
     private string[]? _appliedKeys;
 
-    /// <summary>Serializes queue reads: one statement and one hydration at a time, however many callers ask.</summary>
-    private readonly SemaphoreSlim _queueGate = new(1, 1);
+    /// <summary>Coalesces queue reads: single-flight with at most one trailing refresh queued, while each caller waits for a read that started after its call.</summary>
+    private readonly CoalescedRefreshRunner _queueRefresh;
+    private bool _suppressNextActivationRefresh;
+    private bool _suppressCountsQueueRefresh;
 
     /// <summary>True while a block of severity toggles is being set at once (see <see cref="SetSeverityFloor"/>): the list is filtered once afterwards, not once per toggle.</summary>
     private bool _settingToggles;
@@ -388,6 +390,7 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
     public AlertsPanelViewModel(AppServices services)
         : base(services)
     {
+        _queueRefresh = new CoalescedRefreshRunner(RefreshQueueOnceAsync);
         foreach (var severity in new[] { "CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO" })
         {
             var filter = new SeverityFilter(severity);
@@ -513,6 +516,7 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
     {
         // The gateway's list first, so the panel has something to show at once; the queue replaces it when it has been read.
         Apply(Services.Monitor.Current);
+        _suppressNextActivationRefresh = true;
         await RefreshQueueAsync().ConfigureAwait(true);
     }
 
@@ -537,7 +541,14 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
         Services.ConnectorScope.Changed += OnRosterChanged;
         OnPropertyChanged(nameof(ShowConnectorColumn));
         _clock.Start();
-        _ = RefreshQueueAsync();
+        if (_suppressNextActivationRefresh)
+        {
+            _suppressNextActivationRefresh = false;
+        }
+        else
+        {
+            _ = RefreshQueueAsync();
+        }
     }
 
     protected override void OnDeactivated()
@@ -547,10 +558,17 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
         Services.RuntimeAlerts.Changed -= OnRuntimeAlertsChanged;
         Services.ConnectorScope.Changed -= OnRosterChanged;
         _clock.Stop();
+        _suppressNextActivationRefresh = false;
         CancelDetail();
     }
 
-    private void OnAlertCountsChanged(object? sender, AlertCountsChangedEventArgs e) => _ = RefreshQueueAsync();
+    private void OnAlertCountsChanged(object? sender, AlertCountsChangedEventArgs e)
+    {
+        if (!_suppressCountsQueueRefresh)
+        {
+            _ = RefreshQueueAsync();
+        }
+    }
 
     /// <summary>The shared connector scope changed: the list, the tiles and the counts are re-derived from the rows already loaded.</summary>
     protected override void OnConnectorScopeChanged() => ApplyFilters();
@@ -771,7 +789,16 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
 
     private async Task ReloadAfterChunkedCancelAsync()
     {
-        await RefreshCountsAsync();
+        _suppressCountsQueueRefresh = true;
+        try
+        {
+            await RefreshCountsAsync();
+        }
+        finally
+        {
+            _suppressCountsQueueRefresh = false;
+        }
+
         await (AfterApply?.Invoke() ?? ReloadAfterDispositionAsync());
     }
 
@@ -1097,7 +1124,16 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
             ShowActionResult(result + note, isError: false);
 
             // The sidebar badge and the tray follow the acknowledge at once, not on the next 30 s tick.
-            await RefreshCountsAsync();
+            _suppressCountsQueueRefresh = true;
+            try
+            {
+                await RefreshCountsAsync();
+            }
+            finally
+            {
+                _suppressCountsQueueRefresh = false;
+            }
+
             await (AfterApply?.Invoke() ?? ReloadAfterDispositionAsync());
         }
         catch (CliNotFoundException ex)
@@ -1637,9 +1673,10 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
     /// taken one at a time, and each caller returns after a read that started after its call (so after an acknowledge, the list
     /// it gets is the one without the acknowledged rows).
     /// </summary>
-    private async Task RefreshQueueAsync()
+    private Task RefreshQueueAsync() => _queueRefresh.RequestAsync();
+
+    private async Task RefreshQueueOnceAsync()
     {
-        await _queueGate.WaitAsync().ConfigureAwait(true);
         try
         {
             await ReadQueueAsync().ConfigureAwait(true);
@@ -1656,17 +1693,15 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
                 SourceNote = QueueNote() + $" · the last refresh failed: {ex.Message}".ReplaceLineEndings(" ");
             }
         }
-        finally
-        {
-            _ = _queueGate.Release();
-        }
     }
 
     private async Task ReadQueueAsync()
     {
+        var egressTask = ReadEgressEventsAsync();
         var result = await Services.AlertQueue.ReadAsync(AlertQueueReader.DefaultWindowLimit).ConfigureAwait(true);
         if (result.Status != AlertQueueStatus.Ok)
         {
+            _ = egressTask.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
             LeaveQueue();
             return;
         }
@@ -1676,7 +1711,7 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
         var window = runtime is null ? result.Counts.Newest : MergeRuntime(result.Counts.Newest, runtime.Rows);
 
         // The gateway's egress decisions that deserve a row (blocked, or LLM-shaped) join the findings, newest first.
-        var egressEvents = await ReadEgressEventsAsync().ConfigureAwait(true);
+        var egressEvents = await egressTask.ConfigureAwait(true);
 
         // A read that finds the very rows the list is built from (the readers answered from their last result, or re-read and found the
         // same ids - the database moves all day for reasons that are not findings) has nothing to rebuild: no hydration, no row building, no
@@ -2084,9 +2119,12 @@ public sealed partial class AlertsPanelViewModel : PanelViewModelBase, IAcceptsN
             item.Restamp();
         }
 
-        foreach (var item in Alerts)
+        if (CollapseRepeats)
         {
-            item.Restamp();
+            foreach (var item in Alerts)
+            {
+                item.Restamp();
+            }
         }
     }
 

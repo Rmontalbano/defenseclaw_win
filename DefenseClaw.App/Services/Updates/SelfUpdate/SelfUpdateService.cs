@@ -255,11 +255,11 @@ internal sealed class SelfUpdateService : IDisposable
         PostUpdateResult result;
         try
         {
-            result = _installer.CompletePendingUpdate(running);
+            result = await Task.Run(() => _installer.CompletePendingUpdate(running)).ConfigureAwait(false);
             for (var attempt = 0; attempt < 10 && result.StillLocked.Count > 0; attempt++)
             {
                 await _delay(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
-                result = _installer.CompletePendingUpdate(running);
+                result = await Task.Run(() => _installer.CompletePendingUpdate(running)).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

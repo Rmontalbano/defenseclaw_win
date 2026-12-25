@@ -150,7 +150,7 @@ public sealed partial class JudgeHistoryViewModel : ObservableObject
         _readerFactory = readerFactory ?? DefaultReader;
     }
 
-    public ObservableCollection<JudgeHistoryItem> Items { get; } = new();
+    public BatchObservableCollection<JudgeHistoryItem> Items { get; } = new();
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelection))]
@@ -259,13 +259,10 @@ public sealed partial class JudgeHistoryViewModel : ObservableObject
     private void Apply(JudgeHistoryResult result)
     {
         var keepId = SelectedItem?.Id;
-        Items.Clear();
-        foreach (var row in result.Rows)
-        {
-            Items.Add(new JudgeHistoryItem(row));
-        }
+        var next = result.Rows.Select(static row => new JudgeHistoryItem(row)).ToArray();
+        Items.ReplaceAll(next);
 
-        SelectedItem = (keepId is { Length: > 0 } ? Items.FirstOrDefault(i => i.Id == keepId) : null) ?? Items.FirstOrDefault();
+        SelectedItem = (keepId is { Length: > 0 } ? Array.Find(next, i => i.Id == keepId) : null) ?? (next.Length > 0 ? next[0] : null);
         HasMore = result.HasMore;
 
         BannerIsError = result.Status == JudgeHistoryStatus.Error;

@@ -26,6 +26,8 @@
       the committed file and the artwork disagree.
     -->
     <ApplicationIcon>Assets\DefenseClaw.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <StartupHookSupport>false</StartupHookSupport>
   </PropertyGroup>
 
   <!--
@@ -57,6 +59,10 @@
     <PublishReadyToRun>true</PublishReadyToRun>
     <PublishReadyToRunComposite>false</PublishReadyToRunComposite>
   </PropertyGroup>
+
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+  </ItemGroup>
 
   <ItemGroup>
     <!--

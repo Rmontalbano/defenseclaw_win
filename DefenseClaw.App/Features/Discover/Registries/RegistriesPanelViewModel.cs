@@ -564,7 +564,7 @@ public sealed partial class RegistriesPanelViewModel : PanelViewModelBase
 
     public ObservableCollection<RegistrySourceRow> Sources { get; } = new();
 
-    public ObservableCollection<RegistryEntryRow> Entries { get; } = new();
+    public BatchObservableCollection<RegistryEntryRow> Entries { get; } = new();
 
     public override async Task InitializeAsync(CancellationToken cancellationToken = default) =>
         await LoadAsync(cancellationToken).ConfigureAwait(true);
@@ -865,11 +865,7 @@ public sealed partial class RegistriesPanelViewModel : PanelViewModelBase
             return;
         }
 
-        Entries.Clear();
-        foreach (var row in read.Rows)
-        {
-            Entries.Add(row);
-        }
+        Entries.ReplaceAll(read.Rows);
 
         SourceFacts = new RegistrySourceFacts(read.Info);
         EntriesMessage = read.Message;

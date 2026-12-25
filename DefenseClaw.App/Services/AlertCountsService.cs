@@ -325,7 +325,21 @@ internal sealed class AlertCountsService : IDisposable
 
         try
         {
-            var result = await _reader.ReadAsync(_newestLimit, timeout: null, cancellationToken).ConfigureAwait(false);
+            RuntimeAlertState? runtimeState = null;
+            if (_runtimeAlerts is not null && _runtimeAlerts.IsEnabled)
+            {
+                _runtimeAlerts.Request(force: false);
+                var candidate = _runtimeAlerts.Current;
+                if (candidate.Rows.Count > 0 &&
+                    candidate.FetchedAt is { } fetchedAt &&
+                    _time.GetUtcNow() - fetchedAt <= RuntimeSnapshotMaxAge)
+                {
+                    runtimeState = candidate;
+                }
+            }
+
+            var requestLimit = runtimeState is not null ? Math.Max(_newestLimit, AlertQueueReader.DefaultWindowLimit) : _newestLimit;
+            var result = await _reader.ReadAsync(requestLimit, timeout: null, cancellationToken).ConfigureAwait(false);
             switch (result.Status)
             {
                 case AlertQueueStatus.LegacySchema:
@@ -337,7 +351,7 @@ internal sealed class AlertCountsService : IDisposable
                     break;
 
                 default:
-                    (counts, unavailable) = await WithRuntimeAsync(result.Counts, cancellationToken).ConfigureAwait(false);
+                    (counts, unavailable) = MergeRuntime(result.Counts, runtimeState);
                     break;
             }
         }
@@ -359,43 +373,25 @@ internal sealed class AlertCountsService : IDisposable
 
     /// <summary>
     /// The database's counts plus the runtime's alerts the database does not hold (enforcement and egress actions, hook blocks, health failures), by
-    /// the Alerts list's own rule (<see cref="RuntimeAlertMerge"/>). Asks the shared list for a refresh (it starts a run at most once a minute, and only
-    /// with the capability) and uses the last good list while it is younger than <see cref="RuntimeSnapshotMaxAge"/>: one failed refresh keeps it (the
-    /// Alerts panel keeps merging it too, under its stale banner), so runtime-only alerts do not leave the badge for an interval; a list never read, an old
-    /// one, or a runtime without the capability changes nothing. A kept list whose last refresh failed marks the counts as not current
-    /// (<see cref="Unavailable"/>, in the Alerts panel's words), so the tray says "last read" where the panel says "may be stale".
+    /// the Alerts list's own rule (<see cref="RuntimeAlertMerge"/>). When <paramref name="state"/> was already fresh before the queue read, that
+    /// read used the full window so merging costs a single query instead of two. A kept list whose last refresh failed marks the counts as not
+    /// current (<see cref="Unavailable"/>, in the Alerts panel's words), so the tray says "last read" where the panel says "may be stale".
     /// </summary>
-    private async Task<(AlertCounts Counts, string? Stale)> WithRuntimeAsync(AlertCounts database, CancellationToken cancellationToken)
+    private (AlertCounts Counts, string? Stale) MergeRuntime(AlertCounts database, RuntimeAlertState? state)
     {
-        if (_runtimeAlerts is null || !_runtimeAlerts.IsEnabled)
+        if (state is null)
         {
             return (database, null);
         }
 
-        _runtimeAlerts.Request(force: false);
-        var state = _runtimeAlerts.Current;
-        if (state.Rows.Count == 0 ||
-            state.FetchedAt is not { } fetchedAt ||
-            _time.GetUtcNow() - fetchedAt > RuntimeSnapshotMaxAge)
+        var merged = RuntimeAlertMerge.Merge(database.Newest, state.Rows);
+        if (ReferenceEquals(merged, database.Newest))
         {
-            return (database, null);
-        }
-
-        // The whole window, for the id comparison: another cut of the state the first read saw, so it costs no second statement.
-        var full = await _reader.ReadAsync(AlertQueueReader.DefaultWindowLimit, timeout: null, cancellationToken).ConfigureAwait(false);
-        if (full.Status != AlertQueueStatus.Ok)
-        {
-            return (database, null);
-        }
-
-        var merged = RuntimeAlertMerge.Merge(full.Counts.Newest, state.Rows);
-        if (ReferenceEquals(merged, full.Counts.Newest))
-        {
-            return (database, null);
+            return (database.Newest.Count > _newestLimit ? new AlertCounts(database.Newest, database.HasMore, _newestLimit) : database, null);
         }
 
         var stale = state.StaleReason is { Length: > 0 } reason ? RuntimeStalePrefix + reason : null;
-        return (new AlertCounts(merged, full.Counts.HasMore, _newestLimit), stale);
+        return (new AlertCounts(merged, database.HasMore, _newestLimit), stale);
     }
 
     /// <summary>The Alerts panel's stale banner opening (<c>AlertsPanelViewModel.RuntimeStaleText</c>), reused for counts that merged a kept list.</summary>

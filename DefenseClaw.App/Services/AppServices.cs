@@ -144,8 +144,8 @@ public sealed class AppServices : IDisposable
         Audit = new AuditReader(Paths.AuditDatabasePath, probe: AuditChanges);
         Inventory = new InventoryReader(Paths.InventoryDatabasePath);
         ClaudeSettings = new ClaudeSettingsReader(claudeSettingsPath);
-        GatewayLog = new LogTailer(Paths.GatewayLogPath, new LogTailerOptions { StartAtEnd = true });
-        WatchdogLog = new LogTailer(Paths.WatchdogLogPath, new LogTailerOptions { StartAtEnd = true });
+        GatewayLog = new LogTailer(Paths.GatewayLogPath, new LogTailerOptions { StartAtEnd = false });
+        WatchdogLog = new LogTailer(Paths.WatchdogLogPath, new LogTailerOptions { StartAtEnd = false });
 
         // Every run asks the live installation first: a read-only one gets only reads, and every child gets the installation's identity last.
         Cli = new CliRunner(Paths, installation: () => Installation.Context);
@@ -226,6 +226,7 @@ public sealed class AppServices : IDisposable
         ConnectorScope = new ConnectorScope(Monitor);
         HookTotals = new ConnectorHookTotalsReader(
             Paths.AuditDatabasePath,
+            probe: AuditChanges,
             cache: hookTotalsCacheDirectory is null ? null : new HookTotalsCacheStore(hookTotalsCacheDirectory));
         AlertCounts = new AlertCountsService(AlertQueue, Monitor, runtimeAlerts: RuntimeAlerts);
         StatusFacts = new StatusFacts();

@@ -280,7 +280,7 @@
                                 Width="300"
                                 PlaceholderText="Search products, models and skills…  (Ctrl+F)"
                                 AutomationProperties.Name="Search products, models and skills"
-                                Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" />
+                                Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged, Delay=250}" />
                 </WrapPanel>
 
                 <!--
@@ -757,12 +757,10 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
 
-                        <ui:DataGrid Margin="0,10,0,0"
+                        <ui:DataGrid Style="{StaticResource DcDataGrid}"
+                                     Margin="0,10,0,0"
                                      MaxHeight="260"
-                                     AutoGenerateColumns="False"
-                                     IsReadOnly="True"
                                      GridLinesVisibility="Horizontal"
-                                     HeadersVisibility="Column"
                                      AutomationProperties.Name="Runtime findings"
                                      ItemsSource="{Binding RuntimeFindings}"
                                      Visibility="{Binding HasRuntimeSnapshot, Converter={StaticResource BoolToVisibility}}">
@@ -834,12 +832,10 @@
                         </Expander>
 
                         <Expander Margin="0,6,0,0" Header="Connector discovery (agent_discovery.json)">
-                            <ui:DataGrid Margin="0,8,0,0"
+                            <ui:DataGrid Style="{StaticResource DcDataGrid}"
+                                         Margin="0,8,0,0"
                                          Height="220"
-                                         AutoGenerateColumns="False"
-                                         IsReadOnly="True"
                                          GridLinesVisibility="Horizontal"
-                                         HeadersVisibility="Column"
                                          AutomationProperties.Name="Connector discovery"
                                          ItemsSource="{Binding ConnectorDiscovery}">
                                 <ui:DataGrid.Columns>
@@ -872,12 +868,10 @@
                         </Expander>
 
                         <Expander Margin="0,6,0,0" Header="Connector selection (agent_selection.json)">
-                            <ui:DataGrid Margin="0,8,0,0"
+                            <ui:DataGrid Style="{StaticResource DcDataGrid}"
+                                         Margin="0,8,0,0"
                                          Height="140"
-                                         AutoGenerateColumns="False"
-                                         IsReadOnly="True"
                                          GridLinesVisibility="Horizontal"
-                                         HeadersVisibility="Column"
                                          AutomationProperties.Name="Connector selection"
                                          ItemsSource="{Binding ConnectorSelections}">
                                 <ui:DataGrid.Columns>

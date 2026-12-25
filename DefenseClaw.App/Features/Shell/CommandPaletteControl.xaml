@@ -46,6 +46,8 @@
                              IsTabStop="False"
                              ItemsSource="{Binding Results}"
                              SelectedItem="{Binding Selected, Mode=TwoWay}"
+                             VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                              AutomationProperties.Name="Command results">
                         <ListBox.ItemContainerStyle>

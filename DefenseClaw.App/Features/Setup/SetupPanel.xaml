@@ -389,7 +389,7 @@
                                 HorizontalAlignment="Right"
                                 AutomationProperties.Name="Search setup areas"
                                 PlaceholderText="Search setup areas, wizards and connectors…  (Ctrl+F)"
-                                Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" />
+                                Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged, Delay=200}" />
                 </Grid>
 
                 <ui:InfoBar Margin="0,0,0,8"

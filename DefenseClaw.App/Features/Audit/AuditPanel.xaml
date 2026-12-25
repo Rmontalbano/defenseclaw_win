@@ -694,14 +694,13 @@
                             <ctl:DcCardHeader Margin="0,14,0,4" Symbol="Code24" Section="Observe"
                                               Content="{Binding DataContext.PayloadColumn, RelativeSource={RelativeSource AncestorType={x:Type panels:AuditPanel}}}" />
                             <Border Style="{StaticResource DcCodeBlock}">
-                                <ScrollViewer MaxHeight="420"
-                                              VerticalScrollBarVisibility="Auto"
-                                              HorizontalScrollBarVisibility="Auto">
-                                    <TextBox Style="{StaticResource DcMonoTextBox}"
-                                             TextWrapping="NoWrap"
-                                             AutomationProperties.Name="{Binding DataContext.PayloadColumn, RelativeSource={RelativeSource AncestorType={x:Type panels:AuditPanel}}}"
-                                             Text="{Binding DataContext.PayloadText, Mode=OneWay, RelativeSource={RelativeSource AncestorType={x:Type panels:AuditPanel}}}" />
-                                </ScrollViewer>
+                                <TextBox Style="{StaticResource DcMonoTextBox}"
+                                         MaxHeight="420"
+                                         VerticalScrollBarVisibility="Auto"
+                                         HorizontalScrollBarVisibility="Auto"
+                                         TextWrapping="NoWrap"
+                                         AutomationProperties.Name="{Binding DataContext.PayloadColumn, RelativeSource={RelativeSource AncestorType={x:Type panels:AuditPanel}}}"
+                                         Text="{Binding DataContext.PayloadText, Mode=OneWay, RelativeSource={RelativeSource AncestorType={x:Type panels:AuditPanel}}}" />
                             </Border>
                         </StackPanel>
                     </DataTemplate>

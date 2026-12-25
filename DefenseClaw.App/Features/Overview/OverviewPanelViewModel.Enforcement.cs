@@ -281,6 +281,82 @@ public sealed partial class OverviewPanelViewModel
         return best;
     }
 
+    private readonly record struct MetricsReadReservation(bool Acquired, bool CatchingUp);
+
+    private readonly record struct MetricsReadOutcome(
+        bool Cancelled,
+        ConnectorHookTotals? Metrics,
+        string? Problem,
+        DateTimeOffset? ReadAt);
+
+    private MetricsReadReservation TryBeginMetricsRead(bool force)
+    {
+        // A first block scan that has not caught up yet is read again soon (each read does a bounded slice); once it has, once a minute.
+        var catchingUp = _metrics is { Status: ConnectorHookTotalsStatus.Ok, BlocksComplete: false };
+        if (!force && !_metricsStamp.HasElapsed(catchingUp ? MetricsCatchUpInterval : MetricsRefreshInterval))
+        {
+            return default;
+        }
+
+        if (Interlocked.Exchange(ref _metricsReading, 1) == 1)
+        {
+            return default;
+        }
+
+        _metricsStamp = MonotonicStamp.Now();
+        return new MetricsReadReservation(Acquired: true, CatchingUp: catchingUp);
+    }
+
+    private void StartSecondaryAttentionReads(CancellationToken cancellationToken)
+    {
+        _ = RefreshSilentBypassAsync(cancellationToken);
+        _ = RefreshInstallLockAsync(cancellationToken);
+        _ = RefreshAgentHookSwitchesAsync(cancellationToken);
+        _ = RefreshOpenCodeAsync(cancellationToken);
+    }
+
+    private async Task<MetricsReadOutcome> ReadMetricsCoreAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var metrics = await _metricsReader.ReadAsync(MetricsTimeout, cancellationToken).ConfigureAwait(false);
+            return new MetricsReadOutcome(Cancelled: false, metrics, Problem: null, DateTimeOffset.UtcNow);
+        }
+        catch (OperationCanceledException)
+        {
+            // The panel went away mid-read; the next activation reads again.
+            return new MetricsReadOutcome(Cancelled: true, Metrics: null, Problem: null, ReadAt: null);
+        }
+#pragma warning disable CA1031 // A locked or half-written database degrades the tiles, not the panel.
+        catch (Exception ex) when (ex is SqliteException or IOException or TimeoutException or InvalidOperationException)
+#pragma warning restore CA1031
+        {
+            return new MetricsReadOutcome(
+                Cancelled: false,
+                Metrics: null,
+                ex is TimeoutException ? "audit.db did not answer in time" : "audit.db could not be read",
+                ReadAt: null);
+        }
+    }
+
+    private void ApplyMetricsOutcome(MetricsReadOutcome outcome)
+    {
+        if (outcome.Cancelled)
+        {
+            _metricsStamp = MonotonicStamp.Never;
+            return;
+        }
+
+        _metrics = outcome.Metrics;
+        _metricsProblem = outcome.Problem;
+        if (outcome.ReadAt is { } readAt)
+        {
+            _metricsAt = readAt;
+        }
+
+        RenderEnforcementCards();
+    }
+
     /// <summary>
     /// Reads the hook-call and block counts when they are due (<see cref="MetricsRefreshInterval"/>), or at once when forced. One read at a
     /// time; a failure keeps the tile honest ("—" and the reason) instead of showing the last number as current. Stoppable: the panel's
@@ -288,52 +364,28 @@ public sealed partial class OverviewPanelViewModel
     /// </summary>
     internal async Task RefreshMetricsAsync(bool force, CancellationToken cancellationToken)
     {
-        // A first block scan that has not caught up yet is read again soon (each read does a bounded slice); once it has, once a minute.
-        var catchingUp = _metrics is { Status: ConnectorHookTotalsStatus.Ok, BlocksComplete: false };
-        if (!force && !_metricsStamp.HasElapsed(catchingUp ? MetricsCatchUpInterval : MetricsRefreshInterval))
+        var reservation = TryBeginMetricsRead(force);
+        if (!reservation.Acquired)
         {
             return;
         }
 
-        if (Interlocked.Exchange(ref _metricsReading, 1) == 1)
-        {
-            return;
-        }
-
+        MetricsReadOutcome outcome;
         try
         {
-            _metricsStamp = MonotonicStamp.Now();
-            if (!catchingUp)
+            if (!reservation.CatchingUp)
             {
-                _ = RefreshSilentBypassAsync(cancellationToken);
-                _ = RefreshInstallLockAsync(cancellationToken);
-                _ = RefreshAgentHookSwitchesAsync(cancellationToken);
-                _ = RefreshOpenCodeAsync(cancellationToken);
+                StartSecondaryAttentionReads(cancellationToken);
             }
 
-            _metrics = await _metricsReader.ReadAsync(MetricsTimeout, cancellationToken).ConfigureAwait(true);
-            _metricsProblem = null;
-            _metricsAt = DateTimeOffset.UtcNow;
-        }
-        catch (OperationCanceledException)
-        {
-            // The panel went away mid-read; the next activation reads again.
-            _metricsStamp = MonotonicStamp.Never;
-            return;
-        }
-#pragma warning disable CA1031 // A locked or half-written database degrades the tiles, not the panel.
-        catch (Exception ex) when (ex is SqliteException or IOException or TimeoutException or InvalidOperationException)
-#pragma warning restore CA1031
-        {
-            _metrics = null;
-            _metricsProblem = ex is TimeoutException ? "audit.db did not answer in time" : "audit.db could not be read";
+            outcome = await ReadMetricsCoreAsync(cancellationToken).ConfigureAwait(true);
         }
         finally
         {
             _ = Interlocked.Exchange(ref _metricsReading, 0);
         }
 
-        RenderEnforcementCards();
+        ApplyMetricsOutcome(outcome);
     }
 }
 

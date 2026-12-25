@@ -93,66 +93,110 @@ public sealed partial class OverviewPanelViewModel
         RenderConfigurationRows();
     }
 
+    private readonly record struct StatusReadOutcome(
+        bool Cancelled,
+        DefenseClawStatus? Status,
+        string? Problem,
+        DateTimeOffset? LoadedAt);
+
+    private bool TryBeginStatusRead(bool force)
+    {
+        if (!force && !_statusStamp.HasElapsed(StatusRefreshInterval))
+        {
+            return false;
+        }
+
+        if (Interlocked.Exchange(ref _statusReading, 1) == 1)
+        {
+            return false;
+        }
+
+        _statusStamp = MonotonicStamp.Now();
+        return true;
+    }
+
+    private async Task<StatusReadOutcome> ReadStatusCoreAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var invocation = await DiscoverCli.RunReadOnlyAsync(Services, StatusArgv, cancellationToken).ConfigureAwait(false);
+
+            if (invocation.FailureReason is { Length: > 0 } reason)
+            {
+                return new StatusReadOutcome(Cancelled: false, Status: null, $"status --json did not finish: {reason}", LoadedAt: null);
+            }
+
+            if (invocation.ExitCode != 0)
+            {
+                return new StatusReadOutcome(Cancelled: false, Status: null, $"status --json exited {invocation.ExitCode?.ToString(CultureInfo.CurrentCulture) ?? "?"}", LoadedAt: null);
+            }
+
+            var status = DefenseClawStatusReader.Parse(DiscoverCli.TrimToJson(DiscoverCli.Stdout(invocation)));
+            return new StatusReadOutcome(Cancelled: false, status, Problem: null, DateTimeOffset.UtcNow);
+        }
+        catch (OperationCanceledException)
+        {
+            return new StatusReadOutcome(Cancelled: true, Status: null, Problem: null, LoadedAt: null);
+        }
+        catch (CliNotFoundException ex)
+        {
+            return new StatusReadOutcome(Cancelled: false, Status: null, $"'{ex.ExecutableName}' was not found, so the fail mode and deployment rows come from config.yaml alone", LoadedAt: null);
+        }
+        catch (JsonException)
+        {
+            return new StatusReadOutcome(Cancelled: false, Status: null, "status --json did not return JSON", LoadedAt: null);
+        }
+        catch (SecretInArgumentException ex)
+        {
+            return new StatusReadOutcome(Cancelled: false, Status: null, ex.Message, LoadedAt: null);
+        }
+    }
+
+    private void ApplyStatusOutcome(StatusReadOutcome outcome)
+    {
+        if (outcome.Cancelled)
+        {
+            _statusStamp = MonotonicStamp.Never;
+            return;
+        }
+
+        if (outcome.Status is { } status)
+        {
+            _status = status;
+            _statusProblem = null;
+            _statusLoadedAt = outcome.LoadedAt;
+            PublishCowork();
+        }
+        else
+        {
+            _statusProblem = outcome.Problem;
+        }
+
+        RebuildAfterStatus();
+    }
+
     /// <summary>
     /// Reads <c>defenseclaw status --json</c> when it is due (or <paramref name="force"/>d). One at a time. A failure is data, not an
     /// exception: the card says the rows are config.yaml's alone, and keeps whatever an earlier read found.
     /// </summary>
     internal async Task RefreshStatusAsync(bool force, CancellationToken cancellationToken)
     {
-        if (!force && !_statusStamp.HasElapsed(StatusRefreshInterval))
+        if (!TryBeginStatusRead(force))
         {
             return;
         }
 
-        if (Interlocked.Exchange(ref _statusReading, 1) == 1)
-        {
-            return;
-        }
-
+        StatusReadOutcome outcome;
         try
         {
-            _statusStamp = MonotonicStamp.Now();
-            var invocation = await DiscoverCli.RunReadOnlyAsync(Services, StatusArgv, cancellationToken).ConfigureAwait(true);
-
-            if (invocation.FailureReason is { Length: > 0 } reason)
-            {
-                _statusProblem = $"status --json did not finish: {reason}";
-            }
-            else if (invocation.ExitCode != 0)
-            {
-                _statusProblem = $"status --json exited {invocation.ExitCode?.ToString(CultureInfo.CurrentCulture) ?? "?"}";
-            }
-            else
-            {
-                _status = DefenseClawStatusReader.Parse(DiscoverCli.TrimToJson(DiscoverCli.Stdout(invocation)));
-                _statusProblem = null;
-                _statusLoadedAt = DateTimeOffset.UtcNow;
-                PublishCowork();
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            _statusStamp = MonotonicStamp.Never;
-            return;
-        }
-        catch (CliNotFoundException ex)
-        {
-            _statusProblem = $"'{ex.ExecutableName}' was not found, so the fail mode and deployment rows come from config.yaml alone";
-        }
-        catch (JsonException)
-        {
-            _statusProblem = "status --json did not return JSON";
-        }
-        catch (SecretInArgumentException ex)
-        {
-            _statusProblem = ex.Message;
+            outcome = await ReadStatusCoreAsync(cancellationToken).ConfigureAwait(true);
         }
         finally
         {
             _ = Interlocked.Exchange(ref _statusReading, 0);
         }
 
-        RebuildAfterStatus();
+        ApplyStatusOutcome(outcome);
     }
 
     /// <summary>

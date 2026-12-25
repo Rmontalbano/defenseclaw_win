@@ -18,6 +18,8 @@ public sealed partial class AiRuntimePanelViewModel
     public const string PlaneCCopyOnlyNote =
         "Run these in an elevated prompt, on the side-by-side runtime only. Then restart its gateway and select Check again.";
 
+    private readonly object _planeCGate = new();
+    private AiRuntimeSnapshot? _planeCSnapshot;
     private IPlaneCProbes? _planeCCaptured;
     private bool _planeCReading;
 
@@ -100,16 +102,17 @@ public sealed partial class AiRuntimePanelViewModel
 
         _planeCReading = true;
         OnPropertyChanged(nameof(IsReadingPlaneC));
+        IPlaneCProbes? captured;
         try
         {
             var probes = PlaneCProbes ?? new WindowsPlaneCProbes();
-            _planeCCaptured = await Task.Run(() => PlaneCReadiness.Capture(probes)).ConfigureAwait(true);
+            captured = await Task.Run(() => PlaneCReadiness.Capture(probes)).ConfigureAwait(true);
         }
 #pragma warning disable CA1031 // A failed check is a state of the card, never an unhandled exception.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Trace.TraceError($"Plane C readiness read failed: {ex}");
-            _planeCCaptured = null;
+            captured = null;
         }
 #pragma warning restore CA1031
         finally
@@ -118,11 +121,41 @@ public sealed partial class AiRuntimePanelViewModel
             OnPropertyChanged(nameof(IsReadingPlaneC));
         }
 
-        RebuildPlaneC(_snapshot);
+        RebuildPlaneCWithCapture(captured);
+    }
+
+    private void RebuildPlaneCWithCapture(IPlaneCProbes? captured)
+    {
+        lock (_planeCGate)
+        {
+            _planeCCaptured = captured;
+            RebuildPlaneCLocked(_planeCSnapshot);
+        }
+
+        if (ShowPlaneC)
+        {
+            OnPropertyChanged(nameof(PlaneCGrantText));
+            OnPropertyChanged(nameof(HasPlaneCGrant));
+        }
     }
 
     /// <summary>Rebuilds the rows from what the machine said and the snapshot on screen (plane C is the gateway's, so it follows every poll).</summary>
     private void RebuildPlaneC(AiRuntimeSnapshot? snapshot)
+    {
+        lock (_planeCGate)
+        {
+            _planeCSnapshot = snapshot;
+            RebuildPlaneCLocked(snapshot);
+        }
+
+        if (ShowPlaneC)
+        {
+            OnPropertyChanged(nameof(PlaneCGrantText));
+            OnPropertyChanged(nameof(HasPlaneCGrant));
+        }
+    }
+
+    private void RebuildPlaneCLocked(AiRuntimeSnapshot? snapshot)
     {
         PlaneCChecks.Clear();
         if (!ShowPlaneC)
@@ -135,9 +168,6 @@ public sealed partial class AiRuntimePanelViewModel
         {
             PlaneCChecks.Add(check);
         }
-
-        OnPropertyChanged(nameof(PlaneCGrantText));
-        OnPropertyChanged(nameof(HasPlaneCGrant));
     }
 
     /// <summary>What the checks say before the machine has been read: every one of them "could not read".</summary>

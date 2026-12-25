@@ -296,6 +296,9 @@ public sealed partial class InventoryBomBrowser
         }
     }
 
+    private string _extrasBaseEmptyTitle = string.Empty;
+    private string _extrasBaseEmptyDetail = string.Empty;
+
     /// <summary>Draws the active tab when it is one of the two gateway-fed ones; false for every other tab.</summary>
     private bool RebuildExtras(InventoryBomRowItem? selected)
     {
@@ -308,8 +311,6 @@ public sealed partial class InventoryBomBrowser
         _ideByKey.Clear();
         string emptyTitle = string.Empty;
         string emptyDetail = string.Empty;
-        string resultCaption = string.Empty;
-        var shown = new List<InventoryBomRowItem>();
 
         if (ide)
         {
@@ -321,9 +322,6 @@ public sealed partial class InventoryBomBrowser
                 {
                     _all.Add(IdeRowItem(row));
                 }
-
-                shown = FilteredExtras();
-                resultCaption = ResultFor(shown.Count, _ide);
             }
         }
         else
@@ -336,10 +334,55 @@ public sealed partial class InventoryBomBrowser
                 {
                     _all.Add(IdentityRowItem(row));
                 }
-
-                shown = FilteredExtras();
-                resultCaption = ResultFor(shown.Count, _identities);
             }
+        }
+
+        _extrasBaseEmptyTitle = emptyTitle;
+        _extrasBaseEmptyDetail = emptyDetail;
+        PublishFilteredExtras(selected);
+        return true;
+
+        static void Section<T>(ExtraSection<T> section, string emptyTitleText, string emptyDetailText, ref string title, ref string detail)
+        {
+            switch (section.State)
+            {
+                case InventoryBomExtraState.NotLoaded:
+                case InventoryBomExtraState.Loading:
+                    title = "Reading from the gateway";
+                    detail = "No scan is needed.";
+                    break;
+                case InventoryBomExtraState.Ready:
+                    if (section.Rows.Count == 0)
+                    {
+                        title = emptyTitleText;
+                        detail = emptyDetailText;
+                    }
+
+                    break;
+                default:
+                    title = section.Title;
+                    detail = section.Detail;
+                    break;
+            }
+        }
+    }
+
+    private void PublishFilteredExtras(InventoryBomRowItem? selected)
+    {
+        var ide = IsIdeTab;
+        var emptyTitle = _extrasBaseEmptyTitle;
+        var emptyDetail = _extrasBaseEmptyDetail;
+        var resultCaption = string.Empty;
+        List<InventoryBomRowItem> shown;
+
+        if (ide ? _ide.IsReady : _identities.IsReady)
+        {
+            shown = FilteredExtras();
+            resultCaption = ide ? ResultFor(shown.Count, _ide) : ResultFor(shown.Count, _identities);
+        }
+        else
+        {
+            shown = new List<InventoryBomRowItem>();
         }
 
         Rows.ReplaceAll(shown);
@@ -379,31 +422,6 @@ public sealed partial class InventoryBomBrowser
 
         RaiseCounts();
         ShowDetail();
-        return true;
-
-        static void Section<T>(ExtraSection<T> section, string emptyTitleText, string emptyDetailText, ref string title, ref string detail)
-        {
-            switch (section.State)
-            {
-                case InventoryBomExtraState.NotLoaded:
-                case InventoryBomExtraState.Loading:
-                    title = "Reading from the gateway";
-                    detail = "No scan is needed.";
-                    break;
-                case InventoryBomExtraState.Ready:
-                    if (section.Rows.Count == 0)
-                    {
-                        title = emptyTitleText;
-                        detail = emptyDetailText;
-                    }
-
-                    break;
-                default:
-                    title = section.Title;
-                    detail = section.Detail;
-                    break;
-            }
-        }
     }
 
     private List<InventoryBomRowItem> FilteredExtras()

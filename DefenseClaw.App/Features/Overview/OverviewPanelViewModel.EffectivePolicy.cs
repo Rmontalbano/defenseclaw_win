@@ -88,16 +88,15 @@ public sealed partial class OverviewPanelViewModel
         BuildConfiguration();
     }
 
-    /// <summary>
-    /// Reads the effective policy when it is due (or <paramref name="force"/>d: Refresh, or a scope that moved). Never throws; one read at a time. The same
-    /// account and connector are not asked again within <see cref="EffectivePolicyRefreshInterval"/>.
-    /// </summary>
-    internal async Task RefreshEffectivePolicyAsync(bool force, CancellationToken cancellationToken)
+    private readonly record struct EffectivePolicyReservation(bool Acquired, bool Unsupported, string User, string Connector);
+
+    private readonly record struct EffectivePolicyOutcome(bool Cancelled, EffectivePolicyRead? Read);
+
+    private EffectivePolicyReservation TryBeginEffectivePolicyRead(bool force)
     {
         if (!Services.Runtime.Check(RuntimeCapability.EffectivePolicy).IsAvailable)
         {
-            ApplyEffectivePolicy(EffectivePolicyRead.Unsupported, string.Empty);
-            return;
+            return new EffectivePolicyReservation(Acquired: false, Unsupported: true, string.Empty, string.Empty);
         }
 
         var user = EffectivePolicyUser;
@@ -105,24 +104,29 @@ public sealed partial class OverviewPanelViewModel
         var key = connector + "\n" + user;
         if (!force && string.Equals(key, _effectivePolicyKey, StringComparison.Ordinal) && !_effectivePolicyStamp.HasElapsed(EffectivePolicyRefreshInterval))
         {
-            return;
+            return default;
         }
 
         if (Interlocked.Exchange(ref _effectivePolicyReading, 1) == 1)
         {
-            return;
+            return default;
         }
 
+        _effectivePolicyKey = key;
+        _effectivePolicyStamp = MonotonicStamp.Now();
+        return new EffectivePolicyReservation(Acquired: true, Unsupported: false, user, connector);
+    }
+
+    private async Task<EffectivePolicyOutcome> ReadEffectivePolicyCoreAsync(string user, string connector, CancellationToken cancellationToken)
+    {
         try
         {
-            _effectivePolicyKey = key;
-            _effectivePolicyStamp = MonotonicStamp.Now();
             var fetch = EffectivePolicyFetch ?? ((path, max, ct) => Services.Gateway.GetBoundedJsonAsync(path, max, true, ct));
-            var resolve = await fetch(EffectivePolicyReader.Path(user, connector), EffectivePolicyReader.MaxBytes, cancellationToken).ConfigureAwait(true);
+            var resolve = await fetch(EffectivePolicyReader.Path(user, connector), EffectivePolicyReader.MaxBytes, cancellationToken).ConfigureAwait(false);
             GatewayResult<JsonDocument>? health = null;
             if (resolve.IsOk)
             {
-                health = await fetch(EffectivePolicyReader.HealthRoute, EffectivePolicyReader.MaxBytes, cancellationToken).ConfigureAwait(true);
+                health = await fetch(EffectivePolicyReader.HealthRoute, EffectivePolicyReader.MaxBytes, cancellationToken).ConfigureAwait(false);
             }
 
             EffectivePolicyRead read;
@@ -136,21 +140,59 @@ public sealed partial class OverviewPanelViewModel
                 health?.Value?.Dispose();
             }
 
-            // The scope may have moved while the answer was on its way: it is the answer to a question nobody is asking now.
-            if (string.Equals(connector, EffectivePolicyConnector, StringComparison.Ordinal))
-            {
-                ApplyEffectivePolicy(read, connector);
-            }
+            return new EffectivePolicyOutcome(Cancelled: false, read);
         }
         catch (OperationCanceledException)
         {
             // The panel left the screen; the next activation reads again.
+            return new EffectivePolicyOutcome(Cancelled: true, Read: null);
+        }
+    }
+
+    private void ApplyEffectivePolicyOutcome(string connector, EffectivePolicyOutcome outcome)
+    {
+        if (outcome.Cancelled)
+        {
             _effectivePolicyStamp = MonotonicStamp.Never;
+            return;
+        }
+
+        // The scope may have moved while the answer was on its way: it is the answer to a question nobody is asking now.
+        if (outcome.Read is { } read && string.Equals(connector, EffectivePolicyConnector, StringComparison.Ordinal))
+        {
+            ApplyEffectivePolicy(read, connector);
+        }
+    }
+
+    /// <summary>
+    /// Reads the effective policy when it is due (or <paramref name="force"/>d: Refresh, or a scope that moved). Never throws; one read at a time. The same
+    /// account and connector are not asked again within <see cref="EffectivePolicyRefreshInterval"/>.
+    /// </summary>
+    internal async Task RefreshEffectivePolicyAsync(bool force, CancellationToken cancellationToken)
+    {
+        var reservation = TryBeginEffectivePolicyRead(force);
+        if (reservation.Unsupported)
+        {
+            ApplyEffectivePolicy(EffectivePolicyRead.Unsupported, string.Empty);
+            return;
+        }
+
+        if (!reservation.Acquired)
+        {
+            return;
+        }
+
+        EffectivePolicyOutcome outcome;
+        try
+        {
+            outcome = await ReadEffectivePolicyCoreAsync(reservation.User, reservation.Connector, cancellationToken).ConfigureAwait(true);
         }
         finally
         {
             _ = Interlocked.Exchange(ref _effectivePolicyReading, 0);
         }
+
+        ApplyEffectivePolicyOutcome(reservation.Connector, outcome);
     }
 
     /// <summary>Draws a read: the rows of a policy, the sentence of an error, or nothing for an unsupported or silent gateway.</summary>

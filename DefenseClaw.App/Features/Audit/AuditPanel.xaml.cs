@@ -55,10 +55,53 @@ public sealed partial class AuditPanel : UserControl
     /// <summary>The table's selection is a set (Extended): the view-model keeps all of it for the row menu; the first row still drives the detail pane.</summary>
     private void OnRowSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (DataContext is AuditPanelViewModel viewModel)
+        if (DataContext is not AuditPanelViewModel viewModel)
         {
-            viewModel.NoteSelection(RowList.SelectedItems.OfType<AuditRow>().OrderBy(RowList.Items.IndexOf));
+            return;
         }
+
+        var selected = RowList.SelectedItems;
+        if (selected.Count == 0)
+        {
+            viewModel.NoteSelection([]);
+            return;
+        }
+
+        if (selected.Count == 1)
+        {
+            viewModel.NoteSelection(selected[0] is AuditRow single ? [single] : []);
+            return;
+        }
+
+        var set = new HashSet<AuditRow>(selected.Count);
+        foreach (var item in selected)
+        {
+            if (item is AuditRow row)
+            {
+                _ = set.Add(row);
+            }
+        }
+
+        if (set.Count <= 1)
+        {
+            viewModel.NoteSelection(set.Count == 0 ? [] : [set.First()]);
+            return;
+        }
+
+        var ordered = new List<AuditRow>(set.Count);
+        foreach (var item in RowList.Items)
+        {
+            if (item is AuditRow row && set.Contains(row))
+            {
+                ordered.Add(row);
+                if (ordered.Count == set.Count)
+                {
+                    break;
+                }
+            }
+        }
+
+        viewModel.NoteSelection(ordered);
     }
 
     private void OnCopyDetails(object sender, RoutedEventArgs e)

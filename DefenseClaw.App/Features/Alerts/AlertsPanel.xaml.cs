@@ -46,10 +46,53 @@ public sealed partial class AlertsPanel : UserControl
     /// <summary>The table's selection is a set (Extended): the view-model keeps all of it for the row menu; the first row still drives the detail pane.</summary>
     private void OnAlertSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (DataContext is AlertsPanelViewModel viewModel)
+        if (DataContext is not AlertsPanelViewModel viewModel)
         {
-            viewModel.NoteSelection(AlertList.SelectedItems.OfType<AlertItem>().OrderBy(AlertList.Items.IndexOf));
+            return;
         }
+
+        var selected = AlertList.SelectedItems;
+        if (selected.Count == 0)
+        {
+            viewModel.NoteSelection([]);
+            return;
+        }
+
+        if (selected.Count == 1)
+        {
+            viewModel.NoteSelection(selected[0] is AlertItem single ? [single] : []);
+            return;
+        }
+
+        var set = new HashSet<AlertItem>(selected.Count);
+        foreach (var item in selected)
+        {
+            if (item is AlertItem alert)
+            {
+                _ = set.Add(alert);
+            }
+        }
+
+        if (set.Count <= 1)
+        {
+            viewModel.NoteSelection(set.Count == 0 ? [] : [set.First()]);
+            return;
+        }
+
+        var ordered = new List<AlertItem>(set.Count);
+        foreach (var item in AlertList.Items)
+        {
+            if (item is AlertItem alert && set.Contains(alert))
+            {
+                ordered.Add(alert);
+                if (ordered.Count == set.Count)
+                {
+                    break;
+                }
+            }
+        }
+
+        viewModel.NoteSelection(ordered);
     }
 
     private void OnCopyDetails(object sender, RoutedEventArgs e)

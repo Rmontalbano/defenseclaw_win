@@ -90,7 +90,22 @@ public sealed partial class OverviewPanelViewModel
         }
     }
 
-    private void OnPropertyChangedForSections(object? sender, PropertyChangedEventArgs e) => RecountSectionWarnings();
+    private void OnPropertyChangedForSections(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is null or "" or
+            nameof(AuditSummary) or
+            nameof(DoctorIsStale) or
+            nameof(DoctorHasReadError) or
+            nameof(DoctorHasData) or
+            nameof(DoctorSummary) or
+            nameof(AgentsNote) or
+            nameof(EffectivePolicyState) or
+            nameof(HasEventHistoryFailure) or
+            nameof(LocalStorageToneKey))
+        {
+            RecountSectionWarnings();
+        }
+    }
 
     private void OnCollectionChangedForSections(object? sender, NotifyCollectionChangedEventArgs e) => RecountSectionWarnings();
 

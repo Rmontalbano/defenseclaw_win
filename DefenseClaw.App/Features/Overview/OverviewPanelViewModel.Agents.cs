@@ -36,17 +36,83 @@ public sealed partial class OverviewPanelViewModel
     [RelayCommand]
     private void SeeAllAgents() => RequestNavigation("ai-discovery");
 
-    internal async Task RefreshAgentsAsync(CancellationToken cancellationToken)
+    private enum AgentsReadStatus
     {
-        var config = Services.Config.Config.AiDiscovery;
+        Ok,
+        NotFound,
+        Cancelled,
+        Error,
+    }
+
+    private readonly record struct AgentsReadOutcome(
+        AgentsReadStatus Status,
+        DiscoveredAgents Agents,
+        IReadOnlyList<string> Detected,
+        AiDiscoveryHead Novelty,
+        bool OpenClawFound,
+        string ErrorMessage);
+
+    private async Task<AgentsReadOutcome> ReadAgentsCoreAsync(CancellationToken cancellationToken)
+    {
         var path = Services.Paths.AiDiscoveryStatePath;
+        var claudeDesktop = Services.Runtime.Check(DefenseClaw.Core.Runtime.RuntimeCapability.ClaudeDesktopDiscovery).IsAvailable;
+        var agentDiscoveryPath = Services.Paths.AgentDiscoveryStatePath;
 
         try
         {
-            if (!File.Exists(path))
-            {
+            var now = DateTimeOffset.UtcNow;
+            return await Task.Run(
+                () =>
+                {
+                    if (!File.Exists(path))
+                    {
+                        return new AgentsReadOutcome(
+                            AgentsReadStatus.NotFound,
+                            DiscoveredAgents.None,
+                            Array.Empty<string>(),
+                            AiDiscoveryHead.None,
+                            OpenClawFound: false,
+                            string.Empty);
+                    }
+
+                    var text = DefenseClaw.Core.IO.SharedFile.ReadAllText(path);
+                    OverviewAgentOptions? options = null;
+                    if (claudeDesktop)
+                    {
+                        options = new OverviewAgentOptions(true, ReadClaudeCodeOnDesktopEngine(agentDiscoveryPath));
+                    }
+
+                    var openClawFound = OpenClawDiscovery.Found(text);
+                    return new AgentsReadOutcome(
+                        AgentsReadStatus.Ok,
+                        OverviewAgentReader.Parse(text, now, options),
+                        OverviewDetectedConnectors.Parse(text),
+                        AiDiscoveryNovelty.Parse(text),
+                        openClawFound,
+                        string.Empty);
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return new AgentsReadOutcome(AgentsReadStatus.Cancelled, DiscoveredAgents.None, Array.Empty<string>(), AiDiscoveryHead.None, false, string.Empty);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return new AgentsReadOutcome(AgentsReadStatus.Error, DiscoveredAgents.None, Array.Empty<string>(), AiDiscoveryHead.None, false, ex.Message);
+        }
+    }
+
+    private void ApplyAgentsOutcome(AgentsReadOutcome outcome)
+    {
+        switch (outcome.Status)
+        {
+            case AgentsReadStatus.Cancelled:
+                return;
+
+            case AgentsReadStatus.NotFound:
                 // Off in config.yaml, and not running in the gateway either (a config with no ai_discovery section is the gateway's default).
-                var enabled = config.Enabled || _snapshot.Health?.AiDiscovery?.IsRunning == true;
+                var enabled = Services.Config.Config.AiDiscovery.Enabled || _snapshot.Health?.AiDiscovery?.IsRunning == true;
                 _openClawDetected = false;
                 SetDetectedConnectors(Array.Empty<string>());
                 SetAgents(
@@ -56,46 +122,31 @@ public sealed partial class OverviewPanelViewModel
                         : "AI discovery is off (ai_discovery.enabled is false in config.yaml).");
                 Services.UnreadCounts.ReportAiDiscovery(AiDiscoveryHead.None);
                 return;
-            }
 
-            var now = DateTimeOffset.UtcNow;
-            var claudeDesktop = Services.Runtime.Check(DefenseClaw.Core.Runtime.RuntimeCapability.ClaudeDesktopDiscovery).IsAvailable;
-            var agentDiscoveryPath = Services.Paths.AgentDiscoveryStatePath;
-            var openClawFound = false;
-            var (agents, detected, novelty) = await Task.Run(
-                () =>
-                {
-                    var text = DefenseClaw.Core.IO.SharedFile.ReadAllText(path);
-                    OverviewAgentOptions? options = null;
-                    if (claudeDesktop)
-                    {
-                        options = new OverviewAgentOptions(true, ReadClaudeCodeOnDesktopEngine(agentDiscoveryPath));
-                    }
+            case AgentsReadStatus.Error:
+                _openClawDetected = false;
+                SetDetectedConnectors(Array.Empty<string>());
+                _agentsReadFailed = true;
+                SetAgents(DiscoveredAgents.None, $"ai_discovery_state.json could not be read: {outcome.ErrorMessage}");
+                return;
 
-                    openClawFound = OpenClawDiscovery.Found(text);
-                    return (OverviewAgentReader.Parse(text, now, options), OverviewDetectedConnectors.Parse(text), AiDiscoveryNovelty.Parse(text));
-                },
-                cancellationToken).ConfigureAwait(true);
-            _openClawDetected = openClawFound;
-            SetDetectedConnectors(detected);
-            _agentsReadFailed = false;
-            SetAgents(agents, agents.IsEmpty ? "No AI usage detected yet. Try: defenseclaw agent discovery scan" : string.Empty);
+            default:
+                _openClawDetected = outcome.OpenClawFound;
+                SetDetectedConnectors(outcome.Detected);
+                _agentsReadFailed = false;
+                SetAgents(outcome.Agents, outcome.Agents.IsEmpty ? "No AI usage detected yet. Try: defenseclaw agent discovery scan" : string.Empty);
 
-            // The text this card was just built from also says when each component was first seen: handed to the sidebar's AI Discovery badge
-            // (CUST-265), which is therefore as fresh as this read and costs the file nothing.
-            Services.UnreadCounts.ReportAiDiscovery(novelty);
+                // The text this card was just built from also says when each component was first seen: handed to the sidebar's AI Discovery badge
+                // (CUST-265), which is therefore as fresh as this read and costs the file nothing.
+                Services.UnreadCounts.ReportAiDiscovery(outcome.Novelty);
+                return;
         }
-        catch (OperationCanceledException)
-        {
-            // The panel left the screen; the next activation reads again.
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-        {
-            _openClawDetected = false;
-            SetDetectedConnectors(Array.Empty<string>());
-            _agentsReadFailed = true;
-            SetAgents(DiscoveredAgents.None, $"ai_discovery_state.json could not be read: {ex.Message}");
-        }
+    }
+
+    internal async Task RefreshAgentsAsync(CancellationToken cancellationToken)
+    {
+        var outcome = await ReadAgentsCoreAsync(cancellationToken).ConfigureAwait(true);
+        ApplyAgentsOutcome(outcome);
     }
 
     /// <summary>Whether <c>agent_discovery.json</c> says Claude Code was found in Claude Desktop; false when the file is missing or unreadable.</summary>

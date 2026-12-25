@@ -217,7 +217,7 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
 
         // Readers only hold a connection string: nothing is opened until a read is asked for. The totals reader is the app's shared one.
         _metricsReader = Services.HookTotals;
-        _hourlyReader = new HourlyActivityReader(Services.Paths.AuditDatabasePath);
+        _hourlyReader = new HourlyActivityReader(Services.Paths.AuditDatabasePath, probe: Services.AuditChanges);
         Review = new DiscoverActionReview(Services);
         BuildEnforcementCards();
         InitSections();
@@ -275,27 +275,131 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
     }
 
     /// <summary>
-    /// Everything the slow cadence reads for the new cards, after the original audit and enforcement reads: the tiles' audit window, the
-    /// day's hourly decisions, the agents file, and <c>status --json</c> when it is due (<paramref name="forceStatus"/> forces it: Refresh).
-    /// Each is independent and none throws past here, so one slow or failing read never blanks the others.
+    /// Everything the slow cadence reads, after or alongside the original audit and enforcement reads: the tiles' audit window, the
+    /// day's hourly decisions, the agents file, the effective policy, <c>status --json</c> when due (<paramref name="forceStatus"/> forces it: Refresh),
+    /// and the compiled observability plan. Independent pure I/O reads run concurrently and apply cleanly on the caller thread so headless
+    /// tests (with no <c>DispatcherSynchronizationContext</c>) never mutate collections or fields from parallel threads.
     /// </summary>
     private async Task RefreshCardsAsync(bool forceStatus, CancellationToken cancellationToken)
     {
-        await RefreshMetricsAsync(force: true, cancellationToken).ConfigureAwait(true);
-        await RefreshHourlyAsync(cancellationToken).ConfigureAwait(true);
-        await RefreshAgentsAsync(cancellationToken).ConfigureAwait(true);
-        await RefreshEffectivePolicyAsync(forceStatus, cancellationToken).ConfigureAwait(true);
-        RefreshBomCoverage();
-        await RefreshStatusAsync(forceStatus, cancellationToken).ConfigureAwait(true);
+        var metricsReservation = TryBeginMetricsRead(forceStatus);
+        var effectivePolicyReservation = TryBeginEffectivePolicyRead(forceStatus);
+        var statusReservation = TryBeginStatusRead(forceStatus);
+        BeginObservabilityPlanRead();
 
-        // The tokenomics read (CUST-457) goes after status and is not awaited: a slow /usage must not delay anything else here.
-        _ = StartModelUsageRefreshAsync(forceStatus, cancellationToken);
+        var metricsPending = metricsReservation.Acquired;
+        var effectivePolicyPending = effectivePolicyReservation.Acquired;
+        var statusPending = statusReservation;
+        var planPending = true;
 
-        // The compiled observability plan has its own age limit (and is read again when config.yaml changes), so this is a comparison unless it is due.
-        await RefreshObservabilityPlanAsync(forceStatus, cancellationToken).ConfigureAwait(true);
+        try
+        {
+            var auditTask = ReadAuditCountsCoreAsync(cancellationToken);
+            var enforcementTask = ReadEnforcementCoreAsync(cancellationToken);
+            var connectorModesTask = ReadConnectorModesCoreAsync(cancellationToken);
+            var metricsTask = metricsReservation.Acquired
+                ? ReadMetricsCoreAsync(cancellationToken)
+                : Task.FromResult<MetricsReadOutcome>(default);
+            var hourlyTask = ReadHourlyCoreAsync(cancellationToken);
+            var agentsTask = ReadAgentsCoreAsync(cancellationToken);
+            var effectivePolicyTask = effectivePolicyReservation.Acquired
+                ? ReadEffectivePolicyCoreAsync(effectivePolicyReservation.User, effectivePolicyReservation.Connector, cancellationToken)
+                : Task.FromResult<EffectivePolicyOutcome>(default);
+            var statusTask = statusReservation
+                ? ReadStatusCoreAsync(cancellationToken)
+                : Task.FromResult<StatusReadOutcome>(default);
+            var planTask = ReadObservabilityPlanCoreAsync(forceStatus, cancellationToken);
 
-        // Whether Agent360 can be offered (CUST-354): one cheap look at the local Grafana when the answer is due, not waited for.
-        _ = RefreshAgent360Async(forceStatus, cancellationToken);
+            await Task.WhenAll(
+                auditTask,
+                enforcementTask,
+                connectorModesTask,
+                metricsTask,
+                hourlyTask,
+                agentsTask,
+                effectivePolicyTask,
+                statusTask,
+                planTask).ConfigureAwait(true);
+
+            ApplyAuditCountsOutcome(await auditTask.ConfigureAwait(true));
+            ApplyEnforcementOutcome(await enforcementTask.ConfigureAwait(true));
+            var (connectorsDirty, connectorHealth) = ApplyConnectorModesOutcome(await connectorModesTask.ConfigureAwait(true), deferBuild: true);
+
+            ApplyHourlyOutcome(await hourlyTask.ConfigureAwait(true));
+            ApplyAgentsOutcome(await agentsTask.ConfigureAwait(true));
+
+            if (effectivePolicyReservation.Unsupported)
+            {
+                ApplyEffectivePolicy(EffectivePolicyRead.Unsupported, string.Empty);
+            }
+            else if (effectivePolicyReservation.Acquired)
+            {
+                effectivePolicyPending = false;
+                _ = Interlocked.Exchange(ref _effectivePolicyReading, 0);
+                ApplyEffectivePolicyOutcome(effectivePolicyReservation.Connector, await effectivePolicyTask.ConfigureAwait(true));
+            }
+
+            RefreshBomCoverage();
+
+            var statusApplied = false;
+            if (statusReservation)
+            {
+                statusPending = false;
+                _ = Interlocked.Exchange(ref _statusReading, 0);
+                var statusOutcome = await statusTask.ConfigureAwait(true);
+                ApplyStatusOutcome(statusOutcome);
+                statusApplied = !statusOutcome.Cancelled;
+            }
+
+            if (connectorsDirty && !statusApplied)
+            {
+                BuildConnectors(Services.Monitor.Current, connectorHealth ?? Services.Monitor.Current.Health);
+            }
+
+            if (metricsReservation.Acquired)
+            {
+                metricsPending = false;
+                _ = Interlocked.Exchange(ref _metricsReading, 0);
+                ApplyMetricsOutcome(await metricsTask.ConfigureAwait(true));
+            }
+
+            planPending = false;
+            FinishObservabilityPlanRead(await planTask.ConfigureAwait(true));
+
+            // The secondary attention reads, tokenomics (CUST-457), and Agent360 (CUST-354) are not awaited: a slow SQLite scan, /usage, or Grafana probe must not delay the refresh.
+            if (metricsReservation.Acquired && !metricsReservation.CatchingUp)
+            {
+                StartSecondaryAttentionReads(cancellationToken);
+            }
+
+            _ = StartModelUsageRefreshAsync(forceStatus, cancellationToken);
+            _ = RefreshAgent360Async(forceStatus, cancellationToken);
+        }
+        finally
+        {
+            if (metricsPending)
+            {
+                _metricsStamp = DefenseClaw.Core.Time.MonotonicStamp.Never;
+                _ = Interlocked.Exchange(ref _metricsReading, 0);
+            }
+
+            if (effectivePolicyPending)
+            {
+                _effectivePolicyStamp = DefenseClaw.Core.Time.MonotonicStamp.Never;
+                _ = Interlocked.Exchange(ref _effectivePolicyReading, 0);
+            }
+
+            if (statusPending)
+            {
+                _statusStamp = DefenseClaw.Core.Time.MonotonicStamp.Never;
+                _ = Interlocked.Exchange(ref _statusReading, 0);
+            }
+
+            if (planPending)
+            {
+                _planReading = false;
+            }
+        }
     }
 
     /// <summary>
@@ -333,12 +437,15 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
         _ = RefreshObservabilityPlanAsync(force: false, ActiveToken);
         _ = RefreshAgent360Async(force: false, ActiveToken);
 
-        // One file read per activation: a doctor run from a terminal (or the TUI) while the panel
-        // was away rewrote the cache, and this is the only time it is picked up without a Refresh.
-        _ = ReloadDoctorCacheAsync(CancellationToken.None);
+        if (Volatile.Read(ref _refreshing) == 0)
+        {
+            // One file read per activation: a doctor run from a terminal (or the TUI) while the panel
+            // was away rewrote the cache, and this is the only time it is picked up without a Refresh.
+            _ = ReloadDoctorCacheAsync(CancellationToken.None);
 
-        // The audit window is a few milliseconds and the tiles say how old it is: catch up now rather than at the next poll.
-        _ = RefreshMetricsAsync(force: false, ActiveToken);
+            // The audit window is a few milliseconds and the tiles say how old it is: catch up now rather than at the next poll.
+            _ = RefreshMetricsAsync(force: false, ActiveToken);
+        }
     }
 
     protected override void OnDeactivated()
@@ -1289,10 +1396,6 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
         IsRefreshing = true;
         try
         {
-            await RefreshAuditCountsAsync(cancellationToken);
-            await RefreshEnforcementAsync(cancellationToken);
-            await RefreshConnectorModesAsync(cancellationToken);
-
             var forceStatus = _forceStatus;
             _forceStatus = false;
             await RefreshCardsAsync(forceStatus, cancellationToken);
@@ -1309,14 +1412,16 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
         }
     }
 
-    private async Task RefreshAuditCountsAsync(CancellationToken cancellationToken)
+    private readonly record struct AuditCountsOutcome(
+        bool Exists,
+        IReadOnlyDictionary<AuditSeverity, int>? Counts,
+        string? ErrorMessage);
+
+    private async Task<AuditCountsOutcome> ReadAuditCountsCoreAsync(CancellationToken cancellationToken)
     {
         if (!Services.Audit.Exists)
         {
-            AuditSummary = "No audit database yet";
-            AuditNote = $"{Services.Paths.AuditDatabasePath} is created after the first event.";
-            SyncTiles(SeverityTiles, Array.Empty<CountTile>());
-            return;
+            return new AuditCountsOutcome(Exists: false, Counts: null, ErrorMessage: null);
         }
 
         // The 1.0.11 inventory diagnostics (about 860 MEDIUM a day) are not events anyone acts on: kept out of the tiles and the total (CUST-464).
@@ -1324,46 +1429,71 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
 
         try
         {
-            var counts = await Services.Audit.CountBySeverityAsync(window, cancellationToken);
-            var total = counts.Values.Sum();
-
-            var tiles = new List<CountTile>();
-            foreach (var severity in AuditSeverityExtensions.Ladder.Reverse())
-            {
-                counts.TryGetValue(severity, out var count);
-                if (count == 0 && severity is AuditSeverity.Warn or AuditSeverity.Low)
-                {
-                    // Levels this install never writes would be four empty tiles of noise.
-                    continue;
-                }
-
-                tiles.Add(new CountTile
-                {
-                    Label = severity.ToStoredValue(),
-                    Value = count.ToString("N0", CultureInfo.CurrentCulture),
-                    SeverityKey = SeverityKey(severity),
-                });
-            }
-
-            SyncTiles(SeverityTiles, tiles);
-            AuditSummary = $"{total.ToString("N0", CultureInfo.CurrentCulture)} audit events in the last 24 hours";
-            AuditNote = Services.Paths.AuditDatabasePath;
+            var counts = await Services.Audit.CountBySeverityAsync(window, cancellationToken).ConfigureAwait(false);
+            return new AuditCountsOutcome(Exists: true, counts, ErrorMessage: null);
         }
 #pragma warning disable CA1031 // A locked or half-written DB must degrade the tile, not the panel.
         catch (Exception ex) when (ex is SqliteException or IOException or InvalidOperationException)
-        {
-            AuditSummary = AuditCountsUnavailable;
-            AuditNote = ex.Message;
-            SyncTiles(SeverityTiles, Array.Empty<CountTile>());
-        }
 #pragma warning restore CA1031
+        {
+            return new AuditCountsOutcome(Exists: true, Counts: null, ex.Message);
+        }
     }
 
-    private async Task RefreshEnforcementAsync(CancellationToken cancellationToken)
+    private void ApplyAuditCountsOutcome(AuditCountsOutcome outcome)
     {
-        var blocked = await Services.Gateway.GetEnforceBlockedAsync(cancellationToken);
-        var allowed = await Services.Gateway.GetEnforceAllowedAsync(cancellationToken);
+        if (!outcome.Exists)
+        {
+            AuditSummary = "No audit database yet";
+            AuditNote = $"{Services.Paths.AuditDatabasePath} is created after the first event.";
+            SyncTiles(SeverityTiles, Array.Empty<CountTile>());
+            return;
+        }
 
+        if (outcome.Counts is not { } counts)
+        {
+            AuditSummary = AuditCountsUnavailable;
+            AuditNote = outcome.ErrorMessage ?? string.Empty;
+            SyncTiles(SeverityTiles, Array.Empty<CountTile>());
+            return;
+        }
+
+        var total = counts.Values.Sum();
+
+        var tiles = new List<CountTile>();
+        foreach (var severity in AuditSeverityExtensions.Ladder.Reverse())
+        {
+            counts.TryGetValue(severity, out var count);
+            if (count == 0 && severity is AuditSeverity.Warn or AuditSeverity.Low)
+            {
+                // Levels this install never writes would be four empty tiles of noise.
+                continue;
+            }
+
+            tiles.Add(new CountTile
+            {
+                Label = severity.ToStoredValue(),
+                Value = count.ToString("N0", CultureInfo.CurrentCulture),
+                SeverityKey = SeverityKey(severity),
+            });
+        }
+
+        SyncTiles(SeverityTiles, tiles);
+        AuditSummary = $"{total.ToString("N0", CultureInfo.CurrentCulture)} audit events in the last 24 hours";
+        AuditNote = Services.Paths.AuditDatabasePath;
+    }
+
+    private async Task<(GatewayResult<IReadOnlyList<EnforcementEntry>> Blocked, GatewayResult<IReadOnlyList<EnforcementEntry>> Allowed)> ReadEnforcementCoreAsync(CancellationToken cancellationToken)
+    {
+        var blockedTask = Services.Gateway.GetEnforceBlockedAsync(cancellationToken);
+        var allowedTask = Services.Gateway.GetEnforceAllowedAsync(cancellationToken);
+        await Task.WhenAll(blockedTask, allowedTask).ConfigureAwait(false);
+        return (await blockedTask.ConfigureAwait(false), await allowedTask.ConfigureAwait(false));
+    }
+
+    private void ApplyEnforcementOutcome((GatewayResult<IReadOnlyList<EnforcementEntry>> Blocked, GatewayResult<IReadOnlyList<EnforcementEntry>> Allowed) outcome)
+    {
+        var (blocked, allowed) = outcome;
         if (blocked.IsOk || allowed.IsOk)
         {
             var blockedItems = blocked.ValueOr(Array.Empty<EnforcementEntry>());
@@ -1386,9 +1516,11 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
     /// One <c>/status</c> read per slow refresh. <c>/health</c> carries counters but not
     /// enforcement posture, and posture is the field an operator is most often wrong about.
     /// </summary>
-    private async Task RefreshConnectorModesAsync(CancellationToken cancellationToken)
+    private Task<GatewayResult<GatewayStatusResponse>> ReadConnectorModesCoreAsync(CancellationToken cancellationToken) =>
+        Services.Gateway.GetStatusAsync(cancellationToken);
+
+    private (bool Dirty, GatewayHealth? Health) ApplyConnectorModesOutcome(GatewayResult<GatewayStatusResponse> result, bool deferBuild = false)
     {
-        var result = await Services.Gateway.GetStatusAsync(cancellationToken);
         if (!result.IsOk || result.Value is not { } status)
         {
             // Not "keep the last answer": a stopped gateway or a 401 leaves the previous
@@ -1398,12 +1530,12 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
             var changed = !_statusUnavailable || _connectorModes.Count > 0;
             _statusUnavailable = true;
             _connectorModes = new Dictionary<string, ConnectorMode>(StringComparer.OrdinalIgnoreCase);
-            if (changed)
+            if (changed && !deferBuild)
             {
                 BuildConnectors(Services.Monitor.Current, Services.Monitor.Current.Health);
             }
 
-            return;
+            return (changed, null);
         }
 
         _statusUnavailable = false;
@@ -1422,7 +1554,12 @@ public sealed partial class OverviewPanelViewModel : PanelViewModelBase
         }
 
         _connectorModes = modes;
-        BuildConnectors(Services.Monitor.Current, status.Health ?? Services.Monitor.Current.Health);
+        if (!deferBuild)
+        {
+            BuildConnectors(Services.Monitor.Current, status.Health ?? Services.Monitor.Current.Health);
+        }
+
+        return (true, status.Health);
     }
 
     /// <summary>

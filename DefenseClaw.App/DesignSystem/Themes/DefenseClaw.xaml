@@ -282,6 +282,7 @@
         <Setter Property="FontFamily" Value="{DynamicResource DcMonoFontFamily}" />
         <Setter Property="FontSize" Value="12" />
         <Setter Property="IsReadOnly" Value="True" />
+        <Setter Property="IsUndoEnabled" Value="False" />
         <Setter Property="TextWrapping" Value="Wrap" />
         <!-- Set outright: left to its default, a wrapped TextBox draws every full line justified, which stretches
              single spaces in an argv into wide gaps and misstates what will run. -->

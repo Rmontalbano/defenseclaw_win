@@ -310,9 +310,11 @@ public sealed partial class RoutingPanelViewModel : PanelViewModelBase
                 return;
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
+            var usageTask = FetchUsageAsync(cancellationToken);
             var (status, stderr) = await ReadStatusAsync(cancellationToken).ConfigureAwait(true);
             var pricing = status is null ? null : await ReadPricingAsync(cancellationToken).ConfigureAwait(true);
-            var usage = await FetchUsageAsync(cancellationToken).ConfigureAwait(true);
+            var usage = await usageTask.ConfigureAwait(true);
             Show(status, stderr, pricing, usage);
         }
         catch (OperationCanceledException)

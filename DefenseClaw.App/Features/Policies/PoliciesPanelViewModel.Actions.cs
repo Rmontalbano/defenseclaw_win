@@ -309,20 +309,21 @@ public sealed partial class PoliciesPanelViewModel
             }
 
             // 2. What it changes: the policy and the one in force, as show reads them.
-            var target = await ReadDetailAsync(row.Name).ConfigureAwait(true);
+            var targetTask = ReadDetailAsync(row.Name);
+            var activeTask = ActiveName is { } active ? ReadDetailAsync(active) : null;
+            if (activeTask is not null)
+            {
+                await Task.WhenAll(targetTask, activeTask).ConfigureAwait(true);
+            }
+
+            var target = await targetTask.ConfigureAwait(true);
             if (target.Detail is null)
             {
                 ShowNotice("Activation is withheld", $"'{row.Name}' could not be read ({target.Error}), so what activating it changes is not shown.");
                 return;
             }
 
-            PolicyDetail? current = null;
-            if (ActiveName is { } active)
-            {
-                var read = await ReadDetailAsync(active).ConfigureAwait(true);
-                current = read.Detail;
-            }
-
+            var current = activeTask is not null ? (await activeTask.ConfigureAwait(true)).Detail : null;
             OpenActivateReview(row, target.Detail, current, PolicyDiff.Compare(current, target.Detail));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -382,8 +383,11 @@ public sealed partial class PoliciesPanelViewModel
             if (active)
             {
                 // The CLI refuses to delete the active policy unless forced, and then re-activates 'default': a switch like any other.
-                var current = (await ReadDetailAsync(row.Name).ConfigureAwait(true)).Detail;
-                var fallbackDetail = (await ReadDetailAsync("default").ConfigureAwait(true)).Detail;
+                var currentTask = ReadDetailAsync(row.Name);
+                var fallbackTask = ReadDetailAsync("default");
+                await Task.WhenAll(currentTask, fallbackTask).ConfigureAwait(true);
+                var current = (await currentTask.ConfigureAwait(true)).Detail;
+                var fallbackDetail = (await fallbackTask.ConfigureAwait(true)).Detail;
                 fallback = fallbackDetail is null
                     ? PolicyDiff.Incomplete("The 'default' policy could not be read, so the change cannot be compared. Assume it can reduce protection.")
                     : PolicyDiff.Compare(current, fallbackDetail);
@@ -552,8 +556,11 @@ public sealed partial class PoliciesPanelViewModel
     private async Task AfterChangeAsync(DiscoverReviewResult result, string doneText)
     {
         // The policies may have changed whether or not the command succeeded: read them again either way.
-        _details.Clear();
-        _rawText.Clear();
+        lock (_detailCacheGate)
+        {
+            _details.Clear();
+            _rawText.Clear();
+        }
         await LoadAsync().ConfigureAwait(true);
 
         if (_selectAfterLoad is { } name)

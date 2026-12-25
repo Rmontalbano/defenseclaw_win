@@ -136,7 +136,7 @@ public sealed partial class ActivityMutationsViewModel : ObservableObject
     public const string DefaultEmptyDetail =
         "Gateway configuration mutations and policy changes appear here from the audit database.";
 
-    public ObservableCollection<MutationRow> Rows { get; } = new();
+    public BatchObservableCollection<MutationRow> Rows { get; } = new();
 
     /// <summary>"All connectors", then every connector a loaded change names.</summary>
     public ObservableCollection<string> Connectors { get; } = new();
@@ -370,11 +370,7 @@ public sealed partial class ActivityMutationsViewModel : ObservableObject
             .ToList();
 
         var selectedId = SelectedRow?.Id;
-        Rows.Clear();
-        foreach (var row in visible)
-        {
-            Rows.Add(row);
-        }
+        Rows.ReplaceAll(visible);
 
         // A reload builds new row objects: keep the open inspector on the same change.
         SelectedRow = selectedId is null ? null : visible.FirstOrDefault(row => string.Equals(row.Id, selectedId, StringComparison.Ordinal));

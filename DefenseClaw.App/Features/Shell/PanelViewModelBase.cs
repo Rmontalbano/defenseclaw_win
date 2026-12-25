@@ -390,7 +390,7 @@ public abstract class PanelViewModelBase : ObservableObject
     /// would — optionally after <paramref name="refresh"/> copies over the few fields that
     /// legitimately change under the same key — and replaced in place when it does not. If
     /// keys repeat, the result is still exactly <paramref name="desired"/> by position; only
-    /// the reuse is less exact. Lists here are tens of rows, so the search is a plain scan.
+    /// the reuse is less exact.
     /// Must run on the UI thread, like any mutation of a bound collection.
     /// </para>
     /// </summary>
@@ -411,7 +411,7 @@ public abstract class PanelViewModelBase : ObservableObject
         ArgumentNullException.ThrowIfNull(keyOf);
         ArgumentNullException.ThrowIfNull(isCurrent);
 
-        var wanted = new HashSet<string>(StringComparer.Ordinal);
+        var wanted = new HashSet<string>(desired.Count, StringComparer.Ordinal);
         foreach (var row in desired)
         {
             _ = wanted.Add(keyOf(row));
@@ -426,6 +426,70 @@ public abstract class PanelViewModelBase : ObservableObject
             }
         }
 
+        // Index the remaining post-removal items by key and track unconsumed original slots
+        // with a Fenwick tree so finding the current index of a moved item is O(log N).
+        var m = target.Count;
+        var firstIndex = new Dictionary<string, int>(m, StringComparer.Ordinal);
+        Dictionary<string, Queue<int>>? extraIndices = null;
+        var bit = new int[m + 1];
+        for (var k = 0; k < m; k++)
+        {
+            var itemKey = keyOf(target[k]);
+            if (!firstIndex.TryAdd(itemKey, k))
+            {
+                extraIndices ??= new Dictionary<string, Queue<int>>(StringComparer.Ordinal);
+                if (!extraIndices.TryGetValue(itemKey, out var queue))
+                {
+                    queue = new Queue<int>();
+                    extraIndices[itemKey] = queue;
+                }
+
+                queue.Enqueue(k);
+            }
+
+            var oneBased = k + 1;
+            bit[oneBased] += 1;
+            var parent = oneBased + (oneBased & -oneBased);
+            if (parent <= m)
+            {
+                bit[parent] += bit[oneBased];
+            }
+        }
+
+        var consumed = new bool[m];
+        var head = 0;
+
+        void PopFirstIndex(string k)
+        {
+            if (extraIndices is not null && extraIndices.TryGetValue(k, out var queue) && queue.Count > 0)
+            {
+                firstIndex[k] = queue.Dequeue();
+            }
+            else
+            {
+                _ = firstIndex.Remove(k);
+            }
+        }
+
+        static int BitPrefixSum(int[] tree, int count)
+        {
+            var sum = 0;
+            for (var idx = count; idx > 0; idx -= idx & -idx)
+            {
+                sum += tree[idx];
+            }
+
+            return sum;
+        }
+
+        static void BitDecrement(int[] tree, int zeroBasedIndex)
+        {
+            for (var idx = zeroBasedIndex + 1; idx < tree.Length; idx += idx & -idx)
+            {
+                tree[idx]--;
+            }
+        }
+
         for (var i = 0; i < desired.Count; i++)
         {
             var want = desired[i];
@@ -437,24 +501,29 @@ public abstract class PanelViewModelBase : ObservableObject
                 continue;
             }
 
-            if (!string.Equals(keyOf(target[i]), key, StringComparison.Ordinal))
+            while (head < m && consumed[head])
             {
-                var found = -1;
-                for (var j = i + 1; j < target.Count; j++)
-                {
-                    if (string.Equals(keyOf(target[j]), key, StringComparison.Ordinal))
-                    {
-                        found = j;
-                        break;
-                    }
-                }
+                head++;
+            }
 
-                if (found < 0)
+            if (string.Equals(keyOf(target[i]), key, StringComparison.Ordinal))
+            {
+                PopFirstIndex(key);
+                consumed[head] = true;
+                BitDecrement(bit, head);
+            }
+            else
+            {
+                if (!firstIndex.TryGetValue(key, out var srcOrig))
                 {
                     target.Insert(i, want);
                     continue;
                 }
 
+                PopFirstIndex(key);
+                var found = i + BitPrefixSum(bit, srcOrig);
+                consumed[srcOrig] = true;
+                BitDecrement(bit, srcOrig);
                 target.Move(found, i);
             }
 

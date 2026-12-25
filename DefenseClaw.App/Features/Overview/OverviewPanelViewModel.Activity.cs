@@ -41,31 +41,49 @@ public sealed partial class OverviewPanelViewModel
 
     public ObservableCollection<SummaryItem> ActivitySummary { get; } = new();
 
-    /// <summary>
-    /// Reads the day's hourly decisions. A failure is shown on the chart and does not touch the rest of the panel; a cancelled read (the panel
-    /// left the screen) leaves everything as it was.
-    /// </summary>
-    internal async Task RefreshHourlyAsync(CancellationToken cancellationToken)
+    private readonly record struct HourlyReadOutcome(bool Cancelled, HourlyActivity? Hourly, string? ErrorNote);
+
+    private async Task<HourlyReadOutcome> ReadHourlyCoreAsync(CancellationToken cancellationToken)
     {
-        HourlyActivity hourly;
         try
         {
-            hourly = await _hourlyReader.ReadAsync(Services.ReaderTimeouts.Hourly, cancellationToken).ConfigureAwait(true);
+            var hourly = await _hourlyReader.ReadAsync(Services.ReaderTimeouts.Hourly, cancellationToken).ConfigureAwait(false);
+            return new HourlyReadOutcome(Cancelled: false, hourly, ErrorNote: null);
         }
         catch (OperationCanceledException)
         {
-            return;
+            return new HourlyReadOutcome(Cancelled: true, Hourly: null, ErrorNote: null);
         }
 #pragma warning disable CA1031 // A locked or half-written database degrades the chart, not the panel.
         catch (Exception ex) when (ex is SqliteException or IOException or TimeoutException or InvalidOperationException)
 #pragma warning restore CA1031
         {
+            return new HourlyReadOutcome(
+                Cancelled: false,
+                Hourly: null,
+                ex is TimeoutException ? "The hourly query did not answer in time." : "The hourly activity could not be read from audit.db.");
+        }
+    }
+
+    private void ApplyHourlyOutcome(HourlyReadOutcome outcome, bool renderSummary = true)
+    {
+        if (outcome.Cancelled)
+        {
+            return;
+        }
+
+        if (outcome.Hourly is not { } hourly)
+        {
             _hourly = null;
             HourlyBuckets = Array.Empty<HourlyBucket>();
             HasHourlyData = false;
             HourlyAutomationSummary = string.Empty;
-            ActivityNote = ex is TimeoutException ? "The hourly query did not answer in time." : "The hourly activity could not be read from audit.db.";
-            RenderActivitySummary();
+            ActivityNote = outcome.ErrorNote ?? string.Empty;
+            if (renderSummary)
+            {
+                RenderActivitySummary();
+            }
+
             return;
         }
 
@@ -96,7 +114,20 @@ public sealed partial class OverviewPanelViewModel
                 break;
         }
 
-        RenderActivitySummary();
+        if (renderSummary)
+        {
+            RenderActivitySummary();
+        }
+    }
+
+    /// <summary>
+    /// Reads the day's hourly decisions. A failure is shown on the chart and does not touch the rest of the panel; a cancelled read (the panel
+    /// left the screen) leaves everything as it was.
+    /// </summary>
+    internal async Task RefreshHourlyAsync(CancellationToken cancellationToken)
+    {
+        var outcome = await ReadHourlyCoreAsync(cancellationToken).ConfigureAwait(true);
+        ApplyHourlyOutcome(outcome);
     }
 
     /// <summary>Rebuilds the summary row from the last hourly read and the last <c>status --json</c>. No I/O.</summary>

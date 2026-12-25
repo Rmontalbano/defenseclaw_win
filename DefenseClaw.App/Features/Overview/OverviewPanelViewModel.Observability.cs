@@ -74,15 +74,22 @@ public sealed record ObservabilityRow
     /// <summary>True when a plan describes the row, so the columns and facts that come from it are drawn.</summary>
     public bool HasPlan => Policy.Length > 0;
 
+    private static bool HasFactValue(string value) => value.Length > 0 && value != "—";
+
     /// <summary>The facts under the row's line (buckets, redaction, queue, limits, last result, endpoint), in the order the TUI prints its columns; one that has nothing to say is left out.</summary>
     public IReadOnlyList<ObservabilityFact> Facts
     {
         get
         {
+            if (!HasFacts)
+            {
+                return Array.Empty<ObservabilityFact>();
+            }
+
             var facts = new List<ObservabilityFact>(6);
             void Add(string label, string value, string tone = "Neutral")
             {
-                if (value.Length > 0 && value != "—")
+                if (HasFactValue(value))
                 {
                     facts.Add(new ObservabilityFact(label, value, tone));
                 }
@@ -99,7 +106,13 @@ public sealed record ObservabilityRow
     }
 
     /// <summary>True when there is a fact to draw under the row.</summary>
-    public bool HasFacts => Facts.Count > 0;
+    public bool HasFacts =>
+        HasFactValue(Buckets) ||
+        HasFactValue(Redaction) ||
+        HasFactValue(Queue) ||
+        HasFactValue(Limits) ||
+        HasFactValue(LastResult) ||
+        HasFactValue(Endpoint);
 
     public override string ToString() => HasPlan
         ? ServiceRow.JoinSentences(
@@ -499,6 +512,37 @@ public sealed partial class OverviewPanelViewModel
         ObservabilityNoteToneKey = tone;
     }
 
+    private void BeginObservabilityPlanRead()
+    {
+        var first = _planRead is null;
+        if (first && !_planReading)
+        {
+            _planReading = true;
+            BuildObservabilityNote();
+        }
+    }
+
+    private async Task<ObservabilityPlanRead?> ReadObservabilityPlanCoreAsync(bool force, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await PlanReader.GetAsync(force, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    private void FinishObservabilityPlanRead(ObservabilityPlanRead? read)
+    {
+        _planReading = false;
+        if (read is not null)
+        {
+            ApplyObservabilityPlan(read);
+        }
+    }
+
     /// <summary>
     /// Reads the plan when it is due (or <paramref name="force"/>d: Refresh) and redraws the card. The reader decides what is due - its answer is
     /// reused until five minutes old, until config.yaml is replaced, or until a read is forced - and runs the command on a pool thread, so this
@@ -507,28 +551,22 @@ public sealed partial class OverviewPanelViewModel
     /// </summary>
     internal async Task RefreshObservabilityPlanAsync(bool force, CancellationToken cancellationToken)
     {
-        var first = _planRead is null;
-        if (first && !_planReading)
-        {
-            _planReading = true;
-            BuildObservabilityNote();
-        }
+        BeginObservabilityPlanRead();
 
-        ObservabilityPlanRead read;
+        ObservabilityPlanRead? read;
         try
         {
-            read = await PlanReader.GetAsync(force, cancellationToken).ConfigureAwait(true);
-        }
-        catch (OperationCanceledException)
-        {
-            return;
+            read = await ReadObservabilityPlanCoreAsync(force, cancellationToken).ConfigureAwait(true);
         }
         finally
         {
             _planReading = false;
         }
 
-        ApplyObservabilityPlan(read);
+        if (read is not null)
+        {
+            ApplyObservabilityPlan(read);
+        }
     }
 
     /// <summary>

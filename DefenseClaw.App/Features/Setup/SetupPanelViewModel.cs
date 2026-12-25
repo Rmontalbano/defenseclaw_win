@@ -728,6 +728,8 @@ public sealed partial class SetupPanelViewModel : PanelViewModelBase, IAcceptsNa
         UpdateStatusNote();
     }
 
+    private bool _definitionFilterPending;
+
     private void OnDefinitionChanged(object? sender, WizardDefinitionChangedEventArgs e)
     {
         // Raised from the probe's continuation, which may be any thread pool thread. Attached
@@ -742,9 +744,31 @@ public sealed partial class SetupPanelViewModel : PanelViewModelBase, IAcceptsNa
         dispatcher.BeginInvoke(() =>
         {
             var card = _all.FirstOrDefault(c => string.Equals(c.Target, e.Definition.Target, StringComparison.Ordinal));
-            card?.Apply(e.Definition);
-            ApplyFilters();
+            if (card is not null)
+            {
+                card.Apply(e.Definition);
+                UpdateStatusNote();
+            }
+
+            if (!_definitionFilterPending)
+            {
+                _definitionFilterPending = true;
+                _ = dispatcher.BeginInvoke(
+                    System.Windows.Threading.DispatcherPriority.Background,
+                    new Action(FlushDefinitionFilter));
+            }
         });
+    }
+
+    private void FlushDefinitionFilter()
+    {
+        if (!_definitionFilterPending)
+        {
+            return;
+        }
+
+        _definitionFilterPending = false;
+        ApplyFilters();
     }
 
     private void OnGatewayStateChanged(object? sender, GatewaySnapshotEventArgs e)
@@ -814,6 +838,7 @@ public sealed partial class SetupPanelViewModel : PanelViewModelBase, IAcceptsNa
 
     private void ApplyFilters()
     {
+        _definitionFilterPending = false;
         var needle = SearchText.Trim();
 
         // "Hide uncertified connectors": what it removes is a connector the CLI says is

@@ -67,6 +67,7 @@ public sealed partial class PoliciesPanelViewModel : PanelViewModelBase
     private readonly object _surfaceGate = new();
     private bool _surfaceDecided;
     private readonly List<PolicyRow> _all = new();
+    private readonly object _detailCacheGate = new();
     private readonly Dictionary<string, PolicyDetail> _details = new(StringComparer.Ordinal);
     private PolicyModelViewModel? _model;
     private IPolicyDataFiles? _dataFiles;
@@ -548,7 +549,11 @@ public sealed partial class PoliciesPanelViewModel : PanelViewModelBase
         var selectedName = SelectedRow?.Name;
         _all.Clear();
         _all.AddRange(listing.Policies.Select(p => new PolicyRow(p)));
-        _details.Clear();
+        lock (_detailCacheGate)
+        {
+            _details.Clear();
+            _rawText.Clear();
+        }
         _lastLoadedAt = DateTimeOffset.Now;
         Trust.MarkComplete();
         RefreshWarning = string.Empty;
@@ -701,9 +706,12 @@ public sealed partial class PoliciesPanelViewModel : PanelViewModelBase
 
     private async Task<DetailRead> ReadDetailAsync(string name)
     {
-        if (_details.TryGetValue(name, out var cached))
+        lock (_detailCacheGate)
         {
-            return new DetailRead(cached, _rawText.GetValueOrDefault(name, string.Empty), string.Empty);
+            if (_details.TryGetValue(name, out var cached))
+            {
+                return new DetailRead(cached, _rawText.GetValueOrDefault(name, string.Empty), string.Empty);
+            }
         }
 
         CliInvocation invocation;
@@ -732,8 +740,12 @@ public sealed partial class PoliciesPanelViewModel : PanelViewModelBase
             return new DetailRead(null, stdout, error);
         }
 
-        _details[name] = detail;
-        _rawText[name] = stdout;
+        lock (_detailCacheGate)
+        {
+            _details[name] = detail;
+            _rawText[name] = stdout;
+        }
+
         return new DetailRead(detail, stdout, string.Empty);
     }
 

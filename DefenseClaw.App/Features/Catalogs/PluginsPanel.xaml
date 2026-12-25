@@ -45,6 +45,7 @@
                            TitleToolTip="{Binding Description}"
                            Caption="{Binding HeaderStatusText}"
                            HasSearch="True"
+                           SearchDelay="200"
                            SearchText="{Binding FilterText}"
                            SearchPlaceholder="Filter plugins…"
                            SearchAutomationName="Filter plugins"
@@ -309,9 +310,10 @@
                         <ui:DataGrid Style="{StaticResource DcDataGrid}"
                                      RowStyle="{StaticResource GovernGridRow}"
                                      SelectionMode="Single"
+                                     MaxHeight="280"
                                      AutomationProperties.Name="Listing artifacts"
                                      ItemsSource="{Binding ArtifactRows}"
-                                     ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                                     ScrollViewer.VerticalScrollBarVisibility="Auto"
                                      ctl:DcGridColumns.Fit="True"
                                      panels:NestedScroll.ForwardWheel="True">
                             <ui:DataGrid.Columns>

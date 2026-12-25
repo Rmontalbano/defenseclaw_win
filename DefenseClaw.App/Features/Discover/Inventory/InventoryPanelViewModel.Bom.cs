@@ -378,8 +378,8 @@ public sealed partial class InventoryPanelViewModel
         var stdout = DiscoverCli.Stdout(invocation);
         var (parsed, lines) = await Task.Run(() =>
         {
-            var snapshot = InventoryBomSnapshot.Parse(stdout, connector);
-            return (snapshot, snapshot.Succeeded ? ParseBomLines(stdout, connector) : new List<InventoryBomRow>());
+            var result = InventoryBomSnapshot.Parse(stdout, connector);
+            return (result, result.Succeeded && result.Snapshot is { } snap ? BuildBomRows(snap) : new List<InventoryBomRow>());
         }).ConfigureAwait(true);
 
         switch (parsed.Status)
@@ -448,17 +448,43 @@ public sealed partial class InventoryPanelViewModel
     private static string SkippedText(InventoryBomSnapshot snapshot) =>
         string.Join("; ", snapshot.Skipped.Select(s => $"{s.Name} ({s.Reason})"));
 
-    /// <summary><see cref="ParseBom"/> for output the snapshot has already read: the same JSON, so it cannot fail, but a count line is never worth an exception.</summary>
-    private static List<InventoryBomRow> ParseBomLines(string stdout, string? connector)
+    private static List<InventoryBomRow> BuildBomRows(InventoryBomSnapshot bom)
     {
-        try
+        var rows = new List<InventoryBomRow>(bom.Connectors.Count);
+        foreach (var connector in bom.Connectors)
         {
-            return ParseBom(stdout, connector);
+            var counts = new List<(string Name, long Count)>(InventoryBomKinds.All.Count + 2);
+            foreach (var kind in InventoryBomKinds.All)
+            {
+                if (connector.Count(kind) is { } count)
+                {
+                    counts.Add((kind.JsonKey(), count.Count));
+                }
+            }
+
+            if (counts.Count > 0)
+            {
+                if (connector.ErrorCount > 0)
+                {
+                    counts.Add(("errors", connector.ErrorCount));
+                }
+
+                if (connector.LimitationCount > 0)
+                {
+                    counts.Add(("limitations", connector.LimitationCount));
+                }
+            }
+
+            rows.Add(new InventoryBomRow(
+                connector.Name,
+                counts.Count == 0
+                    ? "Inventory generated. Category counts could not be read. See Activity."
+                    : string.Join(
+                        " · ",
+                        counts.Select(c => $"{c.Name.Replace('_', ' ')} {c.Count.ToString(CultureInfo.InvariantCulture)}"))));
         }
-        catch (JsonException)
-        {
-            return new List<InventoryBomRow>();
-        }
+
+        return rows;
     }
 
     /// <summary>The seven inventory categories, in the order the CLI lists them (claw_inventory.py:724-747, _build_summary).</summary>
