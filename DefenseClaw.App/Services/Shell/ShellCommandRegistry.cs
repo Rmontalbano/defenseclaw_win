@@ -369,13 +369,14 @@ internal static partial class ShellCommandRegistry
         // Gateway controls. Each one opens the review dialog (exact argv, then confirm) before
         // anything runs, exactly like the tray menu's.
         var snapshot = actions.Snapshot;
+        var gatewayAsAdmin = actions.GatewayAdministratorActive;
         foreach (var action in new[] { GatewayAction.Start, GatewayAction.Stop, GatewayAction.Restart })
         {
             var (allowed, reason) = GatewayControl.Availability(action, snapshot, actions.Installation);
             var captured = action;
             commands.Add(new ShellCommand(
                 Id: $"gateway.{GatewayControl.Verb(action)}",
-                Title: GatewayControl.Title(action),
+                Title: gatewayAsAdmin ? GatewayControl.AdministratorTitle(action) : GatewayControl.Title(action),
                 Category: GatewayCategory,
                 Description: GatewayControl.Summary(action) + " You review the command first.",
                 Shortcut: null,

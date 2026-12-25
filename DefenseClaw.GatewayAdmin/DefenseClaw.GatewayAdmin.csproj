@@ -27,6 +27,7 @@
     -->
     <StartupHookSupport>false</StartupHookSupport>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
 
   <!-- Release publish: self-contained single file, no native libraries to extract to a temp folder (an elevated exe must never unpack into one). -->

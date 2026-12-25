@@ -25,7 +25,7 @@ With the switch on, the gateway buttons read **Start / Restart / Stop Gateway as
 1. builds a plan and shows a review of exactly what will run elevated;
 2. asks Windows for approval through a UAC prompt, once per step.
 
-A first start with no copy installed is two steps (install the copy, then start), so two prompts. Stop first runs the ordinary graceful `defenseclaw-gateway stop` with its normal review. Only if the gateway is still running does it ask for an elevated stop.
+A first start with no copy installed is two steps (install the copy, then start), so two prompts. When the running gateway is already known to be running with administrator rights, Stop goes straight to the elevated stop; otherwise it tries the ordinary graceful `defenseclaw-gateway stop` first and only asks for an elevated stop if the gateway stays running.
 
 ### The administrator copy
 

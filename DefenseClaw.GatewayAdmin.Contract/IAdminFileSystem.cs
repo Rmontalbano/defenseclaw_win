@@ -31,6 +31,18 @@ public interface IAdminFileSystem
     FsNode Stat(string path);
 
     /// <summary>
+    /// Looks at <paramref name="path"/>'s attributes and size without reading its owner or access list (<see cref="FsNode.Security"/> is null).
+    /// Defaults to <see cref="Stat"/> so test fakes do not have to implement it.
+    /// </summary>
+    FsNode StatAttributes(string path) => Stat(path);
+
+    /// <summary>
+    /// Looks at <paramref name="path"/>'s attributes and owner without reading its access list.
+    /// Defaults to <see cref="Stat"/> so test fakes do not have to implement it.
+    /// </summary>
+    FsNode StatOwner(string path) => Stat(path);
+
+    /// <summary>
     /// Opens a file for reading with <c>FileShare.Read</c> only, so nobody can write to it, replace it or delete it while it is open, and
     /// throws <see cref="IOException"/> when the handle does not point at <paramref name="path"/> itself (a link or junction was swapped in).
     /// </summary>

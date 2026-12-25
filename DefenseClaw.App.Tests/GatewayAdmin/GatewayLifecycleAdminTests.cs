@@ -2,6 +2,7 @@ using DefenseClaw.App.Services;
 using DefenseClaw.App.Tests.TestSupport;
 using DefenseClaw.Core.Cli;
 using DefenseClaw.Core.Install;
+using DefenseClaw.Core.Net;
 using DefenseClaw.GatewayAdmin.Contract;
 
 namespace DefenseClaw.App.Tests.GatewayAdmin;
@@ -27,6 +28,9 @@ public sealed class GatewayLifecycleAdminTests
         public bool GatewayRunning { get; set; }
         public Func<bool> ConfirmOrdinary { get; set; } = () => true;
         public Action? AfterOrdinaryRun { get; set; }
+        public int OrdinaryExitCode { get; set; }
+        public List<TimeSpan> Delays { get; } = new();
+        public List<string> Progress { get; } = new();
         public int UserStopped { get; private set; }
 
         public Harness(AdminRig rig, InstallationGuard? installation = null, Func<bool>? upgradeRunning = null)
@@ -41,7 +45,7 @@ public sealed class GatewayLifecycleAdminTests
                     Rig.Events.Add("ordinary:" + string.Join(' ', argv));
                     OrdinaryRuns.Add(argv.ToArray());
                     var invocation = InvocationFactory.CreateFor(GatewayControl.Executable, argv.ToArray());
-                    InvocationFactory.Finish(invocation, 0);
+                    InvocationFactory.Finish(invocation, OrdinaryExitCode);
                     AfterOrdinaryRun?.Invoke();
                     return Task.FromResult(invocation);
                 },
@@ -66,10 +70,16 @@ public sealed class GatewayLifecycleAdminTests
                     Reviews.Add(review);
                     return Confirm;
                 },
-                Delay = _ => Task.CompletedTask,
+                Delay = span =>
+                {
+                    Delays.Add(span);
+                    return Task.CompletedTask;
+                },
+                DispatchUi = static body => body(),
                 StopSettleAttempts = 2,
             };
             Lifecycle.Notice += (_, notice) => Notices.Add(notice);
+            Lifecycle.ProgressChanged += (_, _) => Progress.Add(Lifecycle.ProgressText);
         }
 
         private GatewaySnapshot Snapshot() => new()
@@ -389,6 +399,93 @@ public sealed class GatewayLifecycleAdminTests
 
         Assert.Single(h.Reviews);
         Assert.Empty(rig.Elevator.Requests);
+    }
+
+    [Fact]
+    public async Task Stop_goes_straight_to_administrator_stop_when_the_gateway_is_already_running_elevated()
+    {
+        var rig = new AdminRig(helperInstalled: true, copyInstalled: true) { ModeOn = true };
+        rig.Snapshot = new GatewaySnapshot
+        {
+            State = AppGatewayState.Running,
+            Install = InstallState.Running,
+            PortOwner = new PortOwner(42, "defenseclaw-gateway", "127.0.0.1", 8080, rig.Layout.GatewayCopyPath, AdminRig.AppSession),
+        };
+        rig.Elevation.Answer = true;
+        var h = await Start(rig);
+        h.GatewayRunning = true;
+        rig.Elevator.OnRun = request => rig.LeaveResult(request.Verb, 0, "stopped");
+
+        await h.Lifecycle.RunAsync(GatewayAction.Stop);
+
+        Assert.Empty(h.OrdinaryReviews);
+        Assert.Empty(h.OrdinaryRuns);
+        Assert.Empty(h.Delays);
+        Assert.Equal("Stop gateway as administrator?", Assert.Single(h.Reviews).Title);
+        Assert.Equal(new[] { AdminVerb.Stop }, rig.Elevator.Requests.Select(r => r.Verb).ToArray());
+        Assert.Equal(1, h.UserStopped);
+        Assert.Equal(string.Empty, h.Lifecycle.ProgressText);
+    }
+
+    [Fact]
+    public async Task Declining_the_direct_administrator_stop_does_not_mark_user_stopped_or_elevate()
+    {
+        var rig = new AdminRig(helperInstalled: true, copyInstalled: true) { ModeOn = true };
+        rig.Snapshot = new GatewaySnapshot
+        {
+            State = AppGatewayState.Running,
+            Install = InstallState.Running,
+            PortOwner = new PortOwner(42, "defenseclaw-gateway", "127.0.0.1", 8080, rig.Layout.GatewayCopyPath, AdminRig.AppSession),
+        };
+        rig.Elevation.Answer = true;
+        var h = await Start(rig);
+        h.GatewayRunning = true;
+        h.Confirm = false;
+
+        await h.Lifecycle.RunAsync(GatewayAction.Stop);
+
+        Assert.Single(h.Reviews);
+        Assert.Empty(h.OrdinaryRuns);
+        Assert.Empty(rig.Elevator.Requests);
+        Assert.Equal(0, h.UserStopped);
+    }
+
+    [Fact]
+    public async Task Stop_fallback_skips_the_settle_wait_when_the_ordinary_stop_exits_nonzero()
+    {
+        var rig = new AdminRig(helperInstalled: true, copyInstalled: true) { ModeOn = true };
+        var h = await Start(rig);
+        h.GatewayRunning = true;
+        h.OrdinaryExitCode = 1;
+        rig.Elevator.OnRun = request => rig.LeaveResult(request.Verb, 0, "stopped");
+
+        await h.Lifecycle.RunAsync(GatewayAction.Stop);
+
+        Assert.Equal(new[] { new[] { "stop" } }, h.OrdinaryRuns);
+        Assert.Empty(h.Delays);
+        Assert.Equal(new[] { AdminVerb.Stop }, rig.Elevator.Requests.Select(r => r.Verb).ToArray());
+    }
+
+    [Fact]
+    public async Task ProgressText_is_reported_while_running_and_waiting_and_clears_when_finished()
+    {
+        var rig = new AdminRig(helperInstalled: true, copyInstalled: true) { ModeOn = true };
+        var h = await Start(rig);
+        h.GatewayRunning = true;
+        rig.Elevator.OnRun = request =>
+        {
+            rig.LeaveResult(request.Verb, 0, "stopped");
+            h.GatewayRunning = false;
+        };
+
+        await h.Lifecycle.RunAsync(GatewayAction.Stop);
+
+        Assert.Contains("Stopping gateway…", h.Progress);
+        Assert.Contains("Waiting for gateway to stop…", h.Progress);
+        Assert.Contains("Preparing Stop Gateway as Administrator…", h.Progress);
+        Assert.Contains("Running Stop Gateway as Administrator…", h.Progress);
+        Assert.Equal(string.Empty, h.Progress[^1]);
+        Assert.Equal(string.Empty, h.Lifecycle.ProgressText);
     }
 
     // ------------------------------------------------------------------ prepare and repair

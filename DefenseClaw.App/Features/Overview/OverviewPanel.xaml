@@ -885,11 +885,13 @@
                                                   Command="{Binding PlacementTarget.DataContext.RunDiagnosticCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                                   CommandParameter="{Binding PlacementTarget.DataContext.Diagnostics[4], RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                                         <Separator />
-                                        <MenuItem Header="Restart Gateway…"
-                                                  ToolTip="Asks for confirmation first."
+                                        <MenuItem Header="{Binding PlacementTarget.DataContext.RestartGatewayMenuLabel, RelativeSource={RelativeSource AncestorType=ContextMenu}, TargetNullValue='Restart Gateway…', FallbackValue='Restart Gateway…'}"
+                                                  ToolTip="{Binding PlacementTarget.DataContext.RestartGatewayTip, RelativeSource={RelativeSource AncestorType=ContextMenu}, FallbackValue='Asks for confirmation first.'}"
+                                                  ToolTipService.ShowOnDisabled="True"
                                                   Command="{Binding PlacementTarget.DataContext.RestartGatewayCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
-                                        <MenuItem Header="Stop Gateway…"
-                                                  ToolTip="Asks for confirmation first."
+                                        <MenuItem Header="{Binding PlacementTarget.DataContext.StopGatewayMenuLabel, RelativeSource={RelativeSource AncestorType=ContextMenu}, TargetNullValue='Stop Gateway…', FallbackValue='Stop Gateway…'}"
+                                                  ToolTip="{Binding PlacementTarget.DataContext.StopGatewayTip, RelativeSource={RelativeSource AncestorType=ContextMenu}, FallbackValue='Asks for confirmation first.'}"
+                                                  ToolTipService.ShowOnDisabled="True"
                                                   Command="{Binding PlacementTarget.DataContext.StopGatewayCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                                         <Separator />
                                         <MenuItem Header="Open Command Palette"

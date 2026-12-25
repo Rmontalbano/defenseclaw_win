@@ -71,6 +71,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private bool _isShortcutsOpen;
 
+    /// <summary>Live status bar when a gateway action is running, waiting for stop settle, or checking post-start health.</summary>
+    [ObservableProperty]
+    private bool _showGatewayProgress;
+
+    [ObservableProperty]
+    private string _gatewayProgressMessage = string.Empty;
+
     [ObservableProperty]
     private bool _showDegradedBanner;
 
@@ -152,6 +159,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _services.Monitor.StateChanged += OnStateChanged;
         _services.ConfigReloaded += OnConfigReloaded;
         _services.GatewayLifecycle.OfferChanged += OnGatewayOfferChanged;
+        _services.GatewayLifecycle.ProgressChanged += OnGatewayProgressChanged;
+        ApplyGatewayProgress();
 
         // Subscribing starts the counts service if nothing else has (the tray normally has), and a window built later than the
         // first read never hears about it: so the current counts are taken now, and the subscription only carries changes.
@@ -191,6 +200,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _disposed = true;
         _services.Monitor.StateChanged -= OnStateChanged;
         _services.GatewayLifecycle.OfferChanged -= OnGatewayOfferChanged;
+        _services.GatewayLifecycle.ProgressChanged -= OnGatewayProgressChanged;
         _services.ConfigReloaded -= OnConfigReloaded;
         _services.UpdateWatcher.Changed -= OnUpdateWatcherChanged;
         _services.AlertCounts.Changed -= OnAlertCountsChanged;
@@ -213,6 +223,21 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             ApplyStartOffer(_services.GatewayLifecycle.Snapshot);
         }
+    }
+
+    private void OnGatewayProgressChanged(object? sender, EventArgs e)
+    {
+        if (!_disposed)
+        {
+            ApplyGatewayProgress();
+        }
+    }
+
+    private void ApplyGatewayProgress()
+    {
+        var text = _services.GatewayLifecycle.ProgressText;
+        GatewayProgressMessage = text;
+        ShowGatewayProgress = text.Length > 0;
     }
 
     private void ApplyStartOffer(GatewaySnapshot snapshot)

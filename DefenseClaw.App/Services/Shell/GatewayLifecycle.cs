@@ -37,6 +37,7 @@ internal sealed class GatewayLifecycle
     private readonly Func<bool>? _upgradeRunning;
     private readonly object _stateGate = new();
     private GatewayActionState _state = GatewayActionState.Idle;
+    private string _progressText = string.Empty;
     private long _claimId;
     private long _currentClaim;
 
@@ -113,6 +114,9 @@ internal sealed class GatewayLifecycle
     /// <summary>Test seam: the wait between looks at whether an ordinary stop worked (default: a real second).</summary>
     internal Func<TimeSpan, Task> Delay { get; set; } = static span => Task.Delay(span);
 
+    /// <summary>Test seam: posts UI notifications (default: dispatches onto <see cref="Application.Current"/> when present).</summary>
+    internal Action<Action>? DispatchUi { get; set; }
+
     /// <summary>How long after a start or restart that exited 0 the gateway is looked at again (CUST-352): the 1.0 gateway listens and then exits a second later when a connector's setup fails.</summary>
     internal static readonly TimeSpan DefaultPostStartCheck = TimeSpan.FromSeconds(9);
 
@@ -122,8 +126,11 @@ internal sealed class GatewayLifecycle
     /// </summary>
     internal TimeSpan PostStartCheck { get; set; } = TimeSpan.Zero;
 
-    /// <summary>How many times, a second apart, an ordinary stop is waited on before it is called failed and a stop as administrator is offered.</summary>
-    internal int StopSettleAttempts { get; set; } = 8;
+    /// <summary>How many times, <see cref="StopSettleInterval"/> apart, an ordinary stop that exited 0 is waited on before it is called failed and a stop as administrator is offered.</summary>
+    internal int StopSettleAttempts { get; set; } = 16;
+
+    /// <summary>Pause between looks when waiting for an ordinary stop that exited 0 to finish tearing down.</summary>
+    internal TimeSpan StopSettleInterval { get; set; } = TimeSpan.FromMilliseconds(500);
 
     /// <summary>Raised with the result line of a run or a refusal; the tray turns it into a toast.</summary>
     public event EventHandler<GatewayLifecycleNotice>? Notice;
@@ -131,8 +138,23 @@ internal sealed class GatewayLifecycle
     /// <summary>Raised when the answer to <see cref="IsRunning"/> changes (a run began or ended); a button re-reads its offer.</summary>
     public event EventHandler? OfferChanged;
 
+    /// <summary>Raised when <see cref="ProgressText"/> changes.</summary>
+    public event EventHandler? ProgressChanged;
+
     /// <summary>True while any gateway action (the shell's, the automatic start, a Rerun) is under review or running; a second request is ignored.</summary>
     public bool IsRunning => ActionState.IsBusy;
+
+    /// <summary>Live status line while a gateway action (run, wait, or post-start check) is in flight; empty when idle or waiting on a review dialog.</summary>
+    public string ProgressText
+    {
+        get
+        {
+            lock (_stateGate)
+            {
+                return _progressText;
+            }
+        }
+    }
 
     /// <summary>The one gateway-action state of the app (CUST-507).</summary>
     internal GatewayActionState ActionState
@@ -186,6 +208,7 @@ internal sealed class GatewayLifecycle
 
     internal void End(long claim)
     {
+        bool progressCleared;
         lock (_stateGate)
         {
             if (claim != _currentClaim)
@@ -195,18 +218,54 @@ internal sealed class GatewayLifecycle
 
             _currentClaim = 0;
             _state = GatewayActionState.Idle;
+            progressCleared = _progressText.Length > 0;
+            _progressText = string.Empty;
         }
 
         RaiseOfferChanged();
+        if (progressCleared)
+        {
+            RaiseProgressChanged();
+        }
     }
 
-    /// <summary>The buttons that read <see cref="IsRunning"/> are on the UI thread; the automatic start ends on a pool thread.</summary>
-    private void RaiseOfferChanged()
+    private void SetProgress(string text)
     {
+        lock (_stateGate)
+        {
+            if (string.Equals(_progressText, text, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _progressText = text;
+        }
+
+        RaiseProgressChanged();
+    }
+
+    /// <summary>The buttons and progress bar that read <see cref="IsRunning"/> and <see cref="ProgressText"/> are on the UI thread; the automatic start ends on a pool thread.</summary>
+    private void RaiseOfferChanged() => RaiseOnUi(OfferChanged);
+
+    private void RaiseProgressChanged() => RaiseOnUi(ProgressChanged);
+
+    private void RaiseOnUi(EventHandler? handler)
+    {
+        if (handler is null)
+        {
+            return;
+        }
+
+        if (DispatchUi is { } dispatch)
+        {
+            dispatch(() => handler.Invoke(this, EventArgs.Empty));
+            return;
+        }
+
         var dispatcher = Application.Current?.Dispatcher;
         if (dispatcher is null || dispatcher.CheckAccess())
         {
-            OfferChanged?.Invoke(this, EventArgs.Empty);
+            handler.Invoke(this, EventArgs.Empty);
             return;
         }
 
@@ -217,7 +276,7 @@ internal sealed class GatewayLifecycle
 
         try
         {
-            _ = dispatcher.BeginInvoke(() => OfferChanged?.Invoke(this, EventArgs.Empty));
+            _ = dispatcher.BeginInvoke(() => handler.Invoke(this, EventArgs.Empty));
         }
         catch (InvalidOperationException)
         {
@@ -351,6 +410,7 @@ internal sealed class GatewayLifecycle
             }
 
             claim.Advance(GatewayActionPhase.Running);
+            SetProgress(ProgressLabel(action));
 
             // A confirmed Stop is the operator's word for the rest of the session: no automatic start follows it.
             if (action == GatewayAction.Stop)
@@ -416,6 +476,7 @@ internal sealed class GatewayLifecycle
     /// </summary>
     private async Task VerifyStaysUpAsync(string title, GatewayAction action)
     {
+        SetProgress("Checking that the gateway stays up…");
         await _refresh().ConfigureAwait(true);
         await Delay(PostStartCheck).ConfigureAwait(true);
         await _refresh().ConfigureAwait(true);
@@ -474,6 +535,7 @@ internal sealed class GatewayLifecycle
         _activeClaim = claim;
         try
         {
+            SetProgress($"Preparing {title}…");
             var plan = await planner(_administrator, CancellationToken.None).ConfigureAwait(true);
             if (await RunPlanAsync(plan, title, owner, _administrator).ConfigureAwait(true))
             {
@@ -498,10 +560,23 @@ internal sealed class GatewayLifecycle
     {
         if (action == GatewayAction.Stop)
         {
+            if (administrator.Status is { GatewayRunningElevated: true, HelperTrusted: true, CopyTrusted: true })
+            {
+                SetProgress($"Preparing {title}…");
+                var stopPlan = await administrator.PlanAsync(GatewayAction.Stop, CancellationToken.None).ConfigureAwait(true);
+                if (await RunPlanAsync(stopPlan, title, owner, administrator, onConfirmed: _markUserStopped).ConfigureAwait(true))
+                {
+                    await _refresh().ConfigureAwait(true);
+                }
+
+                return;
+            }
+
             await StopWithFallbackAsync(owner, administrator, title).ConfigureAwait(true);
             return;
         }
 
+        SetProgress($"Preparing {title}…");
         var plan = await administrator.PlanAsync(action, CancellationToken.None).ConfigureAwait(true);
         if (await RunPlanAsync(plan, title, owner, administrator, quiet: PostStartCheck > TimeSpan.Zero).ConfigureAwait(true))
         {
@@ -517,8 +592,9 @@ internal sealed class GatewayLifecycle
     }
 
     /// <summary>
-    /// Stop in administrator mode: the ordinary graceful stop first (the same review, the same run), a short wait for the gateway to go; only
-    /// if it is still there is a stop as administrator planned, reviewed and asked for. A gateway the ordinary stop can reach never costs a prompt.
+    /// Stop in administrator mode: when the running gateway is already known to be this app's elevated copy, stop goes straight to the elevated
+    /// stop; otherwise the ordinary graceful stop runs first (the same review, the same run) with a short settle wait if it exited 0, and only
+    /// if the gateway is still running is a stop as administrator planned, reviewed and asked for.
     /// </summary>
     private async Task StopWithFallbackAsync(Window? owner, IGatewayAdministrator administrator, string title)
     {
@@ -529,13 +605,18 @@ internal sealed class GatewayLifecycle
 
         _activeClaim?.Advance(GatewayActionPhase.Running);
         _markUserStopped();
+        SetProgress("Stopping gateway…");
         var invocation = await _run(GatewayControl.Argv(GatewayAction.Stop)).ConfigureAwait(true);
         await _refresh().ConfigureAwait(true);
 
-        for (var attempt = 0; _snapshot().IsRunning && attempt < StopSettleAttempts; attempt++)
+        if (invocation.ExitCode == 0)
         {
-            await Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(true);
-            await _refresh().ConfigureAwait(true);
+            for (var attempt = 0; _snapshot().IsRunning && attempt < StopSettleAttempts; attempt++)
+            {
+                SetProgress("Waiting for gateway to stop…");
+                await Delay(StopSettleInterval).ConfigureAwait(true);
+                await _refresh().ConfigureAwait(true);
+            }
         }
 
         if (!_snapshot().IsRunning)
@@ -548,6 +629,7 @@ internal sealed class GatewayLifecycle
         }
 
         RaiseNotice(title, "The normal stop did not stop the gateway, which may run with administrator rights. Asking to stop it as administrator.", ToastLevel.Info);
+        SetProgress($"Preparing {title}…");
         var plan = await administrator.PlanAsync(GatewayAction.Stop, CancellationToken.None).ConfigureAwait(true);
         if (await RunPlanAsync(plan, title, owner, administrator).ConfigureAwait(true))
         {
@@ -559,7 +641,13 @@ internal sealed class GatewayLifecycle
     /// The review and the steps of one plan. Nothing runs unless the plan was not refused, the installation may be changed, and the operator
     /// confirmed the review; each step is one prompt, and a step that did not succeed ends the run. True when every step succeeded.
     /// </summary>
-    private async Task<bool> RunPlanAsync(AdminPlan plan, string title, Window? owner, IGatewayAdministrator administrator, bool quiet = false)
+    private async Task<bool> RunPlanAsync(
+        AdminPlan plan,
+        string title,
+        Window? owner,
+        IGatewayAdministrator administrator,
+        bool quiet = false,
+        Action? onConfirmed = null)
     {
         if (plan.Refusal is { } refusal)
         {
@@ -579,11 +667,13 @@ internal sealed class GatewayLifecycle
             return false;
         }
 
+        SetProgress(string.Empty);
         if (!ReviewConfirmer(owner ?? VisibleDashboard(), review))
         {
             return false;
         }
 
+        onConfirmed?.Invoke();
         _activeClaim?.Advance(GatewayActionPhase.Running);
         var last = string.Empty;
         var done = 0;
@@ -599,6 +689,7 @@ internal sealed class GatewayLifecycle
                 return false;
             }
 
+            SetProgress(plan.Steps.Count > 1 ? $"Running {title} ({done + 1} of {plan.Steps.Count})…" : $"Running {title}…");
             var outcome = await administrator.ExecuteAsync(plan, step, CancellationToken.None).ConfigureAwait(true);
             if (!outcome.Succeeded)
             {
@@ -618,6 +709,13 @@ internal sealed class GatewayLifecycle
 
         return true;
     }
+
+    private static string ProgressLabel(GatewayAction action) => action switch
+    {
+        GatewayAction.Start => "Starting gateway…",
+        GatewayAction.Stop => "Stopping gateway…",
+        _ => "Restarting gateway…",
+    };
 
     private void RaiseNotice(string title, string message, ToastLevel level) =>
         Notice?.Invoke(this, new GatewayLifecycleNotice(title, message, level));

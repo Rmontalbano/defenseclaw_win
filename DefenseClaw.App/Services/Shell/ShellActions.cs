@@ -109,6 +109,9 @@ internal sealed partial class ShellActions
         _ = Views.Updates.UpdatesWindow.Show(_services);
     }
 
+    /// <summary>True when "Run gateway as administrator" is active (mode on, runtime supports it, account eligible).</summary>
+    public bool GatewayAdministratorActive => _services.GatewayLifecycle.AdministratorPathActive;
+
     /// <summary>Start / stop / restart through the tray's path: review, run via the CLI runner, toast.</summary>
     public Task RunGatewayActionAsync(GatewayAction action) => _tray.RunGatewayActionAsync(action, _owner());
 

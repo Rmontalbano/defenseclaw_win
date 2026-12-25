@@ -63,6 +63,26 @@ public sealed class RealReaderTests : IDisposable
     }
 
     [Fact]
+    public void StatAttributes_omits_security_and_StatOwner_reads_only_owner()
+    {
+        var path = Path.Combine(_root, "owner.bin");
+        File.WriteAllBytes(path, new byte[] { 1, 2, 3, 4 });
+
+        var attrs = _fs.StatAttributes(path);
+        Assert.True(attrs.Exists);
+        Assert.False(attrs.IsDirectory);
+        Assert.False(attrs.IsReparsePoint);
+        Assert.Equal(4, attrs.Length);
+        Assert.Null(attrs.Security);
+
+        var owner = _fs.StatOwner(path);
+        Assert.True(owner.Exists);
+        Assert.NotNull(owner.Security);
+        Assert.False(string.IsNullOrEmpty(owner.Security!.OwnerSid));
+        Assert.Empty(owner.Security.Entries);
+    }
+
+    [Fact]
     public void A_file_can_be_read_exclusively_and_nobody_can_write_to_it_meanwhile()
     {
         var path = Path.Combine(_root, "b.bin");

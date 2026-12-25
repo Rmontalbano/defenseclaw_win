@@ -107,7 +107,11 @@ internal sealed class InstallFolderTrust : IInstallFolderTrust
         return AdminAcl.Problems(node.Security, path, sid, mask).FirstOrDefault()?.TrimEnd('.');
     }
 
-    private static string? CurrentAccountSid()
+    private static readonly Lazy<string?> CachedAccountSid = new(ReadCurrentAccountSid, LazyThreadSafetyMode.ExecutionAndPublication);
+
+    private static string? CurrentAccountSid() => CachedAccountSid.Value;
+
+    private static string? ReadCurrentAccountSid()
     {
         using var identity = WindowsIdentity.GetCurrent();
         return identity.User?.Value;

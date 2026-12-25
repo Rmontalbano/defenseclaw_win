@@ -13,7 +13,16 @@ namespace DefenseClaw.GatewayAdmin.Contract;
 /// </summary>
 public abstract class WindowsAdminFileSystemReader : IAdminFileSystem
 {
-    public FsNode Stat(string path)
+    public FsNode Stat(string path) =>
+        StatCore(path, AccessControlSections.Owner | AccessControlSections.Access);
+
+    public FsNode StatAttributes(string path) =>
+        StatCore(path, sections: null);
+
+    public FsNode StatOwner(string path) =>
+        StatCore(path, AccessControlSections.Owner);
+
+    private static FsNode StatCore(string path, AccessControlSections? sections)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
@@ -31,7 +40,7 @@ public abstract class WindowsAdminFileSystemReader : IAdminFileSystem
             var length = !isDirectory && info is FileInfo file ? file.Length : 0;
 
             // The security of a link's target is not the link's, and reading it would follow the link: a reparse point is reported as one and nothing more.
-            NodeSecurity? security = isReparse ? null : ReadSecurity(info);
+            NodeSecurity? security = isReparse || sections is not { } requested ? null : ReadSecurity(info, requested);
             return new FsNode(path, true, isDirectory, isReparse, length, info.LastWriteTimeUtc, security);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
@@ -99,14 +108,14 @@ public abstract class WindowsAdminFileSystemReader : IAdminFileSystem
 
     public abstract void WriteText(string path, string text);
 
-    private static NodeSecurity? ReadSecurity(FileSystemInfo info)
+    private static NodeSecurity? ReadSecurity(FileSystemInfo info, AccessControlSections sections)
     {
         try
         {
             var security = info switch
             {
-                DirectoryInfo d => (FileSystemSecurity)d.GetAccessControl(AccessControlSections.Owner | AccessControlSections.Access),
-                FileInfo f => f.GetAccessControl(AccessControlSections.Owner | AccessControlSections.Access),
+                DirectoryInfo d => (FileSystemSecurity)d.GetAccessControl(sections),
+                FileInfo f => f.GetAccessControl(sections),
                 _ => null,
             };
             if (security is null)
@@ -116,6 +125,11 @@ public abstract class WindowsAdminFileSystemReader : IAdminFileSystem
 
             var descriptor = new RawSecurityDescriptor(security.GetSecurityDescriptorBinaryForm(), 0);
             var owner = descriptor.Owner?.Value;
+            if ((sections & AccessControlSections.Access) == 0)
+            {
+                return new NodeSecurity(owner, false, Array.Empty<AclEntry>());
+            }
+
             var dacl = descriptor.DiscretionaryAcl;
             if (dacl is null)
             {

@@ -94,7 +94,7 @@ public sealed class AdminCopyInspector
         var missing = "The installed gateway is not where the installer puts it (" + layout.InstalledGatewayPath + ").";
         foreach (var folder in layout.InstalledGatewayChain)
         {
-            var folderNode = _fs.Stat(folder);
+            var folderNode = _fs.StatAttributes(folder);
             if (!folderNode.Exists || !folderNode.IsDirectory)
             {
                 return (null, missing);
@@ -106,7 +106,7 @@ public sealed class AdminCopyInspector
             }
         }
 
-        var node = _fs.Stat(layout.InstalledGatewayPath);
+        var node = _fs.StatAttributes(layout.InstalledGatewayPath);
         if (!node.Exists || node.IsDirectory)
         {
             return (null, missing);

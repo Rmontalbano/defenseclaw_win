@@ -52,6 +52,9 @@ public partial class MainWindow : FluentWindow, IDashboardWindow
     private readonly AppSettingsStore _settings;
     private readonly ConnectorScope _connectorScope;
 
+    /// <summary>The monitor for the shield icon; set by <see cref="Wire"/>, which subscribes this window to it.</summary>
+    private GatewayMonitor _monitor = null!;
+
     /// <summary>The inbox for deep links; set by <see cref="Wire"/>, which subscribes this window to it.</summary>
     private ShellNavigation _navigation = null!;
 
@@ -104,6 +107,7 @@ public partial class MainWindow : FluentWindow, IDashboardWindow
     private readonly List<(string PanelId, string Line)> _panelFaults = new();
     private bool _allowClose;
     private bool _minimizeHintShown;
+    private bool _unsubscribed;
 
     public MainWindow(AppServices services, PanelCatalog catalog, TrayIconService tray)
     {
@@ -162,7 +166,6 @@ public partial class MainWindow : FluentWindow, IDashboardWindow
         _paletteViewModel.RecentsStore = services.Settings;
         Palette.DataContext = _paletteViewModel;
 
-        Shortcuts.DataContext = ShortcutCatalog.Build(_catalog);
         Shortcuts.CloseRequested += (_, _) => CloseShortcuts();
 
         // The menu bar (CUST-384): the registry's rows under Windows menus; it takes no subscription to anything that outlives the window.
@@ -184,6 +187,7 @@ public partial class MainWindow : FluentWindow, IDashboardWindow
         // flyout that hookup binds cannot be unbound again if it has to be abandoned.
         ApplyShieldIcon(ShieldIconFactory.StateFor(services.Monitor.Current));
         services.Monitor.StateChanged += OnMonitorStateChanged;
+        _monitor = services.Monitor;
 
         // The look (style, light/dark, Mica or solid, dark title bar) is AppearanceService's: it re-skins this window
         // whenever it changes and follows Windows in mode System. WPF-UI's SystemThemeWatcher is deliberately not used
@@ -250,25 +254,13 @@ public partial class MainWindow : FluentWindow, IDashboardWindow
     {
         try
         {
-            services.Monitor.StateChanged -= OnMonitorStateChanged;
-            services.Navigation.Requested -= OnNavigationRequested;
-            _settings.Changed -= OnSettingsChanged;
-            services.Navigation.PaletteRequested -= OnPaletteRequested;
-            services.Runtime.Changed -= OnRuntimeChanged;
-            services.LocalStack.Changed -= OnProbeAnswerChanged;
-            services.Terraform.Changed -= OnProbeAnswerChanged;
-            services.Agent360.Changed -= OnProbeAnswerChanged;
-            _catalog.PanelFaulted -= OnPanelFaulted;
-            if (_appearance is not null)
-            {
-                _appearance.Changed -= OnAppearanceChangedUpdateThemeToggle;
-            }
-
-            DependencyPropertyDescriptor
-                .FromProperty(InfoBar.IsOpenProperty, typeof(InfoBar))
-                ?.RemoveValueChanged(PanelFaultBar, OnPanelFaultBarOpenChanged);
-
-            _viewModel.Dispose();
+            UnsubscribeLifetimeEvents(
+                services.Monitor,
+                services.Navigation,
+                services.Runtime,
+                services.LocalStack,
+                services.Terraform,
+                services.Agent360);
 
             _allowClose = true;
             Close();
@@ -279,6 +271,65 @@ public partial class MainWindow : FluentWindow, IDashboardWindow
         {
             Trace.TraceWarning($"MainWindow: cleanup after a failed construction also failed: {ex.Message}");
         }
+    }
+
+    private void UnsubscribeLifetimeEvents(
+        GatewayMonitor? monitor,
+        ShellNavigation? navigation,
+        RuntimeService? runtime,
+        LocalStackAvailability? localStack,
+        TerraformAvailability? terraform,
+        Services.Observability.Agent360Availability? agent360)
+    {
+        if (_unsubscribed)
+        {
+            return;
+        }
+
+        _unsubscribed = true;
+        if (monitor is not null)
+        {
+            monitor.StateChanged -= OnMonitorStateChanged;
+        }
+
+        if (navigation is not null)
+        {
+            navigation.Requested -= OnNavigationRequested;
+            navigation.PaletteRequested -= OnPaletteRequested;
+        }
+
+        _settings.Changed -= OnSettingsChanged;
+        if (runtime is not null)
+        {
+            runtime.Changed -= OnRuntimeChanged;
+        }
+
+        if (localStack is not null)
+        {
+            localStack.Changed -= OnProbeAnswerChanged;
+        }
+
+        if (terraform is not null)
+        {
+            terraform.Changed -= OnProbeAnswerChanged;
+        }
+
+        if (agent360 is not null)
+        {
+            agent360.Changed -= OnProbeAnswerChanged;
+        }
+
+        _catalog.PanelFaulted -= OnPanelFaulted;
+        if (_appearance is not null)
+        {
+            _appearance.Changed -= OnAppearanceChangedUpdateThemeToggle;
+        }
+
+        DependencyPropertyDescriptor
+            .FromProperty(InfoBar.IsOpenProperty, typeof(InfoBar))
+            ?.RemoveValueChanged(PanelFaultBar, OnPanelFaultBarOpenChanged);
+
+        _viewModel.Dispose();
     }
 
     private void OnMonitorStateChanged(object? sender, GatewaySnapshotEventArgs e) =>
@@ -411,15 +462,13 @@ public partial class MainWindow : FluentWindow, IDashboardWindow
             return;
         }
 
-        _catalog.PanelFaulted -= OnPanelFaulted;
-        _navigation.Requested -= OnNavigationRequested;
-        _settings.Changed -= OnSettingsChanged;
-        _navigation.PaletteRequested -= OnPaletteRequested;
-        _runtime.Changed -= OnRuntimeChanged;
-        _localStack.Changed -= OnProbeAnswerChanged;
-        _terraform.Changed -= OnProbeAnswerChanged;
-        _agent360.Changed -= OnProbeAnswerChanged;
-        _viewModel.Dispose();
+        UnsubscribeLifetimeEvents(
+            _monitor,
+            _navigation,
+            _runtime,
+            _localStack,
+            _terraform,
+            _agent360);
         base.OnClosing(e);
     }
 

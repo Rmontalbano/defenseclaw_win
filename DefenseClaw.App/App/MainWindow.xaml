@@ -194,6 +194,28 @@
             height at all instead of 12 px above the sidebar.
         -->
         <StackPanel Grid.Row="3" Margin="24,0,24,0">
+            <!-- Live status bar while a gateway start, stop, restart, prepare or repair action is running. -->
+            <Border Margin="0,8,0,0"
+                    Padding="12,6,12,6"
+                    Background="{DynamicResource DcToneLowSubtleBrush}"
+                    BorderBrush="{DynamicResource DcToneLowBrush}"
+                    BorderThickness="{DynamicResource DcBorderThickness}"
+                    CornerRadius="{DynamicResource DcControlRadius}"
+                    Visibility="{Binding ShowGatewayProgress, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel Orientation="Horizontal">
+                    <ui:ProgressRing Width="16"
+                                     Height="16"
+                                     Margin="0,0,10,0"
+                                     VerticalAlignment="Center"
+                                     IsIndeterminate="True" />
+                    <TextBlock Style="{StaticResource DcCaption}"
+                               VerticalAlignment="Center"
+                               FontWeight="SemiBold"
+                               AutomationProperties.LiveSetting="Polite"
+                               Text="{Binding GatewayProgressMessage}" />
+                </StackPanel>
+            </Border>
+
             <!-- "DefenseClaw X is available" (UpdateWatcher): informational, so it leads the region and the warnings stay visible below it. -->
             <shell:UpdateBanner />
 

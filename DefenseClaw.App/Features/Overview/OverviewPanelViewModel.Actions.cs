@@ -89,6 +89,15 @@ public sealed partial class OverviewPanelViewModel
     [ObservableProperty]
     private string _stopGatewayTip = string.Empty;
 
+    [ObservableProperty]
+    private string _restartGatewayMenuLabel = "Restart Gateway…";
+
+    [ObservableProperty]
+    private string _stopGatewayMenuLabel = "Stop Gateway…";
+
+    [ObservableProperty]
+    private string _restartGatewayTip = string.Empty;
+
     private GatewayAction _gatewayAction = GatewayAction.Start;
 
     private bool _gatewayActionAllowed;
@@ -208,6 +217,7 @@ public sealed partial class OverviewPanelViewModel
         _gatewayAction = snapshot.IsRunning ? GatewayAction.Restart : GatewayAction.Start;
         var (allowed, reason) = GatewayControl.Availability(_gatewayAction, snapshot, Services.Installation);
         var (stopAllowed, stopReason) = GatewayControl.Availability(GatewayAction.Stop, snapshot, Services.Installation);
+        var (restartAllowed, restartReason) = GatewayControl.Availability(GatewayAction.Restart, snapshot, Services.Installation);
 
         var asAdministrator = Services.GatewayAdmin.IsActive;
         GatewayActionLabel = asAdministrator
@@ -216,7 +226,18 @@ public sealed partial class OverviewPanelViewModel
         GatewayActionTip = allowed
             ? (asAdministrator ? "Runs the gateway with administrator rights. Windows asks you to approve it. " : GatewayControl.Summary(_gatewayAction) + " ") + "Asks for confirmation first."
             : reason ?? string.Empty;
-        StopGatewayTip = stopAllowed ? GatewayControl.Summary(GatewayAction.Stop) + " Asks for confirmation first." : stopReason ?? string.Empty;
+        RestartGatewayMenuLabel = asAdministrator
+            ? GatewayControl.AdministratorTitle(GatewayAction.Restart) + "…"
+            : "Restart Gateway…";
+        StopGatewayMenuLabel = asAdministrator
+            ? GatewayControl.AdministratorTitle(GatewayAction.Stop) + "…"
+            : "Stop Gateway…";
+        RestartGatewayTip = restartAllowed
+            ? (asAdministrator ? "Restarts the gateway with administrator rights. Windows asks you to approve it. " : GatewayControl.Summary(GatewayAction.Restart) + " ") + "Asks for confirmation first."
+            : restartReason ?? string.Empty;
+        StopGatewayTip = stopAllowed
+            ? (asAdministrator ? "Stops the gateway (uses administrator rights if needed). " : GatewayControl.Summary(GatewayAction.Stop) + " ") + "Asks for confirmation first."
+            : stopReason ?? string.Empty;
 
         var changed = allowed != _gatewayActionAllowed || stopAllowed != _stopAllowed;
         _gatewayActionAllowed = allowed;

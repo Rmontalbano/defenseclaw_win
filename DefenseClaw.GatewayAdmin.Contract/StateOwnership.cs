@@ -23,7 +23,7 @@ public static class StateOwnership
         var found = new List<string>();
         foreach (var name in WatchedFiles)
         {
-            var node = fs.Stat(Path.Combine(layout.DataDirectory, name));
+            var node = fs.StatOwner(Path.Combine(layout.DataDirectory, name));
             if (!node.Exists || node.IsReparsePoint)
             {
                 continue;

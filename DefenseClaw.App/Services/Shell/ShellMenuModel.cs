@@ -165,7 +165,7 @@ internal static class ShellMenuModel
                 switch (spec)
                 {
                     case Item item when byId.TryGetValue(item.Id, out var command):
-                        entries.Add(Row(command, item.Header));
+                        entries.Add(Row(command, MenuHeader(item.Id, item.Header, command)));
                         break;
                     case Rule:
                         entries.Add(new ShellMenuSeparator());
@@ -416,6 +416,17 @@ internal static class ShellMenuModel
 
         return tidy;
     }
+
+    private static string MenuHeader(string id, string defaultHeader, ShellCommand command) => id switch
+    {
+        "gateway.start" when string.Equals(command.Title, GatewayControl.AdministratorTitle(GatewayAction.Start), StringComparison.Ordinal) =>
+            "_Start Gateway as Administrator…",
+        "gateway.restart" when string.Equals(command.Title, GatewayControl.AdministratorTitle(GatewayAction.Restart), StringComparison.Ordinal) =>
+            "_Restart Gateway as Administrator…",
+        "gateway.stop" when string.Equals(command.Title, GatewayControl.AdministratorTitle(GatewayAction.Stop), StringComparison.Ordinal) =>
+            "S_top Gateway as Administrator…",
+        _ => defaultHeader,
+    };
 
     private abstract record Spec;
 

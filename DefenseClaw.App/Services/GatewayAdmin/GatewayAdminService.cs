@@ -115,10 +115,10 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
     private long _readStamp;
     private long _publishedStamp;
 
-    public GatewayAdminService(GatewayAdminDependencies dependencies)
+    public GatewayAdminService(GatewayAdminDependencies dependencies, AdminCopyInspector? inspector = null)
     {
         _d = dependencies ?? throw new ArgumentNullException(nameof(dependencies));
-        _inspector = new AdminCopyInspector(dependencies.Fs);
+        _inspector = inspector ?? new AdminCopyInspector(dependencies.Fs);
     }
 
     /// <summary>Raised (on a pool thread) after every status read.</summary>
@@ -206,6 +206,7 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
     {
         var stamp = Interlocked.Increment(ref _readStamp);
         var status = ReadStatus();
+        GatewayAdminStatus previous;
         lock (_gate)
         {
             if (stamp < _publishedStamp)
@@ -213,11 +214,21 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
                 return _status;
             }
 
+            previous = _status;
             _publishedStamp = stamp;
             _status = status;
         }
 
-        Changed?.Invoke(this, EventArgs.Empty);
+        // Avoid redundant Changed churn on repeated poll ticks while the feature remains unsupported with unchanged state.
+        if (status.Supported ||
+            previous.CheckedAt is null ||
+            previous.Supported ||
+            previous.ModeOn != status.ModeOn ||
+            !string.Equals(previous.UnsupportedReason, status.UnsupportedReason, StringComparison.Ordinal))
+        {
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+
         return status;
     }
 
@@ -239,7 +250,7 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
             return;
         }
 
-        _ = Task.Run(async () =>
+        _ = Task.Run(() =>
         {
             try
             {
@@ -247,7 +258,7 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
                 {
                     try
                     {
-                        _ = await RefreshAsync().ConfigureAwait(false);
+                        _ = ReadAndPublish();
                     }
 #pragma warning disable CA1031 // A failed look must not take the process down; it stays the previous status.
                     catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -307,9 +318,35 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
             };
         }
 
-        var report = _inspector.Report(layout);
+        AdminStatusReport report;
+        if (modeOn)
+        {
+            report = _inspector.Report(layout);
+        }
+        else
+        {
+            // Mode is off: CopyMatchesInstalled is not shown until the mode is turned on, so skip hashing the installed gateway.
+            var helper = _inspector.InspectHelper(layout);
+            var copy = _inspector.InspectGatewayCopy(layout);
+            var problems = new List<string>(helper.Problems.Count + copy.Problems.Count);
+            problems.AddRange(helper.Problems);
+            problems.AddRange(copy.Problems);
+            report = new AdminStatusReport(
+                helper.Exists,
+                helper.Trusted,
+                copy.Exists,
+                copy.Trusted,
+                copy.Sha256,
+                InstalledSha256: null,
+                CopyMatchesInstalled: null,
+                copy.Record?.Version,
+                problems);
+        }
+
         var foreign = StateOwnership.Foreign(layout, _d.Fs);
-        var stage = _d.Stage.Locate(out _);
+        var stage = modeOn || report.HelperInstalled || report.CopyPresent
+            ? _d.Stage.Locate(out _)
+            : null;
 
         return new GatewayAdminStatus
         {
