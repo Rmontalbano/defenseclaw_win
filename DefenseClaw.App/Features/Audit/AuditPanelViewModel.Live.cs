@@ -113,8 +113,29 @@ public sealed partial class AuditPanelViewModel
         }
     }
 
-    /// <summary>False in a test that drives <see cref="PollLiveAsync"/> itself and must not have a timer tick behind its back.</summary>
-    internal bool LiveTimerEnabled { get; set; } = true;
+    private bool _liveTimerEnabled = true;
+
+    /// <summary>
+    /// False in a test that drives <see cref="PollLiveAsync"/> itself and must not have a timer tick behind its back: a tick's poll makes the test's own
+    /// return at once. Takes effect on a panel that is already on screen too: its timer stops, or starts.
+    /// </summary>
+    internal bool LiveTimerEnabled
+    {
+        get => _liveTimerEnabled;
+        set
+        {
+            _liveTimerEnabled = value;
+            if (!value)
+            {
+                _liveTimer?.Stop();
+                _liveTimer = null;
+            }
+            else if (IsActive)
+            {
+                StartLiveTimer();
+            }
+        }
+    }
 
     /// <summary>The most recent poll (a finished one once it has settled); tests await it.</summary>
     internal Task LastLivePoll { get; private set; } = Task.CompletedTask;
@@ -150,6 +171,16 @@ public sealed partial class AuditPanelViewModel
         previous?.Cancel();
         previous?.Dispose();
 
+        StartLiveTimer();
+
+        if (_shown is not null)
+        {
+            LastLivePoll = PollLiveAsync();
+        }
+    }
+
+    private void StartLiveTimer()
+    {
         if (_liveTimer is null && LiveTimerEnabled && Application.Current?.Dispatcher is { } dispatcher)
         {
             _liveTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = LivePollInterval };
@@ -157,11 +188,6 @@ public sealed partial class AuditPanelViewModel
         }
 
         _liveTimer?.Start();
-
-        if (_shown is not null)
-        {
-            LastLivePoll = PollLiveAsync();
-        }
     }
 
     /// <summary>The panel left the screen: no timer, and a poll in flight is cancelled (it may finish its statement; it adds nothing).</summary>

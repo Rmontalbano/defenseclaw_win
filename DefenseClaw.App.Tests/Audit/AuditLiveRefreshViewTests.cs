@@ -217,6 +217,10 @@ public class AuditLiveRefreshViewTests
 
             var rows = expectedRows ?? Math.Min(quiet + loud, AuditPanelViewModel.PageSize);
             UiThread.WaitFor(() => ViewModel.ResultSummary != "Loading…" && ViewModel.Rows.Count == rows && !ViewModel.IsLoading, "audit rows loaded");
+
+            // The timer ran from the moment the panel was shown until it was turned off above: no tick may come after this, and none may still be reading.
+            UiThread.Run(() => Assert.False(ViewModel.IsLiveTimerRunning));
+            UiThread.WaitFor(() => ViewModel.LastLivePoll.IsCompleted, "a poll the timer had started");
             UiThread.WaitFor(
                 () =>
                 {
