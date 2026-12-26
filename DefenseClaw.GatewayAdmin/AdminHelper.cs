@@ -8,7 +8,7 @@ namespace DefenseClaw.GatewayAdmin;
 /// <para>
 /// The order is fixed and the same for every verb that changes something: read who is calling (never from the command line); refuse unless the
 /// token is the elevated half of the calling user's own split token and the parent process is that user's; refuse unless the helper runs from
-/// its admin-only place in Program Files (the one exception is <c>install-copy</c> putting itself there); then do the verb. Everything refused
+/// its admin-only place in Program Files (the exceptions are <c>install-copy</c> and <c>install-helper</c>, which put it there); then do the verb. Everything refused
 /// leaves the machine as it was and says why.
 /// </para>
 /// </summary>
@@ -117,7 +117,7 @@ internal sealed class AdminHelper
                 return Finish(AdminExit.Refused, "Refused: the helper in Program Files is not the admin-only, recorded file it must be. " + string.Join(" ", helper.Problems));
             }
         }
-        else if (verb != AdminVerb.InstallCopy)
+        else if (verb is not (AdminVerb.InstallCopy or AdminVerb.InstallHelper))
         {
             return Finish(AdminExit.Refused, "Refused: this helper does not run from " + layout.HelperDirectory + ". Select Prepare administrator copy once. That installs it there.");
         }
@@ -140,6 +140,15 @@ internal sealed class AdminHelper
                     }
 
                     return Finish(InstallGatewayCopy(layout, caller, lines));
+                case AdminVerb.InstallHelper:
+                    if (atHome)
+                    {
+                        return Finish(AdminExit.Refused, "Refused: this is the installed helper. The one next to the app replaces it.");
+                    }
+
+                    var installed = InstallHelper(layout, caller, lines);
+                    canRecord = installed == AdminExit.Ok;
+                    return Finish(installed);
                 case AdminVerb.Start:
                     return Finish(StartGateway(layout, caller, lines));
                 case AdminVerb.Stop:
@@ -158,13 +167,13 @@ internal sealed class AdminHelper
         }
     }
 
-    // ---- install-copy: the helper itself ------------------------------------------------------------------
+    // ---- install-copy and install-helper: the helper itself ------------------------------------------------------------------
 
     /// <summary>
-    /// First use: the helper is running from somewhere the user could write (the folder the app was unpacked to). It holds its own file open
+    /// First use, or an app that ships a newer helper than the installed one: the helper is running from somewhere the user could write (the folder the app was unpacked to). It holds its own file open
     /// with read-only sharing, so nobody can change it while it is read, hashes it, shows the operator what it is about to install, and copies
     /// that same open file into Program Files; the copy is then hashed again and must equal the hash of the file it came from. The next run
-    /// starts from Program Files, where no unelevated program can replace it.
+    /// starts from Program Files, where no unelevated program can replace it. A newer helper that is in order there is never replaced by this one.
     /// </summary>
     private int InstallHelper(AdminLayout layout, CallerIdentity caller, List<string> lines)
     {
@@ -178,10 +187,17 @@ internal sealed class AdminHelper
             return AdminExit.Ok;
         }
 
+        if (existing.Trusted && existing.Revision > HelperRevision.Current)
+        {
+            lines.Add($"Refused: the helper in Program Files is newer (revision {existing.Revision}) than this one (revision {HelperRevision.Current}). Update DefenseClaw for Windows. Nothing was installed.");
+            return AdminExit.Refused;
+        }
+
         if (!_consent.Confirm(
-                "Install the DefenseClaw administrator helper",
+                existing.Exists ? "Update the DefenseClaw administrator helper" : "Install the DefenseClaw administrator helper",
                 $"DefenseClaw is about to copy this program into Program Files so it can run the gateway with administrator rights.\n\n" +
                 $"From: {caller.ImagePath}\nTo: {layout.HelperExe}\nSHA-256: {sha}\n\n" +
+                (existing.Exists ? "It replaces the helper that is there now. " : string.Empty) +
                 "It will then run only from there. Only continue if you started this from DefenseClaw and the SHA-256 is the one it showed you."))
         {
             lines.Add("Declined: nothing was installed.");
@@ -209,7 +225,7 @@ internal sealed class AdminHelper
             throw;
         }
 
-        _fs.WriteText(layout.HelperRecordPath, new HelperRecord(HelperRecord.CurrentSchema, sha, _clock.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture)).ToJson());
+        _fs.WriteText(layout.HelperRecordPath, new HelperRecord(HelperRecord.CurrentSchema, sha, _clock.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture), HelperRevision.Current).ToJson());
 
         var after = _inspector.InspectHelper(layout);
         if (!after.Trusted)

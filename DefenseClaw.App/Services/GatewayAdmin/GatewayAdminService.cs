@@ -9,7 +9,7 @@ namespace DefenseClaw.App.Services;
 
 /// <summary>One elevated run of the helper: the verb, and what makes it different from another.</summary>
 /// <param name="Verb">The only argument the helper is started with.</param>
-/// <param name="BootstrapsHelper">The first run: the helper is started from the file next to the app (held open and checked against the hash the operator was shown) so that it can install itself in Program Files.</param>
+/// <param name="BootstrapsHelper">The first run, or the update of an older helper: the helper is started from the file next to the app (held open and checked against the hash the operator was shown) so that it can install itself in Program Files.</param>
 /// <param name="WritesManifest">The app writes the manifest (what it checked about the installed gateway) just before this step.</param>
 /// <param name="Purpose">One sentence for the review.</param>
 internal sealed record AdminStep(AdminVerb Verb, bool BootstrapsHelper, bool WritesManifest, string Purpose);
@@ -340,7 +340,8 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
                 InstalledSha256: null,
                 CopyMatchesInstalled: null,
                 copy.Record?.Version,
-                problems);
+                problems,
+                helper.Revision);
         }
 
         var foreign = StateOwnership.Foreign(layout, _d.Fs);
@@ -356,6 +357,13 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
             HelperStaged = stage is not null,
             HelperInstalled = report.HelperInstalled,
             HelperTrusted = report.HelperTrusted,
+
+            // Only a helper of this build is known to have this build's revision. Another one might be older itself, or not know how to update, and
+            // would be offered, and fail, before every start.
+            HelperOutdated = report.HelperTrusted &&
+                report.HelperRevision < HelperRevision.Current &&
+                stage is { IsThisBuild: true } &&
+                !string.Equals(stage.Sha256, _inspector.InspectHelper(layout).Sha256, StringComparison.OrdinalIgnoreCase),
             CopyPresent = report.CopyPresent,
             CopyTrusted = report.CopyTrusted,
             CopyMatchesInstalled = report.CopyMatchesInstalled,
@@ -453,8 +461,11 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
             release = checkedRelease;
         }
 
+        // One run installs the helper and the copy together when a start needs both; otherwise a newer helper goes in by itself, because the copy may be
+        // the running gateway and cannot be replaced then.
+        var installsBoth = !status.HelperTrusted || (status.HelperOutdated && !status.CopyTrusted && action == GatewayAction.Start);
         var steps = new List<AdminStep>();
-        if (!status.HelperTrusted)
+        if (installsBoth || status.HelperOutdated)
         {
             if (_d.Stage.Locate(out var stageProblem) is not { } staged)
             {
@@ -462,11 +473,13 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
             }
 
             stagedSha = staged.Sha256;
-            steps.Add(new AdminStep(
-                AdminVerb.InstallCopy,
-                BootstrapsHelper: true,
-                WritesManifest: true,
-                "Install the administrator helper and a copy of the installed gateway in Program Files."));
+            steps.Add(installsBoth
+                ? new AdminStep(
+                    AdminVerb.InstallCopy,
+                    BootstrapsHelper: true,
+                    WritesManifest: true,
+                    "Install the administrator helper and a copy of the installed gateway in Program Files.")
+                : UpdateHelperStep);
         }
         else if (!status.CopyTrusted && action == GatewayAction.Start)
         {
@@ -479,7 +492,7 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
         }
         else
         {
-            steps.Add(new AdminStep(AdminVerb.Restart, false, needsRelease && steps.Count == 0, "Stop the running gateway, refresh the copy from the installed gateway, start it again."));
+            steps.Add(new AdminStep(AdminVerb.Restart, false, needsRelease && !installsBoth, "Stop the running gateway, refresh the copy from the installed gateway, start it again."));
         }
 
         var title = action == GatewayAction.Start ? "Start gateway as administrator?" : "Restart gateway as administrator?";
@@ -498,12 +511,26 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
             return AdminPlan.Refused(refusal);
         }
 
+        var layout = _d.Layout.Get()!;
         if (status.HelperTrusted && status.CopyTrusted && status.CopyMatchesInstalled == true)
         {
-            return AdminPlan.Refused("The administrator copy is already the installed gateway. Nothing to prepare.");
+            if (!status.HelperOutdated)
+            {
+                return AdminPlan.Refused("The administrator copy is already the installed gateway. Nothing to prepare.");
+            }
+
+            return _d.Stage.Locate(out var updateProblem) is { } update
+                ? Build(
+                    layout,
+                    "Update the administrator helper?",
+                    "This replaces the older helper in Program Files with the one that came with this app. It starts and stops nothing.",
+                    new[] { UpdateHelperStep },
+                    null,
+                    update.Sha256,
+                    status)
+                : AdminPlan.Refused(updateProblem ?? "The administrator helper (DefenseClaw.GatewayAdmin.exe) is not next to the app.");
         }
 
-        var layout = _d.Layout.Get()!;
         var (release, problem) = await CheckInstalledAgainstReleaseAsync(layout, cancellationToken).ConfigureAwait(false);
         if (release is null)
         {
@@ -511,7 +538,7 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
         }
 
         string? stagedSha = null;
-        var bootstrap = !status.HelperTrusted;
+        var bootstrap = !status.HelperTrusted || status.HelperOutdated;
         if (bootstrap)
         {
             if (_d.Stage.Locate(out var stageProblem) is not { } staged)
@@ -545,28 +572,43 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
             return AdminPlan.Refused("No file in your .defenseclaw folder is owned by Administrators. Nothing to repair.");
         }
 
-        if (!status.HelperTrusted)
+        // Repair is the one verb that needs no copy, but it does need a helper in its place. It puts one there itself: while files are owned by
+        // Administrators nothing else can, because Start and Restart are refused and Prepare is not offered.
+        var steps = new List<AdminStep>();
+        string? stagedSha = null;
+        if (!status.HelperTrusted || status.HelperOutdated)
         {
-            // Repair is the one verb that needs no copy, but it does need the helper in its place.
-            if (_d.Stage.Locate(out var stageProblem) is null)
+            if (_d.Stage.Locate(out var stageProblem) is not { } staged)
             {
                 return AdminPlan.Refused(stageProblem ?? "The administrator helper (DefenseClaw.GatewayAdmin.exe) is not next to the app.");
             }
 
-            return AdminPlan.Refused("The administrator helper is not installed yet. Select Prepare administrator copy first. It installs the helper.");
+            stagedSha = staged.Sha256;
+            steps.Add(status.HelperOutdated ? UpdateHelperStep : UpdateHelperStep with { Purpose = "Install the administrator helper in Program Files." });
         }
 
+        steps.Add(new AdminStep(AdminVerb.RepairOwnership, false, false, "Give the files back to your account."));
         var layout = _d.Layout.Get()!;
         return Build(
             layout,
             "Repair ownership?",
             "This gives the files in " + layout.DataDirectory + " that are owned by the Administrators group back to you: " + string.Join(", ", status.OwnershipFiles) +
             " and anything below them. Links are not followed and nothing outside that folder is touched.",
-            new[] { new AdminStep(AdminVerb.RepairOwnership, false, false, "Give the files back to your account.") },
+            steps,
             null,
-            null,
+            stagedSha,
             status);
     }
+
+    /// <summary>
+    /// Puts the app's newer helper in the place of the installed one. First in every plan but Stop: stopping the gateway must not wait for one more
+    /// prompt, and the installed helper is still the file it installed.
+    /// </summary>
+    private static readonly AdminStep UpdateHelperStep = new(
+        AdminVerb.InstallHelper,
+        BootstrapsHelper: true,
+        WritesManifest: false,
+        "Replace the older administrator helper in Program Files with the one that came with this app.");
 
     /// <summary>The refusals every plan shares: not supported, not this kind of account, the environment, the helper's ancestors.</summary>
     private string? CommonRefusal(GatewayAdminStatus status)
@@ -649,7 +691,7 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
 
         if (steps.Any(static s => s.BootstrapsHelper))
         {
-            running.Add($"The helper itself is installed first, from the file next to this app (SHA-256 {Hex.Short(stagedSha, 24)}). It asks once more in its own window.");
+            running.Add($"The helper itself is {(status.HelperOutdated ? "updated" : "installed")} first, from the file next to this app (SHA-256 {Hex.Short(stagedSha, 24)}). It asks once more in its own window.");
         }
 
         if (release is not null)
@@ -661,8 +703,10 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
         {
             new(
                 "Runs with administrator rights",
-                "The gateway then has a full administrator token, so a gateway bug or a scanner it runs has more reach. " +
-                "It matters only for runtime monitoring's agent-actions plane."),
+                steps.All(static s => s.Verb is AdminVerb.InstallHelper or AdminVerb.RepairOwnership)
+                    ? "The helper runs with administrator rights while it does this. The gateway is not started."
+                    : "The gateway then has a full administrator token, so a gateway bug or a scanner it runs has more reach. " +
+                      "It matters only for runtime monitoring's agent-actions plane."),
         };
 
         var executable = layout.HelperExe;
@@ -761,7 +805,7 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
         switch (outcome.Result)
         {
             case ElevationResult.Cancelled:
-                return new AdminStepOutcome(false, true, "Cancelled at the Windows prompt. Nothing was changed.");
+                return new AdminStepOutcome(false, true, "Cancelled at the Windows prompt. That step did not run.");
             case ElevationResult.Failed:
                 return new AdminStepOutcome(false, false, "The helper could not be started: " + (outcome.Error ?? "unknown error") + ".");
         }
@@ -770,7 +814,7 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
         return outcome.ExitCode switch
         {
             AdminExit.Ok => new AdminStepOutcome(true, false, words ?? DoneSentence(step.Verb)),
-            AdminExit.Declined => new AdminStepOutcome(false, true, "Declined in the helper's own confirmation window. Nothing was changed."),
+            AdminExit.Declined => new AdminStepOutcome(false, true, "Declined in the helper's own confirmation window. " + (words ?? "That step changed nothing.")),
             AdminExit.Refused => new AdminStepOutcome(false, false, "The helper refused: " + (words ?? "see the Windows prompt text. No details were left.")),
             AdminExit.Usage => new AdminStepOutcome(false, false, "The helper did not accept the command. It may be a different version."),
             { } code => new AdminStepOutcome(false, false, $"The helper failed (exit code {code}): " + (words ?? "no details were left.")),
@@ -798,6 +842,7 @@ internal sealed class GatewayAdminService : IGatewayAdministrator, IGatewayEleva
     private static string DoneSentence(AdminVerb verb) => verb switch
     {
         AdminVerb.InstallCopy => "The administrator copy is ready.",
+        AdminVerb.InstallHelper => "The administrator helper was updated.",
         AdminVerb.Start => "The gateway was started with administrator rights.",
         AdminVerb.Restart => "The gateway was restarted with administrator rights.",
         AdminVerb.Stop => "The gateway was stopped.",

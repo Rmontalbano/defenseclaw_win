@@ -14,6 +14,7 @@ namespace DefenseClaw.GatewayAdmin.Contract;
 /// <param name="CopyMatchesInstalled">Null when either hash is unknown.</param>
 /// <param name="CopyVersion">The version the copy was recorded for.</param>
 /// <param name="Problems">In words.</param>
+/// <param name="HelperRevision">The installed helper's <see cref="Contract.HelperRevision"/>, as its record says; 0 when it is not installed or from before there was one.</param>
 public sealed record AdminStatusReport(
     bool HelperInstalled,
     bool HelperTrusted,
@@ -23,7 +24,8 @@ public sealed record AdminStatusReport(
     string? InstalledSha256,
     bool? CopyMatchesInstalled,
     string? CopyVersion,
-    IReadOnlyList<string> Problems)
+    IReadOnlyList<string> Problems,
+    int HelperRevision = Contract.HelperRevision.BeforeRevisions)
 {
     public string ToJson() => JsonSerializer.Serialize(this, AdminJsonContext.Default.AdminStatusReport);
 

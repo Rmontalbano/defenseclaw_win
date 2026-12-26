@@ -25,10 +25,11 @@ public class RecordJsonFormatTests
         new CopyRecord(1, Sha, null, "", Sha, ""),
         new HelperRecord(1, Sha, "2026-01-02T03:04:05.0000000Z"),
         new HelperRecord(int.MinValue, Awkward, Awkward),
+        new HelperRecord(1, Sha, "x", 3),
         new ReleaseManifest(1, "S-1-5-21-1-2-3-1001", "1.0.13", Sha, Sha, Awkward, "2026-01-02T03:04:05.0000000Z"),
         new ReleaseManifest(1, "S-1-5-21-1-2-3-1001", null, Sha, Sha, "", ""),
         new AdminStatusReport(true, false, true, false, Sha, null, null, null, Array.Empty<string>()),
-        new AdminStatusReport(true, true, true, true, Sha, Sha, true, Awkward, new[] { Awkward, "" }),
+        new AdminStatusReport(true, true, true, true, Sha, Sha, true, Awkward, new[] { Awkward, "" }, 3),
         new AdminRunResult(1, "restart", -1, "2026-01-02T03:04:05.0000000Z", new List<string> { Awkward, "two" }),
         new AdminRunResult(1, "start", 0, "", Array.Empty<string>()),
     };

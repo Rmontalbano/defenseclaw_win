@@ -6,6 +6,9 @@ public enum AdminVerb
     /// <summary>Put (or refresh) the helper and the administrator copy of the gateway in Program Files.</summary>
     InstallCopy,
 
+    /// <summary>Put the helper itself in Program Files, or replace an older one there. The gateway and its copy are not touched.</summary>
+    InstallHelper,
+
     /// <summary>Run <c>defenseclaw-gateway start</c> from the administrator copy.</summary>
     Start,
 
@@ -51,6 +54,7 @@ public static class AdminVerbs
     public static string Name(AdminVerb verb) => verb switch
     {
         AdminVerb.InstallCopy => "install-copy",
+        AdminVerb.InstallHelper => "install-helper",
         AdminVerb.Start => "start",
         AdminVerb.Restart => "restart",
         AdminVerb.Stop => "stop",

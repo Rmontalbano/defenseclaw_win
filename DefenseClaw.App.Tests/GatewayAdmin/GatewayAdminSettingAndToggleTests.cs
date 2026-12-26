@@ -157,7 +157,7 @@ public sealed class GatewayAdminSettingAndToggleTests : IDisposable
     }
 
     [Fact]
-    public async Task Prepare_is_offered_only_while_the_mode_is_on_and_the_copy_is_missing_or_differs()
+    public async Task Prepare_is_offered_only_while_the_mode_is_on_and_something_is_missing_differs_or_is_older()
     {
         var off = new AdminRig();
         using var offServices = Services(off);
@@ -173,6 +173,14 @@ public sealed class GatewayAdminSettingAndToggleTests : IDisposable
         using var readyServices = Services(ready);
         _ = await readyServices.GatewayAdmin.RefreshAsync();
         Assert.False(new GatewayAdminToggleViewModel(readyServices).ShowPrepare);
+
+        var older = new AdminRig(copyInstalled: true) { ModeOn = true };
+        older.InstallOtherHelper(HelperRevision.BeforeRevisions);
+        using var olderServices = Services(older);
+        _ = await olderServices.GatewayAdmin.RefreshAsync();
+        var toggle = new GatewayAdminToggleViewModel(olderServices);
+        Assert.True(toggle.ShowPrepare);
+        Assert.Contains(GatewayAdminStatus.HelperOutdatedSentence, toggle.StatusText, StringComparison.Ordinal);
     }
 
     [Fact]

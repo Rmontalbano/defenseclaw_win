@@ -51,6 +51,9 @@ internal sealed record GatewayAdminStatus
     /// <summary>...admin-only and unchanged since it installed itself.</summary>
     public bool HelperTrusted { get; init; }
 
+    /// <summary>...but older than the one next to the app, which replaces it before the next start, restart or repair (CUST-542). Never true for a newer one.</summary>
+    public bool HelperOutdated { get; init; }
+
     /// <summary>The administrator copy of the gateway is in Program Files.</summary>
     public bool CopyPresent { get; init; }
 
@@ -129,16 +132,18 @@ internal sealed record GatewayAdminStatus
                 return "On, but the administrator copy of the gateway is not the file the helper installed. It will not be run.";
             }
 
-            if (GatewayRunningElevated == true)
-            {
-                return "On. The gateway is running with administrator rights.";
-            }
-
-            return CopyMatchesInstalled == false
-                ? "On. The installed gateway differs from the administrator copy. Restart Gateway as Administrator to use it."
-                : "On. The administrator copy matches the installed gateway.";
+            var ready = GatewayRunningElevated == true
+                ? "On. The gateway is running with administrator rights."
+                : CopyMatchesInstalled == false
+                    ? "On. The installed gateway differs from the administrator copy. Restart Gateway as Administrator to use it."
+                    : "On. The administrator copy matches the installed gateway.";
+            return HelperOutdated ? ready + " " + HelperOutdatedSentence : ready;
         }
     }
+
+    /// <summary>What an outdated helper means and how it goes away.</summary>
+    public const string HelperOutdatedSentence =
+        "The administrator helper in Program Files is older than this app's. The next start or restart as administrator updates it (Windows asks first).";
 
     /// <summary>The Windows exit-77 sentence.</summary>
     public const string OwnershipSentence =

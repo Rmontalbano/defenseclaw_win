@@ -6,6 +6,7 @@ public class VerbTests
 {
     [Theory]
     [InlineData("install-copy", AdminVerb.InstallCopy)]
+    [InlineData("install-helper", AdminVerb.InstallHelper)]
     [InlineData("start", AdminVerb.Start)]
     [InlineData("restart", AdminVerb.Restart)]
     [InlineData("stop", AdminVerb.Stop)]
@@ -64,10 +65,10 @@ public class VerbTests
     }
 
     [Fact]
-    public void The_usage_line_lists_exactly_the_six_verbs()
+    public void The_usage_line_lists_exactly_the_seven_verbs()
     {
-        Assert.Equal("install-copy | start | restart | stop | repair-ownership | status", AdminVerbs.Usage());
-        Assert.Equal(6, AdminVerbs.All.Count);
+        Assert.Equal("install-copy | install-helper | start | restart | stop | repair-ownership | status", AdminVerbs.Usage());
+        Assert.Equal(7, AdminVerbs.All.Count);
         Assert.False(AdminVerbs.Changes(AdminVerb.Status));
         Assert.All(AdminVerbs.All.Where(v => v != AdminVerb.Status), v => Assert.True(AdminVerbs.Changes(v)));
     }

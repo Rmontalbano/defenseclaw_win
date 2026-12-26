@@ -184,6 +184,16 @@ internal sealed class AdminRig
 
     public static List<AclEntry> UserAcl() => new() { new AclEntry(UserSid, true, 0x1F01FF), new AclEntry(AdminAcl.Administrators, true, 0x1F01FF) };
 
+    /// <summary>An installed helper that is other bytes than the one next to the app, with the revision its record says.</summary>
+    public void InstallOtherHelper(int revision)
+    {
+        var other = Helper.Reverse().ToArray();
+        InstallHelper();
+        Fs.AddFile(Layout.HelperExe, other);
+        Fs.AddFile(Layout.HelperRecordPath, System.Text.Encoding.UTF8.GetBytes(new HelperRecord(1, Sha(other), "2026-10-01T00:00:00Z", revision).ToJson()));
+        Fs.Changes.Clear();
+    }
+
     public void InstallHelper()
     {
         Fs.AddDir(Layout.ProductRoot);

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
@@ -136,11 +137,15 @@ internal sealed class WindowsProcessElevationProbe : IProcessElevationProbe
 internal sealed class FileHelperStage : IHelperStage
 {
     private readonly string? _directory;
-    private (string Path, long Length, DateTime LastWrite, string Sha256)? _cached;
+    private readonly string? _appVersion;
+    private (long Length, DateTime LastWrite, StagedHelper Helper)? _cached;
 
-    public FileHelperStage(string? directory = null)
+    /// <param name="directory">Where to look; the app's own folder when null.</param>
+    /// <param name="appVersion">The version a helper of this build carries; read from the running program when null.</param>
+    public FileHelperStage(string? directory = null, string? appVersion = null)
     {
         _directory = directory ?? Path.GetDirectoryName(Environment.ProcessPath);
+        _appVersion = appVersion ?? (Environment.ProcessPath is { } app ? FileVersionInfo.GetVersionInfo(app).ProductVersion : null);
     }
 
     public StagedHelper? Locate(out string? problem)
@@ -162,15 +167,17 @@ internal sealed class FileHelperStage : IHelperStage
                 return null;
             }
 
-            if (_cached is { } cached && cached.Path == path && cached.Length == info.Length && cached.LastWrite == info.LastWriteTimeUtc)
+            if (_cached is { } cached && cached.Length == info.Length && cached.LastWrite == info.LastWriteTimeUtc)
             {
-                return new StagedHelper(path, cached.Sha256);
+                return cached.Helper;
             }
 
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             var sha = Hex.HashOf(stream);
-            _cached = (path, info.Length, info.LastWriteTimeUtc, sha);
-            return new StagedHelper(path, sha);
+            var version = FileVersionInfo.GetVersionInfo(path).ProductVersion;
+            var helper = new StagedHelper(path, sha, !string.IsNullOrEmpty(version) && string.Equals(version, _appVersion, StringComparison.Ordinal));
+            _cached = (info.Length, info.LastWriteTimeUtc, helper);
+            return helper;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

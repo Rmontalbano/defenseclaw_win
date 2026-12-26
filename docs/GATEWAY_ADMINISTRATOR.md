@@ -47,7 +47,7 @@ To verify on a real machine (not yet done): the established connection rows of t
 
 ### The helper
 
-`DefenseClaw.GatewayAdmin.exe` is a console program published beside the app and listed in `checksums.txt`. It takes exactly one argument: `install-copy`, `start`, `restart`, `stop`, `repair-ownership` or `status`. Anything else exits with code 64 before it does anything. It never takes paths as arguments. Paths come from the Program Files folder, the token's SID and your profile folder.
+`DefenseClaw.GatewayAdmin.exe` is a console program published beside the app and listed in `checksums.txt`. It takes exactly one argument: `install-copy`, `install-helper`, `start`, `restart`, `stop`, `repair-ownership` or `status`. Anything else exits with code 64 before it does anything. It never takes paths as arguments. Paths come from the Program Files folder, the token's SID and your profile folder.
 
 Before it acts, the helper checks that:
 
@@ -56,6 +56,8 @@ Before it acts, the helper checks that:
 - it runs from the admin-only folder, and that folder, its parents and the file are owned by Administrators, SYSTEM or TrustedInstaller, with no other principal able to write them and no reparse points.
 
 The `status` verb needs no elevation.
+
+**Updating it.** The helper records its own revision (a number that grows with each change) beside itself when it installs itself. When the app came with a higher revision than the one in Program Files (the helper next to the app must be from the same build), the status line says so, and the next Start, Restart or Repair ownership as administrator runs `install-helper` first: one more Windows prompt and the helper's own confirmation. **Prepare administrator copy** does it without starting anything. Stop never waits for it. `install-helper` replaces the helper only; it does not touch the gateway or its copy, so it works while the gateway runs. If the update fails and the installed helper is still in order, the action goes on with that one. The app never replaces a helper with an older one, and a helper that has a revision refuses to replace one with a higher revision; helpers from before revisions do not check, so do not run an old one by hand. A helper that is not the file it installed is not trusted and is replaced as on first use.
 
 The app starts the helper only through the Windows `runas` verb. The app has no other path that can raise a prompt.
 

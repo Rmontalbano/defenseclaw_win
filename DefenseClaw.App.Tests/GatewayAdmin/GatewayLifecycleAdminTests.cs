@@ -220,6 +220,45 @@ public sealed class GatewayLifecycleAdminTests
     }
 
     [Fact]
+    public async Task An_update_of_the_helper_that_fails_is_said_and_the_installed_helper_does_the_start()
+    {
+        var rig = new AdminRig(copyInstalled: true) { ModeOn = true };
+        rig.InstallOtherHelper(HelperRevision.BeforeRevisions);
+        rig.Elevator.Behaviour = r => ElevationOutcome.Completed(r.Verb == AdminVerb.InstallHelper ? AdminExit.Failed : AdminExit.Ok);
+        var h = await Start(rig);
+
+        await h.Lifecycle.RunAsync(GatewayAction.Start);
+
+        Assert.Equal(new[] { AdminVerb.InstallHelper, AdminVerb.Start }, rig.Elevator.Requests.Select(r => r.Verb).ToArray());
+        Assert.Equal(rig.Layout.HelperExe, rig.Elevator.Requests[1].Executable);
+        Assert.Contains(h.Notices, n => n.Level == ToastLevel.Warning && n.Message.Contains("was not updated", StringComparison.Ordinal));
+        Assert.Equal(ToastLevel.Info, h.Notices[^1].Level);
+    }
+
+    [Theory]
+    [InlineData(true)]  // the prompt was cancelled: the operator said no
+    [InlineData(false)] // the update broke the installed helper: nothing runs with it
+    public async Task A_cancelled_update_or_one_that_broke_the_helper_ends_the_run(bool cancelled)
+    {
+        var rig = new AdminRig(copyInstalled: true) { ModeOn = true };
+        rig.InstallOtherHelper(HelperRevision.BeforeRevisions);
+        rig.Elevator.OnRun = _ =>
+        {
+            if (!cancelled)
+            {
+                rig.Fs.Items[rig.Layout.HelperExe].Data = [1, 2, 3];
+            }
+        };
+        rig.Elevator.Behaviour = _ => cancelled ? ElevationOutcome.Cancelled : ElevationOutcome.Completed(AdminExit.Failed);
+        var h = await Start(rig);
+
+        await h.Lifecycle.RunAsync(GatewayAction.Start);
+
+        Assert.Equal(new[] { AdminVerb.InstallHelper }, rig.Elevator.Requests.Select(r => r.Verb).ToArray());
+        _ = Assert.Single(h.Notices);
+    }
+
+    [Fact]
     public async Task A_helper_that_refuses_is_a_warning_and_ends_the_run()
     {
         var rig = new AdminRig(helperInstalled: true, copyInstalled: true) { ModeOn = true };

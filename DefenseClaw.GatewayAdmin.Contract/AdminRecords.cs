@@ -45,7 +45,8 @@ public sealed record CopyRecord(
 }
 
 /// <summary>The hash the helper wrote for itself when it installed itself into Program Files.</summary>
-public sealed record HelperRecord(int Schema, string Sha256, string InstalledUtc)
+/// <param name="Revision">Its <see cref="HelperRevision"/>. Missing (<see cref="HelperRevision.BeforeRevisions"/>) in a record an older helper wrote, and ignored by older readers, so the schema stays 1.</param>
+public sealed record HelperRecord(int Schema, string Sha256, string InstalledUtc, int Revision = HelperRevision.BeforeRevisions)
 {
     public const int CurrentSchema = 1;
 

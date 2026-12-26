@@ -495,7 +495,7 @@ public sealed class GatewayAdminServiceTests
     }
 
     [Fact]
-    public async Task Repair_ownership_names_the_folder_and_the_files_and_needs_the_helper_installed()
+    public async Task Repair_ownership_names_the_folder_and_the_files_and_installs_a_missing_helper_first()
     {
         var rig = new AdminRig(helperInstalled: true) { ModeOn = true };
         rig.Fs.AddFile(Path.Combine(AdminRig.Profile, ".defenseclaw", "gateway.pid"), new byte[] { 1 }, AdminAcl.Administrators);
@@ -511,7 +511,13 @@ public sealed class GatewayAdminServiceTests
 
         var noHelper = new AdminRig { ModeOn = true };
         noHelper.Fs.AddFile(Path.Combine(AdminRig.Profile, ".defenseclaw", "gateway.pid"), new byte[] { 1 }, AdminAcl.Administrators);
-        Assert.Contains("Prepare administrator copy first", (await noHelper.Service.PlanRepairOwnershipAsync(CancellationToken.None)).Refusal, StringComparison.Ordinal);
+        var both = await noHelper.Service.PlanRepairOwnershipAsync(CancellationToken.None);
+        Assert.Equal(new[] { AdminVerb.InstallHelper, AdminVerb.RepairOwnership }, both.Steps.Select(s => s.Verb).ToArray());
+        Assert.True(both.Steps[0].BootstrapsHelper);
+        Assert.Contains("installed first", both.Review!.Summary, StringComparison.Ordinal);
+
+        noHelper.Stage.Helper = null;
+        Assert.Equal("not there", (await noHelper.Service.PlanRepairOwnershipAsync(CancellationToken.None)).Refusal);
     }
 
     [Fact]
@@ -622,7 +628,7 @@ public sealed class GatewayAdminServiceTests
         rig.Elevator.Behaviour = _ => ElevationOutcome.Cancelled;
         var cancelled = await rig.Service.ExecuteAsync(plan, step, CancellationToken.None);
         Assert.True(cancelled.Cancelled);
-        Assert.Equal("Cancelled at the Windows prompt. Nothing was changed.", cancelled.Message);
+        Assert.Equal("Cancelled at the Windows prompt. That step did not run.", cancelled.Message);
 
         rig.Elevator.Behaviour = _ => ElevationOutcome.Failed("the helper did not finish in time");
         Assert.Contains("could not be started: the helper did not finish in time", (await rig.Service.ExecuteAsync(plan, step, CancellationToken.None)).Message, StringComparison.Ordinal);

@@ -6,7 +6,8 @@ namespace DefenseClaw.GatewayAdmin.Contract;
 /// <param name="Problems">Every reason it is not secure or not usable, in words; empty when there is none.</param>
 /// <param name="RecordSha256">The hash the helper recorded (admin-only record); null when there is no valid record.</param>
 /// <param name="Sha256">The hash of the file as it is now; null when it was not read (not there, or not secure).</param>
-public sealed record CopyInspection(bool Exists, bool Secure, IReadOnlyList<string> Problems, string? RecordSha256, string? Sha256, CopyRecord? Record = null)
+/// <param name="Revision">The helper's recorded <see cref="HelperRevision"/>; 0 for the gateway copy, and for a helper from before there was one.</param>
+public sealed record CopyInspection(bool Exists, bool Secure, IReadOnlyList<string> Problems, string? RecordSha256, string? Sha256, CopyRecord? Record = null, int Revision = HelperRevision.BeforeRevisions)
 {
     /// <summary>The file's bytes are the recorded bytes.</summary>
     public bool MatchesRecord => Sha256 is not null && RecordSha256 is not null &&
@@ -48,7 +49,7 @@ public sealed class AdminCopyInspector
             layout.CopyChain,
             layout.GatewayCopyPath,
             layout.CopyRecordPath,
-            static json => CopyRecord.TryParse(json) is { } r ? (r.Sha256, r) : (null, null));
+            static json => CopyRecord.TryParse(json) is { } r ? (r.Sha256, r, 0) : (null, null, 0));
     }
 
     /// <summary>The helper in Program Files.</summary>
@@ -60,7 +61,7 @@ public sealed class AdminCopyInspector
             layout.HelperChain,
             layout.HelperExe,
             layout.HelperRecordPath,
-            static json => HelperRecord.TryParse(json) is { } r ? (r.Sha256, null) : (null, null));
+            static json => HelperRecord.TryParse(json) is { } r ? (r.Sha256, null, r.Revision) : (null, null, 0));
     }
 
     /// <summary>The largest gateway the copy step accepts (the Mac helper's limit).</summary>
@@ -152,14 +153,15 @@ public sealed class AdminCopyInspector
             installed,
             matches,
             copy.Record?.Version,
-            problems);
+            problems,
+            helper.Revision);
     }
 
     private CopyInspection Inspect(
         IReadOnlyList<string> chain,
         string file,
         string recordPath,
-        Func<string?, (string? Sha256, CopyRecord? Record)> parseRecord)
+        Func<string?, (string? Sha256, CopyRecord? Record, int Revision)> parseRecord)
     {
         var problems = new List<string>();
 
@@ -187,6 +189,7 @@ public sealed class AdminCopyInspector
         var recordNode = _fs.Stat(recordPath);
         string? recordSha = null;
         CopyRecord? record = null;
+        var revision = HelperRevision.BeforeRevisions;
         if (!recordNode.Exists)
         {
             problems.Add("There is no record of what the helper installed.");
@@ -194,7 +197,7 @@ public sealed class AdminCopyInspector
         else
         {
             Check(recordNode, recordPath, problems, mustBeDirectory: false);
-            (recordSha, record) = parseRecord(_fs.ReadText(recordPath, 8 * 1024));
+            (recordSha, record, revision) = parseRecord(_fs.ReadText(recordPath, 8 * 1024));
             if (recordSha is null)
             {
                 problems.Add("The record of what the helper installed cannot be read.");
@@ -212,7 +215,7 @@ public sealed class AdminCopyInspector
             secure = problems.Count == 0;
         }
 
-        return new CopyInspection(true, secure, problems, recordSha, sha, record);
+        return new CopyInspection(true, secure, problems, recordSha, sha, record, revision);
     }
 
     private string? Hash(string file, FsNode node, List<string> problems)

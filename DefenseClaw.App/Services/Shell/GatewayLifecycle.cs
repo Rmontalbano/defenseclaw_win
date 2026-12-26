@@ -3,6 +3,7 @@ using System.Windows;
 using DefenseClaw.App.Views.Shell;
 using DefenseClaw.Core.Cli;
 using DefenseClaw.Core.Install;
+using DefenseClaw.GatewayAdmin.Contract;
 
 namespace DefenseClaw.App.Services;
 
@@ -691,6 +692,14 @@ internal sealed class GatewayLifecycle
 
             SetProgress(plan.Steps.Count > 1 ? $"Running {title} ({done + 1} of {plan.Steps.Count})…" : $"Running {title}…");
             var outcome = await administrator.ExecuteAsync(plan, step, CancellationToken.None).ConfigureAwait(true);
+            if (!outcome.Succeeded && !outcome.Cancelled && step.Verb == AdminVerb.InstallHelper && done + 1 < plan.Steps.Count && administrator.Status.HelperTrusted)
+            {
+                // The update did not work, but the installed helper is still the file it installed: it does what was asked, as it did before.
+                RaiseNotice(title, "The administrator helper was not updated, so the installed one is used. " + outcome.Message, ToastLevel.Warning);
+                done++;
+                continue;
+            }
+
             if (!outcome.Succeeded)
             {
                 RaiseNotice(title, outcome.Message, outcome.Cancelled ? ToastLevel.Info : ToastLevel.Warning);

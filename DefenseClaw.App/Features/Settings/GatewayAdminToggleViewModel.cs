@@ -71,7 +71,7 @@ public sealed partial class GatewayAdminToggleViewModel : ObservableObject
     [ObservableProperty]
     private bool _showRepair;
 
-    /// <summary>"Prepare administrator copy" is worth showing: the mode is on and the copy is missing or differs.</summary>
+    /// <summary>"Prepare administrator copy" is worth showing: the mode is on and the copy is missing or differs, or the helper is older than the app's.</summary>
     [ObservableProperty]
     private bool _showPrepare;
 
@@ -147,7 +147,7 @@ public sealed partial class GatewayAdminToggleViewModel : ObservableObject
         DetailText = string.Join('\n', detail);
 
         ShowRepair = status.CanRepairOwnership;
-        ShowPrepare = status.CanToggle && status.ModeOn && !status.OwnershipProblem && (!status.HelperTrusted || !status.CopyTrusted || status.CopyMatchesInstalled == false);
+        ShowPrepare = status.CanToggle && status.ModeOn && !status.OwnershipProblem && (!status.HelperTrusted || status.HelperOutdated || !status.CopyTrusted || status.CopyMatchesInstalled == false);
 
         var blocked = _services.Installation.BlockedReason;
         _actionsAllowed = blocked is null;

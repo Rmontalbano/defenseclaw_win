@@ -69,7 +69,8 @@ internal interface IAdminElevator
 }
 
 /// <summary>The helper file the app ships next to itself, hashed.</summary>
-internal sealed record StagedHelper(string Path, string Sha256);
+/// <param name="IsThisBuild">It carries the app's own version, so its <see cref="HelperRevision"/> is the one the app was built with. False for a helper left over from another build.</param>
+internal sealed record StagedHelper(string Path, string Sha256, bool IsThisBuild = true);
 
 internal interface IHelperStage
 {

@@ -21,6 +21,7 @@ public class HelperPreflightTests
 
     [Theory]
     [InlineData(AdminVerb.InstallCopy)]
+    [InlineData(AdminVerb.InstallHelper)]
     [InlineData(AdminVerb.Start)]
     [InlineData(AdminVerb.Restart)]
     [InlineData(AdminVerb.Stop)]
@@ -39,6 +40,7 @@ public class HelperPreflightTests
 
     [Theory]
     [InlineData(AdminVerb.InstallCopy)]
+    [InlineData(AdminVerb.InstallHelper)]
     [InlineData(AdminVerb.Start)]
     [InlineData(AdminVerb.Restart)]
     [InlineData(AdminVerb.Stop)]
