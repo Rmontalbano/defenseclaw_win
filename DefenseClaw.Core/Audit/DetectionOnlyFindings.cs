@@ -38,6 +38,9 @@ public static class DetectionOnlyFindings
         )
         """;
 
+    /// <summary>SQL that is true for a finding row; needs the <c>bucket</c> column.</summary>
+    internal const string FindingRows = "(bucket = 'security.finding' OR bucket IS NULL)";
+
     /// <summary>
     /// How many detection-only findings were recorded at or after <paramref name="since"/> (UTC; the stored timestamps compare as text to the
     /// second, as the runtime's own count does). 0 for a missing database, one without <c>payload_json</c> (before schema 8), or none. Read-only,
@@ -61,19 +64,28 @@ public static class DetectionOnlyFindings
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         using var interrupt = ReaderOffload.InterruptOnCancel(connection, cancellationToken);
 
-        await using (var probe = connection.CreateCommand())
+        if (!await HasColumnAsync(connection, "payload_json", cancellationToken).ConfigureAwait(false))
         {
-            probe.CommandText = "SELECT COUNT(*) FROM pragma_table_info('audit_events') WHERE name = 'payload_json'";
-            if (Convert.ToInt32(await probe.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), CultureInfo.InvariantCulture) == 0)
-            {
-                return 0;
-            }
+            return 0;
         }
 
+        // Only finding rows can carry the tag, and they are a small share of the table: with the bucket named, SQLite seeks the bucket index
+        // instead of reading the payload of every event of the day. The same definition of a finding as AlertQueueReader's: the finding bucket,
+        // or a row from before buckets existed.
+        var findings = await HasColumnAsync(connection, "bucket", cancellationToken).ConfigureAwait(false) ? FindingRows + " AND " : string.Empty;
+
         await using var command = connection.CreateCommand();
-        // nosemgrep: csharp-sqli -- Clause is a constant; the cutoff is bound
-        command.CommandText = $"SELECT COUNT(*) FROM audit_events WHERE timestamp >= $since AND {Clause}";
+        // nosemgrep: csharp-sqli -- FindingRows and Clause are constants; the cutoff is bound
+        command.CommandText = $"SELECT COUNT(*) FROM audit_events WHERE {findings}timestamp >= $since AND {Clause}";
         command.Parameters.AddWithValue("$since", since.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture));
         return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), CultureInfo.InvariantCulture);
+    }
+
+    private static async Task<bool> HasColumnAsync(SqliteConnection connection, string column, CancellationToken cancellationToken)
+    {
+        await using var probe = connection.CreateCommand();
+        probe.CommandText = "SELECT COUNT(*) FROM pragma_table_info('audit_events') WHERE name = $column";
+        probe.Parameters.AddWithValue("$column", column);
+        return Convert.ToInt32(await probe.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), CultureInfo.InvariantCulture) != 0;
     }
 }

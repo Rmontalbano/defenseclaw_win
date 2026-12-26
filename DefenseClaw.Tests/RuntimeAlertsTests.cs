@@ -3,6 +3,7 @@ using DefenseClaw.Core.Audit;
 using DefenseClaw.Core.Cli;
 using DefenseClaw.Core.Runtime;
 using DefenseClaw.Tests.TestSupport;
+using Microsoft.Data.Sqlite;
 
 namespace DefenseClaw.Tests;
 
@@ -204,6 +205,70 @@ public sealed class RuntimeAlertsTests : IDisposable
         Assert.Equal(1, await DetectionOnlyFindings.CountAsync(_database.Path, Base.AddMinutes(2.5)));
         Assert.Equal(0, await DetectionOnlyFindings.CountAsync(_database.Path, Base.AddHours(1)));
         Assert.Equal(0, await DetectionOnlyFindings.CountAsync(Path.Combine(Path.GetTempPath(), "no-such-audit-" + Guid.NewGuid().ToString("n") + ".db"), Base));
+    }
+
+    [Fact]
+    public async Task Only_finding_rows_are_counted_and_a_row_from_before_buckets_is_one()
+    {
+        const string tagged = "{\"defenseclaw.finding.tags\":[\"detection-only\"]}";
+        Finding("finding", 1, tagged);
+        Finding("legacy", 2, tagged);
+        Finding("telemetry", 3, tagged);
+        Execute("UPDATE audit_events SET bucket = NULL WHERE id = 'legacy'");
+        Execute("UPDATE audit_events SET bucket = 'model.io' WHERE id = 'telemetry'");
+
+        Assert.Equal(2, await DetectionOnlyFindings.CountAsync(_database.Path, Base));
+    }
+
+    [Fact]
+    public async Task A_database_without_the_bucket_column_is_still_counted()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "no-bucket-" + Guid.NewGuid().ToString("n") + ".db");
+        try
+        {
+            using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = "CREATE TABLE audit_events (id TEXT, timestamp TEXT, payload_json TEXT); INSERT INTO audit_events VALUES ('a', '2099-01-01T00:00:00', '{\"defenseclaw.finding.tags\":[\"detection-only\"]}')";
+                _ = command.ExecuteNonQuery();
+            }
+
+            Assert.Equal(1, await DetectionOnlyFindings.CountAsync(path, Base));
+        }
+        finally
+        {
+            SqlitePools.Release(path);
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void The_count_seeks_the_bucket_index_instead_of_reading_every_event()
+    {
+        SeedDetectionOnly();
+        using var connection = _database.OpenWritable();
+        using var command = connection.CreateCommand();
+        command.CommandText = $"EXPLAIN QUERY PLAN SELECT COUNT(*) FROM audit_events WHERE {DetectionOnlyFindings.FindingRows} AND timestamp >= '2020' AND {DetectionOnlyFindings.Clause}";
+        var plan = new List<string>();
+        using (var rows = command.ExecuteReader())
+        {
+            while (rows.Read())
+            {
+                plan.Add(rows.GetString(3));
+            }
+        }
+
+        Assert.Contains(plan, line => line.Contains("idx_audit_bucket_timestamp", StringComparison.Ordinal));
+        Assert.DoesNotContain(plan, line => line.StartsWith("SCAN audit_events", StringComparison.Ordinal));
+    }
+
+    private void Execute(string sql)
+    {
+        using var connection = _database.OpenWritable();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        _ = command.ExecuteNonQuery();
     }
 
     [Fact]
