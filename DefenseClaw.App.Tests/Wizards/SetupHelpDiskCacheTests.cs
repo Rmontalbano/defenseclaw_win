@@ -608,6 +608,36 @@ public sealed class SetupHelpDiskCacheTests : IDisposable
     }
 
     [Fact]
+    public async Task A_file_and_key_written_by_an_earlier_release_are_still_served()
+    {
+        // Built by hand the way releases before SignedScreenFile wrote them, so sharing that code does not retire anybody's cache.
+        const string Text = "Usage: defenseclaw setup claude-code [OPTIONS]";
+        var info = new FileInfo(_exe);
+        var key = Key(7);
+        var payload = FormattableString.Invariant(
+            $"2|{info.FullName.Length}:{info.FullName}|{info.Length}|{info.LastWriteTimeUtc.Ticks}|6:0.8.10|11:claude-code|{Text.Length}:{Text}");
+        var mac = Convert.ToHexString(System.Security.Cryptography.HMACSHA256.HashData(key, System.Text.Encoding.UTF8.GetBytes(payload)));
+        _ = Directory.CreateDirectory(Path.GetDirectoryName(_cacheFile)!);
+        File.WriteAllBytes(_cacheFile + ".key", System.Security.Cryptography.ProtectedData.Protect(
+            key,
+            System.Text.Encoding.UTF8.GetBytes("DefenseClaw.App.SetupHelpDiskCache.v1"),
+            System.Security.Cryptography.DataProtectionScope.CurrentUser));
+        File.WriteAllText(_cacheFile, JsonSerializer.Serialize(new
+        {
+            schema = 2,
+            cli = new { exe = info.FullName, length = info.Length, lastWriteUtcTicks = info.LastWriteTimeUtc.Ticks, version = "0.8.10" },
+            screens = new Dictionary<string, string> { ["claude-code"] = Text },
+            macs = new Dictionary<string, string> { ["claude-code"] = mac },
+        }));
+
+        var (probe, _) = Launch();
+        var result = await Help(probe, "claude-code");
+
+        Assert.Empty(_probed);
+        Assert.Equal(Text, result.Text);
+    }
+
+    [Fact]
     public async Task A_write_that_cannot_happen_is_swallowed_and_the_probe_still_answers()
     {
         // A directory where the file should go: every way of replacing it fails.

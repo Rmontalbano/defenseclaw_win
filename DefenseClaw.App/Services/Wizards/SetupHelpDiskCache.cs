@@ -1,32 +1,7 @@
 using System.Collections.Concurrent;
 using System.IO;
-using System.Text;
-using System.Security.Cryptography;
-using System.Text.Json;
 
 namespace DefenseClaw.App.Services.Wizards;
-
-/// <summary>
-/// Which build of the CLI a set of help screens was read from. Two identities match only when
-/// every part matches, so an upgrade, a reinstall to another path, or a swapped executable each
-/// retire the cache.
-/// <para>
-/// The executable's own size and timestamp are not enough on their own: <c>defenseclaw.exe</c> is a
-/// generic ~2.6 MB launcher stub (every entry-point script in the bin directory is the same size),
-/// so a package upgrade can leave it byte-identical. The version the CLI reports for itself
-/// (<c>--version-json</c>) is what actually moves with a release, and the file stamps catch the
-/// cases where the version string does not (a reinstall over the top, an editable install).
-/// </para>
-/// </summary>
-internal sealed record CliIdentity(string ExePath, long Length, long LastWriteUtcTicks, string Version)
-{
-    public bool SameAs(CliIdentity? other) =>
-        other is not null &&
-        string.Equals(ExePath, other.ExePath, StringComparison.OrdinalIgnoreCase) &&
-        Length == other.Length &&
-        LastWriteUtcTicks == other.LastWriteUtcTicks &&
-        string.Equals(Version, other.Version, StringComparison.Ordinal);
-}
 
 /// <summary>
 /// Persists <see cref="SetupHelpProbe"/>'s successful help screens under the app's own local data
@@ -52,7 +27,8 @@ internal sealed record CliIdentity(string ExePath, long Length, long LastWriteUt
 /// quiet <c>flushDelay</c>, so the fan-out costs one file write rather than thirty. The file is written
 /// to a fixed temporary name and swapped into place, so a crash mid-write leaves the old file or none, never
 /// half of one. Lines lost to a quit inside the delay are simply probed again next time. Nothing is
-/// ever written under <c>~/.defenseclaw</c>: this is the app's own cache.
+/// ever written under <c>~/.defenseclaw</c>: this is the app's own cache. The file itself, its MACs and the swap are
+/// <see cref="SignedScreenFile"/>, shared with <see cref="RuntimeProbeDiskCache"/>.
 /// </para>
 /// </summary>
 internal sealed class SetupHelpDiskCache
@@ -60,24 +36,14 @@ internal sealed class SetupHelpDiskCache
     /// <summary>Bump when the file's shape changes; a file with any other value is discarded.</summary>
     public const int SchemaVersion = 2;
 
-    private const int KeyBytes = 32;
-
-    private static readonly byte[] KeyEntropy = Encoding.UTF8.GetBytes("DefenseClaw.App.SetupHelpDiskCache.v1");
-
     /// <summary>How long stores are coalesced before the file is rewritten.</summary>
     public static readonly TimeSpan DefaultFlushDelay = TimeSpan.FromSeconds(1);
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-
-    private readonly string _filePath;
+    private readonly SignedScreenFile _file;
     private readonly Func<string, CancellationToken, Task<string?>> _resolveVersion;
     private readonly TimeSpan _flushDelay;
     private readonly object _gate = new();
     private readonly object _writeGate = new();
-    private readonly object _keyGate = new();
-    private readonly Func<byte[]?>? _macKeyOverride;
-    private byte[]? _macKey;
-    private bool _macKeyResolved;
 
     private bool _loaded;
     private bool _readEnabled = true;
@@ -121,8 +87,7 @@ internal sealed class SetupHelpDiskCache
         ArgumentException.ThrowIfNullOrEmpty(filePath);
         ArgumentNullException.ThrowIfNull(resolveVersion);
 
-        _macKeyOverride = macKey;
-        _filePath = filePath;
+        _file = new SignedScreenFile(filePath, SchemaVersion, nameof(SetupHelpDiskCache), macKey);
         _resolveVersion = resolveVersion;
         _flushDelay = flushDelay ?? DefaultFlushDelay;
     }
@@ -134,7 +99,7 @@ internal sealed class SetupHelpDiskCache
         "cache",
         "setup-help-cache.json");
 
-    public string FilePath => _filePath;
+    public string FilePath => _file.FilePath;
 
     /// <summary>
     /// Bumped by <see cref="Invalidate"/>. A probe records it when it starts and hands it back with
@@ -282,7 +247,7 @@ internal sealed class SetupHelpDiskCache
 
         lock (_writeGate)
         {
-            TryDelete(_filePath);
+            _file.Delete();
         }
     }
 
@@ -315,7 +280,7 @@ internal sealed class SetupHelpDiskCache
                 return false;
             }
 
-            return TryWrite(identity, screens);
+            return _file.Write(identity, screens);
         }
     }
 
@@ -370,122 +335,12 @@ internal sealed class SetupHelpDiskCache
         }
 
         _loaded = true;
-        var model = TryRead(_filePath);
-        if (model is null)
+
+        // An entry that did not verify is a miss on its own; the ones that did are still served.
+        if (_file.Read() is { Screens.Count: > 0 } stored)
         {
-            return;
-        }
-
-        var identity = new CliIdentity(model.Cli!.Exe!, model.Cli.Length, model.Cli.LastWriteUtcTicks, model.Cli.Version!);
-
-        // Only an entry whose MAC verifies under this user's key is believed: a file edited or dropped in by anything that
-        // does not hold the key (another program writing the file, a copy from another account) is a cache miss, entry by entry.
-        var key = MacKey();
-        var screens = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (key is not null && model.Macs is { } macs)
-        {
-            foreach (var (screenKey, text) in model.Screens!)
-            {
-                if (!string.IsNullOrWhiteSpace(text) &&
-                    macs.TryGetValue(screenKey, out var mac) &&
-                    MacMatches(key, identity, screenKey, text, mac))
-                {
-                    screens[screenKey] = text;
-                }
-            }
-        }
-
-        if (screens.Count == 0)
-        {
-            return;
-        }
-
-        _fileIdentity = identity;
-        _fileScreens = screens;
-    }
-
-    // ------------------------------------------------------------------ integrity (CUST-251)
-
-    private static string ComputeMac(byte[] key, CliIdentity identity, string screenKey, string text)
-    {
-        // Length-prefixed fields: no value can be shifted into its neighbour to make two different entries hash alike.
-        var payload = string.Create(
-            System.Globalization.CultureInfo.InvariantCulture,
-            $"{SchemaVersion}|{identity.ExePath.Length}:{identity.ExePath}|{identity.Length}|{identity.LastWriteUtcTicks}|{identity.Version.Length}:{identity.Version}|{screenKey.Length}:{screenKey}|{text.Length}:{text}");
-        return Convert.ToHexString(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(payload)));
-    }
-
-    private static bool MacMatches(byte[] key, CliIdentity identity, string screenKey, string text, string? claimed) =>
-        claimed is not null &&
-        CryptographicOperations.FixedTimeEquals(
-            Encoding.ASCII.GetBytes(ComputeMac(key, identity, screenKey, text)),
-            Encoding.ASCII.GetBytes(claimed.ToUpperInvariant()));
-
-    /// <summary>
-    /// The HMAC key: 32 random bytes, protected for the current Windows user with DPAPI and kept beside the cache file. Created on first use;
-    /// a key file that cannot be unprotected (a copy from another account, a forged file) is replaced, which retires every entry that
-    /// carried the old one. Null when no key can be had at all - nothing is then trusted on read, and entries are written without a MAC.
-    /// <para>
-    /// This stops a file that was merely edited or planted (by a script, a sync tool, another account) from putting forged help text in front of the
-    /// operator. It does not stop code running as this same user, which can ask DPAPI for the key just as this app does.
-    /// </para>
-    /// </summary>
-    private byte[]? MacKey()
-    {
-        lock (_keyGate)
-        {
-            if (_macKeyResolved)
-            {
-                return _macKey;
-            }
-
-            _macKeyResolved = true;
-            _macKey = _macKeyOverride is not null ? _macKeyOverride() : LoadOrCreateKey(_filePath + ".key");
-            return _macKey;
-        }
-    }
-
-    private static byte[]? LoadOrCreateKey(string keyPath)
-    {
-        try
-        {
-            if (File.Exists(keyPath))
-            {
-                try
-                {
-                    var key = ProtectedData.Unprotect(File.ReadAllBytes(keyPath), KeyEntropy, DataProtectionScope.CurrentUser);
-                    if (key.Length == KeyBytes)
-                    {
-                        return key;
-                    }
-                }
-                catch (CryptographicException)
-                {
-                    // Not ours (or damaged): replaced below.
-                }
-            }
-
-            var fresh = RandomNumberGenerator.GetBytes(KeyBytes);
-            var directory = Path.GetDirectoryName(keyPath);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                _ = Directory.CreateDirectory(directory);
-            }
-
-            File.WriteAllBytes(keyPath, ProtectedData.Protect(fresh, KeyEntropy, DataProtectionScope.CurrentUser));
-            return fresh;
-        }
-        catch (CryptographicException)
-        {
-            return null;
-        }
-        catch (IOException)
-        {
-            return null;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return null;
+            _fileIdentity = stored.Identity;
+            _fileScreens = stored.Screens;
         }
     }
 
@@ -534,136 +389,5 @@ internal sealed class SetupHelpDiskCache
             await Task.Delay(_flushDelay).ConfigureAwait(false);
             _ = Flush();
         });
-    }
-
-    private static FileModel? TryRead(string path)
-    {
-        try
-        {
-            if (!File.Exists(path))
-            {
-                return null;
-            }
-
-            var model = JsonSerializer.Deserialize<FileModel>(DefenseClaw.Core.IO.SharedFile.ReadAllText(path), JsonOptions);
-            return IsUsable(model) ? model : null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-        catch (IOException)
-        {
-            return null;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return null;
-        }
-        catch (NotSupportedException)
-        {
-            return null;
-        }
-        catch (ArgumentException)
-        {
-            return null;
-        }
-    }
-
-    private static bool IsUsable(FileModel? model) =>
-        model is { Schema: SchemaVersion, Screens: not null, Cli: { } cli } &&
-        !string.IsNullOrWhiteSpace(cli.Exe) &&
-        !string.IsNullOrWhiteSpace(cli.Version);
-
-    private bool TryWrite(CliIdentity identity, Dictionary<string, string> screens)
-    {
-        var temp = _filePath + ".tmp";
-        try
-        {
-            var directory = Path.GetDirectoryName(_filePath);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                _ = Directory.CreateDirectory(directory);
-            }
-
-            var model = new FileModel
-            {
-                Schema = SchemaVersion,
-                Cli = new FileCli
-                {
-                    Exe = identity.ExePath,
-                    Length = identity.Length,
-                    LastWriteUtcTicks = identity.LastWriteUtcTicks,
-                    Version = identity.Version,
-                },
-                Screens = screens,
-                Macs = MacKey() is { } key
-                    ? screens.ToDictionary(pair => pair.Key, pair => ComputeMac(key, identity, pair.Key, pair.Value), StringComparer.Ordinal)
-                    : null,
-            };
-
-            File.WriteAllText(temp, JsonSerializer.Serialize(model, JsonOptions), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-
-            if (File.Exists(_filePath))
-            {
-                File.Replace(temp, _filePath, destinationBackupFileName: null);
-            }
-            else
-            {
-                File.Move(temp, _filePath);
-            }
-
-            return true;
-        }
-        catch (IOException)
-        {
-            // A cache that cannot be written is a cache that is not there; the probes already ran.
-            TryDelete(temp);
-            return false;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            TryDelete(temp);
-            return false;
-        }
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            File.Delete(path);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
-    }
-
-    // What the file holds. Nullable throughout: the file is read from disk, and a hand-edited or
-    // truncated one must fail IsUsable rather than a null dereference.
-    private sealed class FileModel
-    {
-        public int Schema { get; set; }
-
-        public FileCli? Cli { get; set; }
-
-        public Dictionary<string, string>? Screens { get; set; }
-
-        /// <summary>Hex HMAC-SHA256 per screen key (see <see cref="MacKey"/>); an entry without a matching one is not served.</summary>
-        public Dictionary<string, string>? Macs { get; set; }
-    }
-
-    private sealed class FileCli
-    {
-        public string? Exe { get; set; }
-
-        public long Length { get; set; }
-
-        public long LastWriteUtcTicks { get; set; }
-
-        public string? Version { get; set; }
     }
 }

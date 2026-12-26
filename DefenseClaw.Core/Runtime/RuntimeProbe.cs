@@ -152,6 +152,48 @@ public static class RuntimeProbe
         return names;
     }
 
+    /// <summary>
+    /// Which screens the first round's answers call for: a group is asked about only when its parent lists it. One rule for the round that asks and
+    /// for <see cref="IsCompleteRound"/>.
+    /// </summary>
+    internal static (bool Acp, bool Sandbox, bool Redaction, bool DiscoveryRuntime) SecondRound(string? rootHelp, string? setupHelp, string? discoveryHelp)
+    {
+        var root = ParseCommands(rootHelp);
+        return (
+            root.Contains("acp"),
+            root.Contains("sandbox"),
+            ParseCommands(setupHelp).Contains("redaction"),
+            ParseCommands(discoveryHelp).Contains("runtime"));
+    }
+
+    /// <summary>
+    /// True when every probe the round called for answered, and none is there that it did not call for: the only kind of round that may be kept for
+    /// a later launch. The root and setup screens must also list commands, because everything else is judged from them.
+    /// </summary>
+    public static bool IsCompleteRound(RuntimeProbeScreens screens)
+    {
+        ArgumentNullException.ThrowIfNull(screens);
+
+        static bool Answered(string? text) => !string.IsNullOrWhiteSpace(text);
+        static bool AsCalledFor(bool called, string? text) => called ? Answered(text) : text is null;
+
+        if (!Answered(screens.VersionJson) ||
+            !Answered(screens.GuardrailHelp) ||
+            !Answered(screens.ConfigHelp) ||
+            !Answered(screens.DiscoveryHelp) ||
+            ParseCommands(screens.RootHelp).Count == 0 ||
+            ParseCommands(screens.SetupHelp).Count == 0)
+        {
+            return false;
+        }
+
+        var second = SecondRound(screens.RootHelp, screens.SetupHelp, screens.DiscoveryHelp);
+        return AsCalledFor(second.Acp, screens.AcpHelp) &&
+            AsCalledFor(second.Sandbox, screens.SandboxHelp) &&
+            AsCalledFor(second.Redaction, screens.RedactionHelp) &&
+            AsCalledFor(second.DiscoveryRuntime, screens.DiscoveryRuntimeHelp);
+    }
+
     private static bool IsCommandName(string token)
     {
         if (token.Length == 0 || token[0] is < 'a' or > 'z')

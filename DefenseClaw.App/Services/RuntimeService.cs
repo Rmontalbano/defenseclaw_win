@@ -14,6 +14,10 @@ namespace DefenseClaw.App.Services;
 /// or an explicit <see cref="RefreshAsync"/>; before the first answer every capability is absent, so a gated feature is hidden,
 /// never flashed.
 /// </para>
+/// <para>
+/// The installed CLI's help screens are kept between launches (<see cref="RuntimeProbeDiskCache"/>), so a login against an unchanged CLI starts two
+/// processes, not ten. See <see cref="CreateScreenStore"/> for who gets no such cache.
+/// </para>
 /// </summary>
 internal sealed class RuntimeService : IDisposable
 {
@@ -30,16 +34,32 @@ internal sealed class RuntimeService : IDisposable
     public RuntimeService(DefenseClawPaths paths, RuntimeProbeRunner? runner = null, TimeProvider? time = null)
     {
         _paths = paths ?? throw new ArgumentNullException(nameof(paths));
+        ScreenStore = CreateScreenStore(paths, runner);
         Detector = new RuntimeDetector(
             runner ?? RuntimeEnvironment.CreateProbeRunner(paths),
             // A supplied runner stands in for the CLI, so there is no CLI file to stamp: its answers are cached as one runtime.
             runner is null ? () => RuntimeEnvironment.Fingerprint(paths, time) : () => "supplied-runner",
             () => RuntimeEnvironment.Source(paths),
-            time);
+            time,
+            ScreenStore);
         Detector.Changed += OnDetectorChanged;
     }
 
     public RuntimeDetector Detector { get; }
+
+    /// <summary>Where a complete probe round is kept between launches; null when this runtime has no such cache.</summary>
+    internal RuntimeProbeDiskCache? ScreenStore { get; }
+
+    /// <summary>
+    /// The cache for the installed runtime, and null for everything else: a container and a developer's side-by-side CLI (they change under the same
+    /// name, and the one cache file belongs to the installed one), a supplied runner (its answers are not the CLI's), and paths over a data
+    /// directory somebody named in code, which the app itself never does for the installed runtime - an isolated composition, so a test cannot reach the real
+    /// <c>%LOCALAPPDATA%</c>. Builds a path and nothing more: no file is touched here.
+    /// </summary>
+    private static RuntimeProbeDiskCache? CreateScreenStore(DefenseClawPaths paths, RuntimeProbeRunner? runner) =>
+        runner is null && paths.Runtime.IsDefault && paths.DataDirectoryOrigin.Source != DataDirectorySource.Explicit
+            ? new RuntimeProbeDiskCache(RuntimeProbeDiskCache.DefaultFilePath(), RuntimeProbeDiskCache.CurrentAppBuild(), () => RuntimeInstallStamp.For(paths))
+            : null;
 
     /// <summary>The runtime the app was started against: <see cref="RuntimeSelection.Installed"/> unless the developer selector chose otherwise.</summary>
     public RuntimeSelection Selection => _paths.Runtime;

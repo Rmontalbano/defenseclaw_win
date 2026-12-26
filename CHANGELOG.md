@@ -139,6 +139,12 @@ workflow uses that section as the release's Highlights and fails when it is empt
 - Startup does less: the update and start-at-sign-in checks run in the background, log files open only when Logs does, and window icons are
   kept between launches.
 - The app is set to use less memory, and the download leaves out languages it does not use.
+- Smaller programs: the app is about 148 MB instead of 184 MB, and the administrator helper about 4 MB instead of 71 MB. The app leaves out parts
+  of the Microsoft runtime nothing in it uses. The helper is now native code, needs no .NET runtime of its own and starts about ten times faster.
+  A helper already installed in Program Files is not replaced by this update.
+- Startup asks an unchanged DefenseClaw what it supports once, not at every launch: two short commands run at sign-in instead of up to ten.
+  A repaired, reinstalled or broken DefenseClaw is noticed and asked everything again, and so does Refresh.
+- The once-a-minute count of detection-only findings no longer reads every event of the last day.
 - Background alert checks are no longer listed in Activity. Commands you run and page reads still are.
 - Administrator mode: Stop goes straight to the administrator stop when the running gateway is the app's administrator copy, and the window
   shows progress while the gateway starts, stops or restarts.

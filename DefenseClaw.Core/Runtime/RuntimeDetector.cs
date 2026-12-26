@@ -38,6 +38,13 @@ public delegate Task<RuntimeProbeOutput> RuntimeProbeRunner(IReadOnlyList<string
 /// was starting), not about the runtime.
 /// </para>
 /// <para>
+/// <b>Between launches.</b> With an <see cref="IRuntimeProbeScreenStore"/>, the screens of a complete round are kept for the next process.
+/// <c>--version-json</c> is still asked first, every time, and <c>--help</c> too: the version is answered before the CLI loads its commands, so an
+/// install that is broken still answers it. Only when the store holds a complete round for that same file and those same two texts are the other help
+/// screens taken from it instead of from the CLI. A forced refresh does not read the store, and replaces what it holds. What the runtime can
+/// do decides how the gateway token is resolved, so any doubt about a stored round means probing as if there were no store.
+/// </para>
+/// <para>
 /// <b>Time-boxed.</b> Every probe is bounded by <see cref="ProbeTimeout"/> and the whole refresh by <see cref="TotalTimeout"/>; a
 /// timeout, an unparseable answer, or a missing CLI yields <see cref="RuntimeSnapshot.Failed"/>, so features stay hidden.
 /// </para>
@@ -68,6 +75,7 @@ public sealed class RuntimeDetector
     private readonly Func<string?> _fingerprint;
     private readonly Func<string> _source;
     private readonly TimeProvider _time;
+    private readonly IRuntimeProbeScreenStore? _store;
     private readonly object _gate = new();
 
     private RuntimeSnapshot _current = RuntimeSnapshot.NotProbed;
@@ -86,17 +94,29 @@ public sealed class RuntimeDetector
     /// the probing thread only, because answering may be a PATH lookup that must not run in a constructor.
     /// </param>
     /// <param name="timeProvider">Clock for the retry window; the system one when null.</param>
-    public RuntimeDetector(RuntimeProbeRunner runner, Func<string?> fingerprint, Func<string> source, TimeProvider? timeProvider = null)
+    /// <param name="screenStore">Keeps a complete round between launches; null probes from zero in every process.</param>
+    public RuntimeDetector(
+        RuntimeProbeRunner runner,
+        Func<string?> fingerprint,
+        Func<string> source,
+        TimeProvider? timeProvider = null,
+        IRuntimeProbeScreenStore? screenStore = null)
     {
         _runner = runner ?? throw new ArgumentNullException(nameof(runner));
         _fingerprint = fingerprint ?? throw new ArgumentNullException(nameof(fingerprint));
         _source = source ?? throw new ArgumentNullException(nameof(source));
         _time = timeProvider ?? TimeProvider.System;
+        _store = screenStore;
     }
 
     /// <summary>The same, with a fixed source text.</summary>
-    public RuntimeDetector(RuntimeProbeRunner runner, Func<string?> fingerprint, string source, TimeProvider? timeProvider = null)
-        : this(runner, fingerprint, () => source ?? string.Empty, timeProvider)
+    public RuntimeDetector(
+        RuntimeProbeRunner runner,
+        Func<string?> fingerprint,
+        string source,
+        TimeProvider? timeProvider = null,
+        IRuntimeProbeScreenStore? screenStore = null)
+        : this(runner, fingerprint, () => source ?? string.Empty, timeProvider, screenStore)
     {
     }
 
@@ -173,7 +193,7 @@ public sealed class RuntimeDetector
             current = _current;
         }
 
-        return !force && IsReusable(current, fingerprint) ? Task.FromResult(current) : ProbeAsync(fingerprint);
+        return !force && IsReusable(current, fingerprint) ? Task.FromResult(current) : ProbeAsync(fingerprint, force);
     }
 
     private bool IsReusable(RuntimeSnapshot current, string? fingerprint)
@@ -198,9 +218,10 @@ public sealed class RuntimeDetector
         }
     }
 
-    private async Task<RuntimeSnapshot> ProbeAsync(string? fingerprint)
+    private async Task<RuntimeSnapshot> ProbeAsync(string? fingerprint, bool force)
     {
         RuntimeSnapshot snapshot;
+        RuntimeProbeScreens? toStore = null;
         if (fingerprint is null)
         {
             snapshot = RuntimeSnapshot.Failed("The DefenseClaw CLI was not found.", null, _time.GetUtcNow());
@@ -210,8 +231,14 @@ public sealed class RuntimeDetector
             using var total = new CancellationTokenSource(TotalTimeout);
             try
             {
+                if (force)
+                {
+                    // Forgotten before anything is asked: a forced round that then fails must not leave the old answer for the next launch.
+                    ClearStore();
+                }
+
                 var source = _source();
-                var (screens, launcher) = await CollectAsync(source, total.Token).ConfigureAwait(false);
+                var (screens, launcher, stored) = await CollectAsync(source, fingerprint, force, total.Token).ConfigureAwait(false);
                 snapshot = RuntimeProbe.Evaluate(screens, source, fingerprint, _time.GetUtcNow());
 
                 // The per-user launcher stopped before the CLI ran and said why: that beats "no usable answer".
@@ -219,6 +246,8 @@ public sealed class RuntimeDetector
                 {
                     snapshot = snapshot with { UnknownReason = launcher.UserReason() };
                 }
+
+                toStore = !stored && snapshot.IsKnown && RuntimeProbe.IsCompleteRound(screens) ? screens : null;
             }
             catch (OperationCanceledException)
             {
@@ -253,8 +282,66 @@ public sealed class RuntimeDetector
             }
         }
 
+        // Last, so a slow disk does not hold back the answer. A file that moved while it was being asked (an upgrade in progress) may have answered
+        // as two different builds, so that round is not kept.
+        if (toStore is not null && fingerprint is not null && string.Equals(SafeFingerprint(), fingerprint, StringComparison.Ordinal))
+        {
+            SaveToStore(fingerprint, toStore);
+        }
+
         return snapshot;
     }
+
+    /// <summary>The stored round for this runtime, or null: nothing kept, or anything about it in doubt.</summary>
+    private RuntimeProbeScreens? LoadFromStore(string fingerprint, string version)
+    {
+        try
+        {
+            return _store?.TryLoad(fingerprint, version) is { } screens &&
+                string.Equals(screens.VersionJson, version, StringComparison.Ordinal) &&
+                RuntimeProbe.IsCompleteRound(screens)
+                ? screens
+                : null;
+        }
+#pragma warning disable CA1031 // The store saves work and nothing else: one that fails is one that has nothing, and the CLI is asked.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            TraceStoreFailure("read", ex);
+            return null;
+        }
+    }
+
+    private void SaveToStore(string fingerprint, RuntimeProbeScreens screens)
+    {
+        try
+        {
+            _store?.Save(fingerprint, screens);
+        }
+#pragma warning disable CA1031 // The answer is already in force; not keeping it costs the next launch its probes.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            TraceStoreFailure("written", ex);
+        }
+    }
+
+    private void ClearStore()
+    {
+        try
+        {
+            _store?.Clear();
+        }
+#pragma warning disable CA1031 // A forced round asks the CLI whatever becomes of the stored one.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            TraceStoreFailure("cleared", ex);
+        }
+    }
+
+    private static void TraceStoreFailure(string what, Exception ex) =>
+        System.Diagnostics.Trace.TraceWarning($"runtime: the stored probe round could not be {what}: {ex.GetType().Name}");
 
     private static bool Same(RuntimeSnapshot a, RuntimeSnapshot b) =>
         Equals(a.Identity, b.Identity) &&
@@ -265,7 +352,9 @@ public sealed class RuntimeDetector
         a.Capabilities.SetupCommands.Order(StringComparer.Ordinal).SequenceEqual(b.Capabilities.SetupCommands.Order(StringComparer.Ordinal)) &&
         a.Capabilities.AiRuntimeCommands.Order(StringComparer.Ordinal).SequenceEqual(b.Capabilities.AiRuntimeCommands.Order(StringComparer.Ordinal));
 
-    private async Task<(RuntimeProbeScreens Screens, LauncherFailure? Launcher)> CollectAsync(string source, CancellationToken token)
+    /// <summary>Asks the runtime. <c>Stored</c> is true when the help screens came from the store, not from the CLI.</summary>
+    private async Task<(RuntimeProbeScreens Screens, LauncherFailure? Launcher, bool Stored)> CollectAsync(
+        string source, string fingerprint, bool force, CancellationToken token)
     {
         using var throttle = new SemaphoreSlim(MaxParallelProbes, MaxParallelProbes);
 
@@ -305,10 +394,22 @@ public sealed class RuntimeDetector
         var version = await Run("--version-json").ConfigureAwait(false);
         if (RuntimeProbe.ParseVersionJson(version, source) is null)
         {
-            return (new RuntimeProbeScreens(version, null, null, null, null, null, null, null, null, null), versionLauncher);
+            return (new RuntimeProbeScreens(version, null, null, null, null, null, null, null, null, null), versionLauncher, false);
         }
 
-        var rootTask = Run("--help");
+        // The same file that says the same about itself and still lists the same commands: a complete round kept from an earlier launch answers the
+        // rest. The live --help is what notices a CLI that knows its version but can no longer run a command.
+        Task<string?>? liveRoot = null;
+        if (!force && LoadFromStore(fingerprint, version!) is { } kept)
+        {
+            liveRoot = Run("--help");
+            if (string.Equals(await liveRoot.ConfigureAwait(false), kept.RootHelp, StringComparison.Ordinal))
+            {
+                return (kept, null, true);
+            }
+        }
+
+        var rootTask = liveRoot ?? Run("--help");
         var setupTask = Run("setup", "--help");
         var guardrailTask = Run("guardrail", "--help");
         var configTask = Run("config", "--help");
@@ -317,17 +418,14 @@ public sealed class RuntimeDetector
         var discoveryTask = Run("agent", "discovery", "--help");
         await Task.WhenAll(rootTask, setupTask, guardrailTask, configTask, discoveryTask).ConfigureAwait(false);
 
-        var root = RuntimeProbe.ParseCommands(rootTask.Result);
-        var setup = RuntimeProbe.ParseCommands(setupTask.Result);
-        var discovery = RuntimeProbe.ParseCommands(discoveryTask.Result);
-
         // Second round, only for what the first one says exists: a runtime without 'acp' is never asked about it, and the runtime planes'
         // own screen is asked for when (and only when) 'agent discovery --help' lists 'runtime'. 0.8.10's does not, so it costs that
         // runtime nothing.
-        var acpTask = root.Contains("acp") ? Run("acp", "--help") : Task.FromResult<string?>(null);
-        var sandboxTask = root.Contains("sandbox") ? Run("sandbox", "--help") : Task.FromResult<string?>(null);
-        var redactionTask = setup.Contains("redaction") ? Run("setup", "redaction", "--help") : Task.FromResult<string?>(null);
-        var discoveryRuntimeTask = discovery.Contains("runtime") ? Run("agent", "discovery", "runtime", "--help") : Task.FromResult<string?>(null);
+        var second = RuntimeProbe.SecondRound(rootTask.Result, setupTask.Result, discoveryTask.Result);
+        var acpTask = second.Acp ? Run("acp", "--help") : Task.FromResult<string?>(null);
+        var sandboxTask = second.Sandbox ? Run("sandbox", "--help") : Task.FromResult<string?>(null);
+        var redactionTask = second.Redaction ? Run("setup", "redaction", "--help") : Task.FromResult<string?>(null);
+        var discoveryRuntimeTask = second.DiscoveryRuntime ? Run("agent", "discovery", "runtime", "--help") : Task.FromResult<string?>(null);
         await Task.WhenAll(acpTask, sandboxTask, redactionTask, discoveryRuntimeTask).ConfigureAwait(false);
 
         return (new RuntimeProbeScreens(
@@ -340,7 +438,7 @@ public sealed class RuntimeDetector
             acpTask.Result,
             redactionTask.Result,
             discoveryTask.Result,
-            discoveryRuntimeTask.Result), null);
+            discoveryRuntimeTask.Result), null, false);
     }
 }
 
@@ -348,8 +446,8 @@ public sealed class RuntimeDetector
 public static class RuntimeFingerprint
 {
     /// <summary>
-    /// <c>path|length|last-write ticks</c> for a CLI file, or null when it cannot be read (missing, access denied). A reinstall to
-    /// the same version still moves the write time; an upgrade moves at least the version the probe then reads.
+    /// <c>path|length|last-write ticks</c> for a CLI file, or null when it cannot be read (missing, access denied). An upgrade
+    /// moves at least the version the probe then reads. The file is a launcher: a repair of the Python environment behind it can leave all three as they were.
     /// </summary>
     public static string? ForFile(string? path)
     {
@@ -369,6 +467,29 @@ public static class RuntimeFingerprint
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// Takes a <see cref="ForFile"/> key apart. False for any other key (a container's, a test's). A Windows path cannot hold a <c>|</c>, so
+    /// there are always exactly three parts.
+    /// </summary>
+    public static bool TryParseFile(string? fingerprint, out string path, out long length, out long lastWriteUtcTicks)
+    {
+        path = string.Empty;
+        length = 0;
+        lastWriteUtcTicks = 0;
+
+        var parts = fingerprint?.Split('|');
+        if (parts is not { Length: 3 } ||
+            string.IsNullOrWhiteSpace(parts[0]) ||
+            !long.TryParse(parts[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out length) ||
+            !long.TryParse(parts[2], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out lastWriteUtcTicks))
+        {
+            return false;
+        }
+
+        path = parts[0];
+        return true;
     }
 
     /// <summary>
