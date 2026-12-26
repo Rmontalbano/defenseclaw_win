@@ -46,7 +46,7 @@
     self-contained publish is a composite image that recompiles the framework too (+25 MB, and a
     ~99 MB image the single-file host has to extract on first run) for no measurable wall-clock gain.
 
-    EnableCompressionInSingleFile is deliberately OFF. It shrinks the exe 187 MB -> 81 MB, but every
+    EnableCompressionInSingleFile is deliberately OFF. It shrank the exe 187 MB -> 81 MB (measured before ReleaseFramework.targets), but every
     compressed managed assembly is inflated into private memory on every launch and stays there for
     the life of the process. Measured on the real exe, tray-only (minimized), 15 s after launch,
     3 alternating rounds (2026-09-29):
@@ -100,5 +100,8 @@
     -->
     <PackageReference Include="AvalonEdit" Version="6.3.1.120" />
   </ItemGroup>
+
+  <!-- What of the .NET runtime is left out of the release single-file exe, and why. -->
+  <Import Project="ReleaseFramework.targets" />
 
 </Project>

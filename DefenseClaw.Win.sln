@@ -17,6 +17,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DefenseClaw.GatewayAdmin", 
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DefenseClaw.GatewayAdmin.Tests", "DefenseClaw.GatewayAdmin.Tests\DefenseClaw.GatewayAdmin.Tests.csproj", "{77C592C3-0AB2-4DB2-8C2D-EF80D8058704}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DefenseClaw.WinFormsShim", "DefenseClaw.WinFormsShim\DefenseClaw.WinFormsShim.csproj", "{818B1D9D-E507-46F8-89E8-4B5E9F4275DF}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -111,6 +113,18 @@ Global
 		{77C592C3-0AB2-4DB2-8C2D-EF80D8058704}.Release|x64.Build.0 = Release|Any CPU
 		{77C592C3-0AB2-4DB2-8C2D-EF80D8058704}.Release|x86.ActiveCfg = Release|Any CPU
 		{77C592C3-0AB2-4DB2-8C2D-EF80D8058704}.Release|x86.Build.0 = Release|Any CPU
+		{818B1D9D-E507-46F8-89E8-4B5E9F4275DF}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{818B1D9D-E507-46F8-89E8-4B5E9F4275DF}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{818B1D9D-E507-46F8-89E8-4B5E9F4275DF}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{818B1D9D-E507-46F8-89E8-4B5E9F4275DF}.Debug|x64.Build.0 = Debug|Any CPU
+		{818B1D9D-E507-46F8-89E8-4B5E9F4275DF}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{818B1D9D-E507-46F8-89E8-4B5E9F4275DF}.Debug|x86.Build.0 = Debug|Any CPU
+		{818B1D9D-E507-46F8-89E8-4B5E9F4275DF}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{818B1D9D-E507-46F8-89E8-4B5E9F4275DF}.Release|Any CPU.Build.0 = Release|Any CPU
+		{818B1D9D-E507-46F8-89E8-4B5E9F4275DF}.Release|x64.ActiveCfg = Release|Any CPU
+		{818B1D9D-E507-46F8-89E8-4B5E9F4275DF}.Release|x64.Build.0 = Release|Any CPU
+		{818B1D9D-E507-46F8-89E8-4B5E9F4275DF}.Release|x86.ActiveCfg = Release|Any CPU
+		{818B1D9D-E507-46F8-89E8-4B5E9F4275DF}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

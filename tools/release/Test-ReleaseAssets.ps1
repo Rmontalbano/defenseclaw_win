@@ -5,6 +5,7 @@
 .DESCRIPTION
     - the zip has exactly DefenseClaw.App.exe and DefenseClaw.GatewayAdmin.exe at its root, no other entry, no paths;
     - each of those exes (extracted to a temp folder, never run) has ProductVersion == Version (the +sha build metadata is ignored);
+    - each of those exes is under its size limit;
     - Setup.exe and the zip, and install.ps1, exist with the contract names;
     - checksums.txt lists every file in the folder except itself, and every hash matches.
 #>
@@ -30,6 +31,7 @@ foreach ($name in $expectedAssets + 'checksums.txt') {
 
 # 1. zip layout
 $expectedEntries = @('DefenseClaw.App.exe', 'DefenseClaw.GatewayAdmin.exe')
+$maxMegabytes = @{ 'DefenseClaw.App.exe' = 155; 'DefenseClaw.GatewayAdmin.exe' = 10 }
 $archive = [IO.Compression.ZipFile]::OpenRead((Join-Path $Dir $zip))
 try {
     $names = @($archive.Entries | ForEach-Object { $_.FullName } | Sort-Object)
@@ -50,6 +52,10 @@ try {
         $product = ([string]$info.ProductVersion).Split('+')[0]
         if ($product -ne $Version) { throw "$exe has ProductVersion '$($info.ProductVersion)', expected '$Version'." }
         Write-Host "$exe ProductVersion: OK ($($info.ProductVersion))"
+        # A runtime or package update that brings back what the publish leaves out shows here, not in the download size of a release.
+        $mb = [math]::Round((Get-Item -LiteralPath (Join-Path $tmp $exe)).Length / 1e6, 1)
+        if ($mb -gt $maxMegabytes[$exe]) { throw "$exe is $mb MB, over its limit of $($maxMegabytes[$exe]) MB (see DefenseClaw.App/ReleaseFramework.targets and DefenseClaw.GatewayAdmin.csproj)." }
+        Write-Host "$exe size: OK ($mb MB)"
     }
 }
 finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }

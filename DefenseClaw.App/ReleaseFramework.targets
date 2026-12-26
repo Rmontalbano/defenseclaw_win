@@ -1,0 +1,65 @@
+<Project>
+
+  <!--
+    Leaves the parts of the .NET and Windows Desktop runtime that nothing in the app can reach out of the release single-file exe. Whole Microsoft
+    assemblies are left out; none is trimmed, rewritten or re-signed. Build, test and every other publish are untouched.
+
+    Must stay although our source never names them:
+      System.Windows.Controls.Ribbon, WindowsFormsIntegration   compiled XAML (ours, WPF-UI's, AvalonEdit's) lists them for the presentation xmlns and
+                                                                WPF loads every one on that list: without them the first ResourceDictionary throws.
+      D3DCompiler_47_cor3                                       in the import table of wpfgfx_cor3.dll: without it WPF does not start.
+      PresentationFramework.Aero2, .AeroLite, .Classic, .Fluent the Windows 10/11 theme, the high contrast ones, and Application.ThemeMode.
+      PresentationFramework-System*                             loaded by name (string concatenation) when data, XML or drawing types are bound.
+      UIAutomationProvider, UIAutomationTypes                   what screen readers talk to. (UIAutomationClient is for apps that drive others.)
+      System.Diagnostics.StackTrace, System.Resources.Extensions loaded by name by the core library.
+  -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != '' and '$(SelfContained)' == 'true' and '$(PublishSingleFile)' == 'true' and '$(DcKeepWholeFramework)' != 'true'">
+    <DcLeaveOutUnusedFramework>true</DcLeaveOutUnusedFramework>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(DcLeaveOutUnusedFramework)' == 'true'">
+    <!-- Windows Forms. AvalonEdit uses four members of it: DefenseClaw.WinFormsShim takes the place of System.Windows.Forms.dll. -->
+    <DcUnusedFramework Include="System.Windows.Forms;System.Windows.Forms.Primitives;System.Windows.Forms.Design;System.Windows.Forms.Design.Editors" />
+    <DcUnusedFramework Include="System.Design;System.Drawing.Design;System.CodeDom" />
+    <!-- Languages and libraries only Windows Forms, the document viewer's rights dialogs, or nobody refers to. -->
+    <DcUnusedFramework Include="Microsoft.VisualBasic;Microsoft.VisualBasic.Core;Microsoft.VisualBasic.Forms;Microsoft.CSharp" />
+    <DcUnusedFramework Include="System.DirectoryServices;System.Private.DataContractSerialization;System.Linq.Parallel;System.Threading.Tasks.Dataflow" />
+    <DcUnusedFramework Include="System.Net.HttpListener;System.Net.Mail;System.Formats.Tar;System.Diagnostics.PerformanceCounter;System.Diagnostics.EventLog.Messages" />
+    <!-- Themes of Windows XP and Windows 7. The app needs Windows 10 1809. -->
+    <DcUnusedFramework Include="PresentationFramework.Luna;PresentationFramework.Royale;PresentationFramework.Aero" />
+    <!-- The client side of UI Automation (driving other programs). -->
+    <DcUnusedFramework Include="UIAutomationClient;UIAutomationClientSideProviders" />
+    <DcUnusedFramework Include="$(DcAlsoLeaveOut)" Condition="'$(DcAlsoLeaveOut)' != ''" />
+  </ItemGroup>
+
+  <Target Name="DcLeaveOutUnusedFramework" AfterTargets="ResolveRuntimePackAssets" Condition="'$(DcLeaveOutUnusedFramework)' == 'true'">
+    <MSBuild Projects="$(MSBuildThisFileDirectory)..\DefenseClaw.WinFormsShim\DefenseClaw.WinFormsShim.csproj" Targets="Restore" Properties="DcShimRestore=1"
+             RemoveProperties="RuntimeIdentifier;SelfContained;PublishSingleFile;IncludeNativeLibrariesForSelfExtract;OutputPath;PublishDir;NoBuild" />
+    <MSBuild Projects="$(MSBuildThisFileDirectory)..\DefenseClaw.WinFormsShim\DefenseClaw.WinFormsShim.csproj" Targets="Build"
+             RemoveProperties="RuntimeIdentifier;SelfContained;PublishSingleFile;IncludeNativeLibrariesForSelfExtract;OutputPath;PublishDir;NoBuild">
+      <Output TaskParameter="TargetOutputs" ItemName="_DcShimOutput" />
+    </MSBuild>
+    <ItemGroup>
+      <_DcShim Include="@(_DcShimOutput)" Condition="'%(Filename)%(Extension)' == 'System.Windows.Forms.dll'" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_DcShimPath>@(_DcShim->'%(FullPath)')</_DcShimPath>
+    </PropertyGroup>
+    <ItemGroup>
+      <_DcByName Include="%(RuntimePackAsset.Filename)" Asset="%(RuntimePackAsset.Identity)" Condition="'%(RuntimePackAsset.Extension)' == '.dll'" />
+      <_DcKeptByName Include="@(_DcByName)" Exclude="@(DcUnusedFramework)" />
+      <_DcLeftOut Include="@(_DcByName)" Exclude="@(_DcKeptByName)" />
+      <!-- The shim goes in with the metadata of the file it replaces, so the bundle's deps.json names it like any other framework file. -->
+      <_DcForms Include="@(RuntimePackAsset)" Condition="'%(Filename)%(Extension)' == 'System.Windows.Forms.dll'" />
+      <RuntimePackAsset Remove="@(_DcLeftOut->'%(Asset)')" />
+      <ReferenceCopyLocalPaths Remove="@(_DcLeftOut->'%(Asset)')" />
+      <RuntimePackAsset Include="@(_DcForms->'$(_DcShimPath)')" />
+      <!-- A name that matches nothing is a typo or a file a runtime update renamed: say so instead of shipping it again unnoticed. -->
+      <_DcNotFound Include="@(DcUnusedFramework)" Exclude="@(_DcLeftOut)" />
+    </ItemGroup>
+    <Error Condition="'@(_DcNotFound)' != ''" Text="ReleaseFramework.targets lists framework files the runtime pack does not have: @(_DcNotFound)" />
+    <Error Condition="!Exists('$(_DcShimPath)') or '@(_DcForms->Count())' != '1'" Text="The Windows Forms stand-in was not built, or System.Windows.Forms.dll was not in the runtime pack." />
+    <Message Importance="high" Text="Left out of the release exe: @(_DcLeftOut->Count()) framework files." />
+  </Target>
+
+</Project>

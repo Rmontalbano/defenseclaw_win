@@ -351,6 +351,7 @@ public class RepositoryHardeningTests
             "DefenseClaw.App",
             "DefenseClaw.GatewayAdmin",
             "DefenseClaw.GatewayAdmin.Contract",
+            "DefenseClaw.WinFormsShim",
             "DefenseClaw.Tests",
             "DefenseClaw.App.Tests",
             "DefenseClaw.GatewayAdmin.Tests",

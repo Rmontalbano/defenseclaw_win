@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    A few-kilobyte stand-in for System.Windows.Forms.dll, used ONLY inside the release single-file exe (DefenseClaw.App/ReleaseFramework.targets).
+
+    AvalonEdit (the raw config editor) is the only thing in the app that touches Windows Forms, through exactly four members: Cursor.Hide and
+    Cursor.Show (hide the pointer while typing) and Screen.FromPoint/WorkingArea/GetWorkingArea (its completion popups). For those the self-contained
+    publish carried 24 MB of Windows Forms. This assembly answers to the same simple name and provides those members; a test checks that AvalonEdit
+    asks for nothing else, so a package update that starts using more fails the build instead of the editor.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <AssemblyName>System.Windows.Forms</AssemblyName>
+    <RootNamespace>System.Windows.Forms</RootNamespace>
+    <!-- At least the version AvalonEdit references (8.0.0.0): the runtime refuses a lower one. -->
+    <AssemblyVersion>9.0.0.0</AssemblyVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+</Project>
