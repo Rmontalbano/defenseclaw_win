@@ -99,6 +99,7 @@ jobs:
           -o publish
       # The elevated helper of "Run gateway as administrator" (DefenseClaw.GatewayAdmin.exe), published next to the app. The app
       # finds it in its own folder and shows the operator its SHA-256 before the one Windows prompt that installs it in Program Files.
+      # Its csproj makes exactly this publish native code (Native AOT): about 4 MB, no .NET runtime inside. It links with the image's Visual C++ tools.
       - name: Publish administrator helper
         run: >
           dotnet publish DefenseClaw.GatewayAdmin/DefenseClaw.GatewayAdmin.csproj -c Release -r win-x64

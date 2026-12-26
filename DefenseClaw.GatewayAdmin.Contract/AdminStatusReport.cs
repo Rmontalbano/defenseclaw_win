@@ -25,7 +25,7 @@ public sealed record AdminStatusReport(
     string? CopyVersion,
     IReadOnlyList<string> Problems)
 {
-    public string ToJson() => JsonSerializer.Serialize(this, AdminJson.Options);
+    public string ToJson() => JsonSerializer.Serialize(this, AdminJsonContext.Default.AdminStatusReport);
 
     public static AdminStatusReport? TryParse(string? json)
     {
@@ -36,7 +36,7 @@ public sealed record AdminStatusReport(
 
         try
         {
-            return JsonSerializer.Deserialize<AdminStatusReport>(json, AdminJson.Options);
+            return JsonSerializer.Deserialize(json, AdminJsonContext.Default.AdminStatusReport);
         }
         catch (JsonException)
         {
@@ -53,7 +53,7 @@ public sealed record AdminRunResult(int Schema, string Verb, int ExitCode, strin
     /// <summary>Most lines kept (the Mac helper keeps 1 MiB of output).</summary>
     public const int MaxLines = 200;
 
-    public string ToJson() => JsonSerializer.Serialize(this, AdminJson.Options);
+    public string ToJson() => JsonSerializer.Serialize(this, AdminJsonContext.Default.AdminRunResult);
 
     public static AdminRunResult? TryParse(string? json)
     {
@@ -64,7 +64,7 @@ public sealed record AdminRunResult(int Schema, string Verb, int ExitCode, strin
 
         try
         {
-            return JsonSerializer.Deserialize<AdminRunResult>(json, AdminJson.Options);
+            return JsonSerializer.Deserialize(json, AdminJsonContext.Default.AdminRunResult);
         }
         catch (JsonException)
         {

@@ -28,14 +28,28 @@
     <StartupHookSupport>false</StartupHookSupport>
     <InvariantGlobalization>true</InvariantGlobalization>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- The trim and AOT analyzers run on every build, not only on a release publish, and their warnings are errors. -->
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
-  <!-- Release publish: self-contained single file, no native libraries to extract to a temp folder (an elevated exe must never unpack into one). -->
+  <!--
+    Release publish: native code (Native AOT), one 4 MB file with no .NET runtime in it and nothing to extract to a temp folder (an elevated exe
+    must never unpack into one). Without the runtime there is also no JIT, no profiler, no startup hook and no DLL loaded because a DOTNET_ or
+    CORECLR_ variable names it; the check in GatewayEnvironment.DangerousVariables stays, for builds that are not native. The app is not published this way: WPF cannot be.
+    Building it needs the Visual C++ build tools (windows-latest has them).
+
+    ControlFlowGuard keeps the guard the CLR host had. DEPENDENTLOADFLAG 0x800 (LOAD_LIBRARY_SEARCH_SYSTEM32) makes the loader take the DLLs in
+    the import table (bcrypt.dll is one, and is not a KnownDLL) from System32 only: install-copy runs elevated once from the folder the app was
+    unpacked to, which the user can write, and a DLL put next to the exe must not be picked up there.
+  -->
   <PropertyGroup Condition="'$(RuntimeIdentifier)' != '' and '$(SelfContained)' == 'true' and '$(PublishSingleFile)' == 'true'">
-    <PublishReadyToRun>true</PublishReadyToRun>
-    <PublishReadyToRunComposite>false</PublishReadyToRunComposite>
-    <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+    <PublishAot>true</PublishAot>
+    <ControlFlowGuard>Guard</ControlFlowGuard>
   </PropertyGroup>
+
+  <ItemGroup Condition="'$(PublishAot)' == 'true'">
+    <LinkerArg Include="/DEPENDENTLOADFLAG:0x800" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\DefenseClaw.GatewayAdmin.Contract\DefenseClaw.GatewayAdmin.Contract.csproj" />

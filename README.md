@@ -95,7 +95,7 @@ These checks show that the file matches what the release says it is, and that Gi
 
 ## Build & run
 
-Requires the .NET 9 SDK on Windows. `global.json` pins SDK 9.0.300 and allows the latest feature band.
+Requires the .NET 9 SDK on Windows. `global.json` pins SDK 9.0.300 and allows the latest feature band. Publishing `DefenseClaw.GatewayAdmin.exe` the way a release does (self-contained, single file) makes native code and also needs the Visual C++ build tools, with `vswhere.exe` (`C:\Program Files (x86)\Microsoft Visual Studio\Installer`) on `PATH`; building and testing do not.
 
 ```powershell
 dotnet build DefenseClaw.Win.sln -c Release

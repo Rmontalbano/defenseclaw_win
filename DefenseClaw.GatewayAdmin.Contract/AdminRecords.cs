@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace DefenseClaw.GatewayAdmin.Contract;
@@ -22,7 +23,7 @@ public sealed record CopyRecord(
     public static CopyRecord Create(string sha256, string? version, DateTime nowUtc, string sourceSha256, string signatureState) =>
         new(CurrentSchema, sha256, version, nowUtc.ToString("O", CultureInfo.InvariantCulture), sourceSha256, signatureState);
 
-    public string ToJson() => JsonSerializer.Serialize(this, AdminJson.Options);
+    public string ToJson() => JsonSerializer.Serialize(this, AdminJsonContext.Default.CopyRecord);
 
     public static CopyRecord? TryParse(string? json)
     {
@@ -33,7 +34,7 @@ public sealed record CopyRecord(
 
         try
         {
-            var record = JsonSerializer.Deserialize<CopyRecord>(json, AdminJson.Options);
+            var record = JsonSerializer.Deserialize(json, AdminJsonContext.Default.CopyRecord);
             return record is { Schema: CurrentSchema } && Hex.IsSha256(record.Sha256) ? record with { Sha256 = record.Sha256.ToLowerInvariant() } : null;
         }
         catch (JsonException)
@@ -48,7 +49,7 @@ public sealed record HelperRecord(int Schema, string Sha256, string InstalledUtc
 {
     public const int CurrentSchema = 1;
 
-    public string ToJson() => JsonSerializer.Serialize(this, AdminJson.Options);
+    public string ToJson() => JsonSerializer.Serialize(this, AdminJsonContext.Default.HelperRecord);
 
     public static HelperRecord? TryParse(string? json)
     {
@@ -59,7 +60,7 @@ public sealed record HelperRecord(int Schema, string Sha256, string InstalledUtc
 
         try
         {
-            var record = JsonSerializer.Deserialize<HelperRecord>(json, AdminJson.Options);
+            var record = JsonSerializer.Deserialize(json, AdminJsonContext.Default.HelperRecord);
             return record is { Schema: CurrentSchema } && Hex.IsSha256(record.Sha256) ? record with { Sha256 = record.Sha256.ToLowerInvariant() } : null;
         }
         catch (JsonException)
@@ -92,7 +93,7 @@ public sealed record ReleaseManifest(
     /// <summary>How far in the future a manifest's clock may be (clock skew between the writer and the reader is nil; this is slack).</summary>
     public static readonly TimeSpan MaxSkew = TimeSpan.FromMinutes(5);
 
-    public string ToJson() => JsonSerializer.Serialize(this, AdminJson.Options);
+    public string ToJson() => JsonSerializer.Serialize(this, AdminJsonContext.Default.ReleaseManifest);
 
     public static ReleaseManifest? TryParse(string? json)
     {
@@ -103,7 +104,7 @@ public sealed record ReleaseManifest(
 
         try
         {
-            var manifest = JsonSerializer.Deserialize<ReleaseManifest>(json, AdminJson.Options);
+            var manifest = JsonSerializer.Deserialize(json, AdminJsonContext.Default.ReleaseManifest);
             if (manifest is not { Schema: CurrentSchema } ||
                 !Hex.IsSha256(manifest.GatewaySha256) ||
                 !Hex.IsSha256(manifest.ZipSha256) ||
@@ -162,11 +163,17 @@ public static partial class Hex
         string.IsNullOrEmpty(sha256) ? "(none)" : sha256.Length <= length ? sha256 : sha256[..length] + "...";
 }
 
-internal static class AdminJson
+/// <summary>
+/// How the records are written and read: camelCase, indented, generated at compile time. The helper is published as native code, where there is no
+/// reflection to build this at run time. The bytes are the same as the reflection serializer's (a test compares them), because records written by
+/// older helpers and apps are read by newer ones and the other way round.
+/// </summary>
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true)]
+[JsonSerializable(typeof(CopyRecord))]
+[JsonSerializable(typeof(HelperRecord))]
+[JsonSerializable(typeof(ReleaseManifest))]
+[JsonSerializable(typeof(AdminStatusReport))]
+[JsonSerializable(typeof(AdminRunResult))]
+internal sealed partial class AdminJsonContext : JsonSerializerContext
 {
-    public static readonly JsonSerializerOptions Options = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = true,
-    };
 }
