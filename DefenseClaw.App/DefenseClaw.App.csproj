@@ -91,7 +91,7 @@
       Pinned to 2.3.2: 2.4.1 ships only net462 and net10.0-windows assets, so a
       net9.0-windows project silently falls back to the .NET Framework build (NU1701).
     -->
-    <PackageReference Include="H.NotifyIcon.Wpf" Version="2.3.2" />
+    <PackageReference Include="H.NotifyIcon.Wpf" Version="2.4.1" />
     <!--
       Latest stable (6.3.1.120) ships net8.0-windows7.0 assets alongside net6.0-windows7.0
       and net462; a net9.0-windows project resolves the net8.0-windows7.0 asset cleanly
